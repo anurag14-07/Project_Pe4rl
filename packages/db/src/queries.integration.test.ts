@@ -1,0 +1,292 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { DatabaseHandle } from "./client";
+import {
+  getLeaderboard,
+  getRepoWithIssues,
+  getUserTotals,
+  InvalidCursorError,
+  listIssues,
+  listRepos,
+  QueryInputError,
+  refreshLeaderboards,
+} from "./queries";
+import { pointEvents } from "./schema";
+import { openTestDatabase, resetTestData } from "./test-support/database";
+import { createIssue, createRepo, createUser } from "./test-support/fixtures";
+
+let handle: DatabaseHandle;
+
+beforeAll(() => {
+  handle = openTestDatabase();
+});
+
+beforeEach(async () => {
+  await resetTestData(handle);
+});
+
+afterAll(async () => {
+  await handle.close();
+});
+
+function uuidDescCompare(a: string, b: string): number {
+  return a < b ? 1 : a > b ? -1 : 0;
+}
+
+describe("listRepos", () => {
+  it("returns listed repos ordered by trending_score desc then id desc, excluding other statuses", async () => {
+    const top = await createRepo(handle, { trendingScore: "9.5" });
+    const tiedA = await createRepo(handle, { trendingScore: "5" });
+    const tiedB = await createRepo(handle, { trendingScore: "5" });
+    await createRepo(handle, { trendingScore: "99", status: "hidden", listedAt: null });
+    await createRepo(handle, { trendingScore: "50", status: "removed", listedAt: null });
+
+    const page = await listRepos(handle.db);
+    expect(page.nextCursor).toBeNull();
+    expect(page.items.map((item) => item.id)).toEqual([
+      top.id,
+      ...[tiedA.id, tiedB.id].sort(uuidDescCompare),
+    ]);
+    expect(page.items[0]?.trendingScore).toBe("9.5000");
+    expect(typeof page.items[0]?.githubId).toBe("string");
+  });
+
+  it("filters by language, topic and full-text search", async () => {
+    const match = await createRepo(handle, {
+      primaryLanguage: "TypeScript",
+      topics: ["cli", "ai"],
+      description: "A fast terminal workspace",
+      summary: "Terminal tooling",
+    });
+    await createRepo(handle, {
+      primaryLanguage: "Rust",
+      topics: ["cli"],
+      description: "A key value store",
+    });
+
+    expect((await listRepos(handle.db, { language: "TypeScript" })).items.map((i) => i.id)).toEqual(
+      [match.id],
+    );
+    expect((await listRepos(handle.db, { topic: "ai" })).items.map((i) => i.id)).toEqual([
+      match.id,
+    ]);
+    expect((await listRepos(handle.db, { search: "terminal" })).items.map((i) => i.id)).toEqual([
+      match.id,
+    ]);
+    expect((await listRepos(handle.db, { search: "nonexistentterm" })).items).toEqual([]);
+  });
+
+  it("paginates stably with tied scores while new rows arrive", async () => {
+    const created = [];
+    for (let index = 0; index < 5; index += 1) {
+      created.push(await createRepo(handle, { trendingScore: "5" }));
+    }
+    const expectedOrder = created.map((repo) => repo.id).sort(uuidDescCompare);
+
+    const seen: string[] = [];
+    const first = await listRepos(handle.db, { limit: 2 });
+    seen.push(...first.items.map((item) => item.id));
+    expect(first.nextCursor).not.toBeNull();
+
+    // A new hot repo appears mid-pagination; it must not disturb the remaining pages.
+    await createRepo(handle, { trendingScore: "100" });
+
+    let cursor = first.nextCursor;
+    while (cursor !== null) {
+      const page = await listRepos(handle.db, { limit: 2, cursor });
+      seen.push(...page.items.map((item) => item.id));
+      cursor = page.nextCursor;
+    }
+
+    expect(seen).toEqual(expectedOrder);
+    expect(new Set(seen).size).toBe(seen.length);
+  });
+
+  it("rejects an invalid cursor without echoing it", async () => {
+    const error = await listRepos(handle.db, { cursor: "not-a-valid-cursor" }).catch((e) => e);
+    expect(error).toBeInstanceOf(InvalidCursorError);
+    expect(String((error as Error).message)).not.toContain("not-a-valid-cursor");
+  });
+});
+
+describe("listIssues and getRepoWithIssues", () => {
+  it("filters issues and hides issues from unlisted repos by default", async () => {
+    const listed = await createRepo(handle);
+    const hidden = await createRepo(handle, { status: "hidden", listedAt: null });
+    const openEasy = await createIssue(handle, listed.id, {
+      state: "open",
+      difficulty: "easy",
+      labels: ["good first issue", "docs"],
+    });
+    const closedHard = await createIssue(handle, listed.id, {
+      state: "closed",
+      difficulty: "hard",
+      labels: ["bug"],
+    });
+    const hiddenIssue = await createIssue(handle, hidden.id, { state: "open" });
+
+    const all = await listIssues(handle.db);
+    expect(all.items.map((item) => item.id).sort()).toEqual([openEasy.id, closedHard.id].sort());
+
+    expect((await listIssues(handle.db, { state: "open" })).items.map((i) => i.id)).toEqual([
+      openEasy.id,
+    ]);
+    expect((await listIssues(handle.db, { difficulty: "hard" })).items.map((i) => i.id)).toEqual([
+      closedHard.id,
+    ]);
+    expect((await listIssues(handle.db, { label: "docs" })).items.map((i) => i.id)).toEqual([
+      openEasy.id,
+    ]);
+    const unlisted = await listIssues(handle.db, { includeUnlisted: true });
+    expect(unlisted.items.map((i) => i.id)).toContain(hiddenIssue.id);
+  });
+
+  it("paginates stably with tied github_updated_at timestamps", async () => {
+    const repo = await createRepo(handle);
+    const sameTime = new Date("2026-03-01T12:00:00.000Z");
+    const created = [];
+    for (let index = 0; index < 4; index += 1) {
+      created.push(await createIssue(handle, repo.id, { githubUpdatedAt: sameTime }));
+    }
+    const expected = created.map((issue) => issue.id).sort(uuidDescCompare);
+
+    const seen: string[] = [];
+    const first = await listIssues(handle.db, { repoId: repo.id, limit: 2 });
+    seen.push(...first.items.map((item) => item.id));
+
+    await createIssue(handle, repo.id, {
+      githubUpdatedAt: new Date("2026-04-01T00:00:00.000Z"),
+    });
+
+    let cursor = first.nextCursor;
+    while (cursor !== null) {
+      const page = await listIssues(handle.db, { repoId: repo.id, limit: 2, cursor });
+      seen.push(...page.items.map((item) => item.id));
+      cursor = page.nextCursor;
+    }
+    expect(seen).toEqual(expected);
+  });
+
+  it("loads a repo with its issues case-insensitively and returns null when missing", async () => {
+    const repo = await createRepo(handle, { owner: "Acme", name: "Widget" });
+    const issue = await createIssue(handle, repo.id);
+
+    const found = await getRepoWithIssues(handle.db, { owner: "acme", name: "widget" });
+    expect(found?.repo.id).toBe(repo.id);
+    expect(found?.issues.items.map((i) => i.id)).toEqual([issue.id]);
+
+    expect(await getRepoWithIssues(handle.db, { owner: "nobody", name: "nothing" })).toBeNull();
+  });
+});
+
+describe("leaderboard and totals", () => {
+  const now = new Date();
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const thisMonth = new Date(monthStart.getTime() + 60 * 60 * 1000);
+  const lastMonth = new Date(monthStart.getTime() - 24 * 60 * 60 * 1000);
+
+  async function addEvent(
+    userId: string,
+    prNodeId: string,
+    points: number,
+    createdAt: Date,
+    reason: "merged_pr" | "revert" | "bonus" | "adjustment" = "merged_pr",
+  ): Promise<void> {
+    await handle.db.insert(pointEvents).values({
+      userId,
+      prNodeId,
+      prUrl: `https://example.invalid/pr/${prNodeId}`,
+      points,
+      reason,
+      createdAt,
+    });
+  }
+
+  it("aggregates all-time points, excludes banned users and ranks with a stable keyset", async () => {
+    const alice = await createUser(handle, { login: "alice" });
+    const bob = await createUser(handle, { login: "bob" });
+    const banned = await createUser(handle, { login: "banned", bannedAt: new Date() });
+    await addEvent(alice.id, "PR_a1", 100, thisMonth);
+    await addEvent(alice.id, "PR_a2", 50, lastMonth);
+    await addEvent(alice.id, "PR_a3", -20, thisMonth, "revert");
+    await addEvent(bob.id, "PR_b1", 100, thisMonth);
+    await addEvent(banned.id, "PR_c1", 500, thisMonth);
+    await refreshLeaderboards(handle.db);
+
+    const allTime = await getLeaderboard(handle.db);
+    expect(allTime.items.map((item) => [item.login, item.totalPoints, item.eventCount])).toEqual([
+      ["alice", "130", "3"],
+      ["bob", "100", "1"],
+    ]);
+
+    const page1 = await getLeaderboard(handle.db, { limit: 1 });
+    expect(page1.items.map((i) => i.login)).toEqual(["alice"]);
+    const page2 = await getLeaderboard(handle.db, {
+      limit: 1,
+      cursor: page1.nextCursor ?? undefined,
+    });
+    expect(page2.items.map((i) => i.login)).toEqual(["bob"]);
+    expect(page2.nextCursor).toBeNull();
+  });
+
+  it("supports the monthly leaderboard for the current and an explicit month", async () => {
+    const alice = await createUser(handle, { login: "alice" });
+    const bob = await createUser(handle, { login: "bob" });
+    await addEvent(alice.id, "PR_a1", 100, thisMonth);
+    await addEvent(alice.id, "PR_a2", 50, lastMonth);
+    await addEvent(bob.id, "PR_b1", 77, new Date("2026-01-15T00:00:00.000Z"));
+    await refreshLeaderboards(handle.db);
+
+    const current = await getLeaderboard(handle.db, { period: "monthly" });
+    expect(current.items.map((item) => [item.login, item.totalPoints])).toEqual([["alice", "100"]]);
+
+    const january = await getLeaderboard(handle.db, { period: "monthly", month: "2026-01" });
+    expect(january.items.map((item) => [item.login, item.totalPoints])).toEqual([["bob", "77"]]);
+
+    await expect(
+      getLeaderboard(handle.db, { period: "all_time", month: "2026-01" }),
+    ).rejects.toBeInstanceOf(QueryInputError);
+  });
+
+  it("keeps ties ordered by user id when paginating the leaderboard", async () => {
+    const users = [];
+    for (let index = 0; index < 3; index += 1) {
+      users.push(await createUser(handle));
+    }
+    for (const [index, user] of users.entries()) {
+      await addEvent(user.id, `PR_t${index}`, 50, thisMonth);
+    }
+    await refreshLeaderboards(handle.db);
+
+    const expected = users.map((user) => user.id).sort();
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await getLeaderboard(handle.db, {
+        limit: 1,
+        ...(cursor === null ? {} : { cursor }),
+      });
+      seen.push(...page.items.map((item) => item.userId));
+      cursor = page.nextCursor;
+    } while (cursor !== null);
+    expect(seen).toEqual(expected);
+  });
+
+  it("computes exact all-time and current-month totals from the ledger", async () => {
+    const user = await createUser(handle);
+    await addEvent(user.id, "PR_1", 30, thisMonth);
+    await addEvent(user.id, "PR_2", 20, thisMonth, "bonus");
+    await addEvent(user.id, "PR_3", 100, lastMonth);
+    await addEvent(user.id, "PR_4", -40, lastMonth, "revert");
+
+    const totals = await getUserTotals(handle.db, { userId: user.id });
+    expect(totals).toEqual({
+      userId: user.id,
+      allTimePoints: "110",
+      monthPoints: "50",
+      eventCount: "4",
+    });
+
+    const empty = await getUserTotals(handle.db, { userId: crypto.randomUUID() });
+    expect(empty).toMatchObject({ allTimePoints: "0", monthPoints: "0", eventCount: "0" });
+  });
+});

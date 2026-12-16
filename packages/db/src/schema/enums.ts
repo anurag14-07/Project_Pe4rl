@@ -1,0 +1,38 @@
+import { pgEnum } from "drizzle-orm/pg-core";
+
+export const userRoleEnum = pgEnum("user_role", ["user", "reviewer", "admin"]);
+export const maintainerSourceEnum = pgEnum("maintainer_source", [
+  "contributor",
+  "codeowners",
+  "submitter",
+]);
+export const repoStatusEnum = pgEnum("repo_status", ["listed", "hidden", "removed"]);
+export const issueStateEnum = pgEnum("issue_state", ["open", "closed"]);
+export const difficultyEnum = pgEnum("issue_difficulty", ["easy", "medium", "hard"]);
+export const difficultySourceEnum = pgEnum("difficulty_source", ["heuristic", "label", "manual"]);
+export const claimStatusEnum = pgEnum("claim_status", [
+  "active",
+  "merged",
+  "abandoned",
+  "expired",
+  "rejected",
+]);
+export const pointReasonEnum = pgEnum("point_reason", [
+  "merged_pr",
+  "revert",
+  "bonus",
+  "adjustment",
+]);
+export const submissionStatusEnum = pgEnum("submission_status", [
+  "pending",
+  "approved",
+  "rejected",
+  "auto_rejected",
+]);
+export const decorationRarityEnum = pgEnum("decoration_rarity", [
+  "common",
+  "rare",
+  "epic",
+  "legendary",
+]);
+export const jobStatusEnum = pgEnum("job_status", ["running", "succeeded", "failed"]);

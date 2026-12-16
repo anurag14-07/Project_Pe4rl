@@ -1,0 +1,346 @@
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { DatabaseHandle } from "./client";
+import { accounts, claims, issues, pointEvents, repos, submissions, users } from "./schema";
+import { errorCode, openTestDatabase, resetTestData } from "./test-support/database";
+import { createIssue, createRepo, createUser } from "./test-support/fixtures";
+
+let handle: DatabaseHandle;
+
+beforeAll(() => {
+  handle = openTestDatabase();
+});
+
+beforeEach(async () => {
+  await resetTestData(handle);
+});
+
+afterAll(async () => {
+  await handle.close();
+});
+
+async function expectDbError(promise: Promise<unknown>, code: string): Promise<void> {
+  let caught: unknown;
+  try {
+    await promise;
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeDefined();
+  expect(errorCode(caught)).toBe(code);
+}
+
+describe("users constraints", () => {
+  it("rejects duplicate github_id and case-insensitive duplicate login", async () => {
+    const first = await createUser(handle, { githubId: 123n, login: "OctoCat" });
+    await expectDbError(
+      handle.db.insert(users).values({ githubId: 123n, login: "other-login" }),
+      "23505",
+    );
+    await expectDbError(
+      handle.db.insert(users).values({ githubId: 456n, login: "octocat" }),
+      "23505",
+    );
+    expect(first.login).toBe("OctoCat");
+  });
+
+  it("allows multiple users without an email but rejects duplicate emails", async () => {
+    await createUser(handle, { email: null });
+    await createUser(handle, { email: null });
+    await createUser(handle, { email: "Dev@Example.com" });
+    await expectDbError(
+      handle.db.insert(users).values({
+        githubId: 999n,
+        login: "third",
+        email: "dev@example.com",
+      }),
+      "23505",
+    );
+  });
+});
+
+describe("Auth.js account link", () => {
+  it("stores no OAuth token columns and ignores token fields passed by the adapter", async () => {
+    const user = await createUser(handle);
+    const adapterShaped = {
+      userId: user.id,
+      type: "oauth",
+      provider: "github",
+      providerAccountId: "424242",
+      access_token: "gho_should_never_be_stored",
+      refresh_token: "ghr_should_never_be_stored",
+      id_token: "jwt_should_never_be_stored",
+      expires_at: 1_900_000_000,
+      token_type: "bearer",
+      scope: "read:user",
+    };
+    await handle.db
+      .insert(accounts)
+      .values(adapterShaped as unknown as typeof accounts.$inferInsert);
+
+    const columns = await handle.pool.query<{ column_name: string }>(
+      "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'accounts'",
+    );
+    const names = columns.rows.map((row) => row.column_name);
+    for (const tokenColumn of [
+      "access_token",
+      "refresh_token",
+      "id_token",
+      "token_type",
+      "expires_at",
+      "session_state",
+    ]) {
+      expect(names).not.toContain(tokenColumn);
+    }
+    const stored = await handle.pool.query(
+      "SELECT row_to_json(accounts)::text AS row FROM accounts",
+    );
+    expect(stored.rows).toHaveLength(1);
+    expect(String(stored.rows[0]?.row)).not.toContain("gho_should_never_be_stored");
+    expect(String(stored.rows[0]?.row)).not.toContain("ghr_should_never_be_stored");
+    expect(String(stored.rows[0]?.row)).not.toContain("jwt_should_never_be_stored");
+  });
+});
+
+describe("repos and issues constraints", () => {
+  it("rejects duplicate repo full_name case-insensitively and non-positive counts", async () => {
+    await createRepo(handle, { owner: "Acme", name: "Widget", fullName: "Acme/Widget" });
+    await expectDbError(
+      handle.db.insert(repos).values({
+        githubId: 1n,
+        nodeId: "R_dup",
+        owner: "acme",
+        name: "widget",
+        fullName: "ACME/WIDGET",
+        listedAt: new Date(),
+      }),
+      "23505",
+    );
+    await expectDbError(
+      handle.db.insert(repos).values({
+        githubId: 2n,
+        nodeId: "R_neg",
+        owner: "acme",
+        name: "neg",
+        fullName: "acme/neg",
+        stars: -1,
+        listedAt: new Date(),
+      }),
+      "23514",
+    );
+  });
+
+  it("requires listed_at when status is listed", async () => {
+    await expectDbError(
+      handle.db.insert(repos).values({
+        githubId: 3n,
+        nodeId: "R_listed",
+        owner: "acme",
+        name: "listed",
+        fullName: "acme/listed",
+        status: "listed",
+      }),
+      "23514",
+    );
+    const hidden = await createRepo(handle, { status: "hidden", listedAt: null });
+    expect(hidden.status).toBe("hidden");
+  });
+
+  it("rejects duplicate issue number within a repo but allows it across repos", async () => {
+    const repoA = await createRepo(handle);
+    const repoB = await createRepo(handle);
+    const issue = await createIssue(handle, repoA.id, { number: 7 });
+    await expectDbError(
+      handle.db.insert(issues).values({
+        githubId: 9001n,
+        nodeId: "I_dup",
+        repoId: repoA.id,
+        number: 7,
+        title: "dup",
+        state: "open",
+        githubCreatedAt: new Date(),
+        githubUpdatedAt: new Date(),
+        difficulty: "easy",
+        points: 10,
+      }),
+      "23505",
+    );
+    const other = await createIssue(handle, repoB.id, { number: 7 });
+    expect(other.repoId).toBe(repoB.id);
+    expect(issue.number).toBe(7);
+  });
+});
+
+describe("claims constraints", () => {
+  it("allows several users to hold active claims on the same issue", async () => {
+    const repo = await createRepo(handle);
+    const issue = await createIssue(handle, repo.id);
+    const alice = await createUser(handle);
+    const bob = await createUser(handle);
+
+    const inserted = await handle.db
+      .insert(claims)
+      .values([
+        {
+          userId: alice.id,
+          issueId: issue.id,
+          difficultyAtClaim: "medium",
+          pointsAtClaim: 30,
+          status: "active",
+        },
+        {
+          userId: bob.id,
+          issueId: issue.id,
+          difficultyAtClaim: "medium",
+          pointsAtClaim: 30,
+          status: "active",
+        },
+      ])
+      .returning();
+    expect(inserted).toHaveLength(2);
+    expect(inserted.every((row) => row.status === "active")).toBe(true);
+  });
+
+  it("rejects the same user claiming the same issue twice", async () => {
+    const repo = await createRepo(handle);
+    const issue = await createIssue(handle, repo.id);
+    const user = await createUser(handle);
+    await handle.db.insert(claims).values({
+      userId: user.id,
+      issueId: issue.id,
+      difficultyAtClaim: "easy",
+      pointsAtClaim: 10,
+    });
+    await expectDbError(
+      handle.db.insert(claims).values({
+        userId: user.id,
+        issueId: issue.id,
+        difficultyAtClaim: "easy",
+        pointsAtClaim: 10,
+      }),
+      "23505",
+    );
+  });
+
+  it("requires a resolved PR node id for merged claims", async () => {
+    const repo = await createRepo(handle);
+    const issue = await createIssue(handle, repo.id);
+    const user = await createUser(handle);
+    await expectDbError(
+      handle.db.insert(claims).values({
+        userId: user.id,
+        issueId: issue.id,
+        difficultyAtClaim: "easy",
+        pointsAtClaim: 10,
+        status: "merged",
+      }),
+      "23514",
+    );
+  });
+});
+
+describe("ledger uniqueness and idempotency", () => {
+  it("blocks a duplicate (user_id, pr_node_id, reason) and supports ON CONFLICT DO NOTHING", async () => {
+    const user = await createUser(handle);
+    const values = {
+      userId: user.id,
+      prNodeId: "PR_kwDO123",
+      prUrl: "https://example.invalid/pr/1",
+      points: 30,
+      reason: "merged_pr" as const,
+    };
+    const first = await handle.db
+      .insert(pointEvents)
+      .values(values)
+      .onConflictDoNothing()
+      .returning();
+    expect(first).toHaveLength(1);
+
+    const duplicate = await handle.db
+      .insert(pointEvents)
+      .values(values)
+      .onConflictDoNothing()
+      .returning();
+    expect(duplicate).toHaveLength(0);
+
+    await expectDbError(handle.db.insert(pointEvents).values(values), "23505");
+
+    const samePrDifferentReason = await handle.db
+      .insert(pointEvents)
+      .values({ ...values, reason: "revert", points: -30 })
+      .onConflictDoNothing()
+      .returning();
+    expect(samePrDifferentReason).toHaveLength(1);
+  });
+});
+
+describe("submissions partial unique index", () => {
+  it("allows only one pending submission per lower(repo_url)", async () => {
+    const submitter = await createUser(handle);
+    const base = {
+      submittedBy: submitter.id,
+      owner: "acme",
+      name: "widget",
+      pitch: "Great repo",
+      repoUrl: "https://github.com/Acme/Widget",
+    };
+    const first = await handle.db.insert(submissions).values(base).returning();
+    expect(first).toHaveLength(1);
+
+    await expectDbError(
+      handle.db.insert(submissions).values({
+        ...base,
+        repoUrl: "https://github.com/acme/widget",
+        owner: "acme",
+        name: "widget",
+      }),
+      "23505",
+    );
+
+    // Once the first one is no longer pending, a new pending submission is allowed.
+    const reviewer = await createUser(handle, { role: "reviewer" });
+    await handle.db
+      .update(submissions)
+      .set({
+        status: "rejected",
+        rejectReason: "Duplicate",
+        reviewedBy: reviewer.id,
+        reviewedAt: new Date(),
+      })
+      .where(eq(submissions.id, first[0]?.id ?? ""));
+
+    const second = await handle.db
+      .insert(submissions)
+      .values({ ...base, repoUrl: "https://github.com/acme/widget/" })
+      .returning();
+    expect(second).toHaveLength(1);
+  });
+
+  it("rejects pending submissions that already carry review fields", async () => {
+    const submitter = await createUser(handle);
+    await expectDbError(
+      handle.db.insert(submissions).values({
+        submittedBy: submitter.id,
+        owner: "acme",
+        name: "widget",
+        pitch: "pitch",
+        repoUrl: "https://github.com/acme/widget",
+        reviewedAt: new Date(),
+      }),
+      "23514",
+    );
+    await expectDbError(
+      handle.db.insert(submissions).values({
+        submittedBy: submitter.id,
+        owner: "acme",
+        name: "widget",
+        pitch: "pitch",
+        repoUrl: "https://github.com/acme/other",
+        status: "approved",
+        rejectReason: "nope",
+        reviewedAt: new Date(),
+      }),
+      "23514",
+    );
+  });
+});

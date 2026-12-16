@@ -12,7 +12,8 @@ included in error messages.
 | --- | --- | --- |
 | `.env.example` | yes | Local development placeholders. `pnpm dev` copies it to `.env` when `.env` is missing. |
 | `.env` | no | Your local values. Existing shell/CI variables take precedence over this file. |
-| `.env.test` | yes | Safe dummy values for tests, matching the CI Postgres service (`osquest_test`). |
+| `.env.test` | yes | Safe dummy values for tests, matching the CI Postgres service (`osquest_test`). Used by `loadTestEnv()` for config tests. |
+| `.env.test.local` | no | Integration-test database URL (`TEST_DATABASE_URL`) for your local or hosted test database. Read only by `resolveTestDatabaseUrl()`; never read from `.env`. |
 | `.env.local`, `.env.*.local` | no | Ignored if you create them. |
 
 Loading order when `loadWebEnv()` / `loadWorkerEnv()` is called without an explicit source:
@@ -52,13 +53,35 @@ The reference hosted setup is **Neon Postgres in the Singapore region** (`ap-sou
 ### Tests must use a separate database
 
 Never point tests at the development database, hosted or local Docker. Tests must use
-a separate database:
+a separate database, supplied only through `TEST_DATABASE_URL` (never `DATABASE_URL`):
 
+- Resolution order for integration tests: `TEST_DATABASE_URL` in the environment, then
+  the git-ignored repository-root `.env.test.local`. `.env` and `.env.test` are never used
+  for `TEST_DATABASE_URL`.
 - Local and CI: the committed `.env.test` targets `localhost:5432/osquest_test`, which
-  matches the Postgres service container in `.github/workflows/ci.yml`.
+  matches the Postgres service container in `.github/workflows/ci.yml`. CI creates a
+  second database `osquest` on the same container and exports
+  `DATABASE_URL=.../osquest` and `TEST_DATABASE_URL=.../osquest_test` to the Test step,
+  so the safety guard is exercised unweakened.
 - Hosted: use a separate Neon database or branch (not the development database or
-  branch) and keep its URL out of committed files. `.env.test` is committed and must
-  stay fake values only.
+  branch) and put its URL in the shell environment or `.env.test.local`, which is
+  git-ignored. Never commit a real URL or password.
+- The guard (`resolveTestDatabaseUrl` / `assertSafeTestDatabaseUrl` in
+  `@osquest/config`) fails fast when `TEST_DATABASE_URL` is missing/malformed or resolves
+  to the same host, port and database as `DATABASE_URL`. Neon's `<endpoint>-pooler` host
+  and the direct `<endpoint>` host are treated as the same server (the `-pooler` suffix
+  is stripped from the first host label only). Error messages name the variable but never
+  include the URL, host, user or password.
+
+Example `.env.test.local` (git-ignored):
+
+```dotenv
+TEST_DATABASE_URL=postgresql://user:password@host/dbname?sslmode=require
+```
+
+Scripts such as `pnpm db:migrate` and `pnpm db:seed` (without `--test`) use `DATABASE_URL`
+from the environment or `.env`. `pnpm db:seed --test` and `pnpm db:explain` require
+`TEST_DATABASE_URL` and run the safety guard; they never touch the development database.
 
 ## Runtime matrix
 

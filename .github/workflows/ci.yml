@@ -46,5 +46,28 @@ jobs:
         run: pnpm typecheck
       - name: Lint
         run: pnpm lint
+      - name: Create development database for the guard check
+        working-directory: packages/db
+        run: |
+          node --input-type=module -e '
+            import pg from "pg";
+            const client = new pg.Client({
+              connectionString: "postgresql://osquest:osquest@localhost:5432/osquest_test",
+            });
+            await (async () => {
+              await client.connect();
+              const existing = await client.query("SELECT 1 FROM pg_database WHERE datname = $1", ["osquest"]);
+              if (existing.rowCount === 0) {
+                await client.query("CREATE DATABASE osquest");
+              }
+              await client.end();
+            })();
+          '
       - name: Test
         run: pnpm test
+        env:
+          # Two distinct databases on the CI Postgres service container. The config
+          # safety guard compares these and must pass unweakened; integration tests
+          # use only TEST_DATABASE_URL.
+          DATABASE_URL: postgresql://osquest:osquest@localhost:5432/osquest
+          TEST_DATABASE_URL: postgresql://osquest:osquest@localhost:5432/osquest_test

@@ -54,8 +54,12 @@ database from development; see [docs/ENV.md](docs/ENV.md).
 | `pnpm typecheck` | Runs `tsc --noEmit` in every package through Turborepo. |
 | `pnpm lint` | Runs `biome check .` across the repository. |
 | `pnpm lint:fix` / `pnpm format` | Applies Biome safe fixes / formatting. |
-| `pnpm test` | Runs all Vitest projects in a single process. |
+| `pnpm test` | Runs all Vitest projects in a single process. Integration tests in `@osquest/db` need a separate `TEST_DATABASE_URL` (environment or git-ignored `.env.test.local`); see [docs/ENV.md](docs/ENV.md). |
 | `pnpm test:turbo` | Runs each package's Vitest project through Turborepo. |
+| `pnpm db:generate` | Generates a Drizzle migration from `packages/db/src/schema` (`drizzle-kit generate`). Review the SQL before committing. |
+| `pnpm db:migrate` | Applies committed migrations to `DATABASE_URL` (environment or `.env`). |
+| `pnpm db:seed` | Runs the deterministic seed against `DATABASE_URL`. `pnpm db:seed --test` runs it against `TEST_DATABASE_URL` (safety guard applies). |
+| `pnpm db:explain` | Manual 100k-repo `EXPLAIN (ANALYZE, BUFFERS)` check for the catalog query; runs only on the disposable test database from `TEST_DATABASE_URL`. Never part of `pnpm test`. |
 | `pnpm --filter @osquest/worker dev` | Runs only the worker using `.env` or shell env; does not start Postgres. |
 
 Individual packages also expose `typecheck`, `lint`, and `test` scripts, so
@@ -74,6 +78,7 @@ packages/
   github/     Typed GitHub REST + GraphQL client (Part 04)
 docs/
   ENV.md      Variable reference, runtime matrix, loading order, test loader
+  SCHEMA.md   ER diagram, constraints, indexes, query plans (EXPLAIN)
   DECISIONS.md Architecture decision table
   PART-*.md   Build plan for the ten parts
 ```
@@ -112,11 +117,10 @@ missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order,
 
 ## Current scope
 
-- No UI library, ORM or job queue is installed yet; those belong to later parts.
-- `packages/core`, `packages/db` and `packages/github` contain only a package marker and a
-  smoke test until Parts 02-04.
-- `pnpm db:generate`, `pnpm db:migrate` and `pnpm db:seed` are added with Drizzle in Part 02.
+- No UI library or job queue is installed yet; those belong to later parts.
+- `packages/db` contains the Drizzle schema, migrations (`drizzle/`), typed query helpers (`src/queries/`), deterministic seed, integration tests and the manual `EXPLAIN` script. `packages/core` and `packages/github` contain only package markers and smoke tests until Parts 03-04.
+- Integration tests use a **separate** database via `TEST_DATABASE_URL` (environment or git-ignored `.env.test.local`); the guard in `@osquest/config` refuses to run when it is missing or points at the same database as `DATABASE_URL`. CI uses one Postgres 16 service container with two databases (`osquest` and `osquest_test`).
 - `docker-compose.yml` is for local development only. Development may use a hosted Neon
   Postgres in the Singapore region via `.env`; production uses managed Postgres and
-  host-provided environment variables. `pg` is installed in the worker for the startup
-  connectivity check only.
+  host-provided environment variables. `pg` is shared by the worker startup check and
+  `packages/db` (Drizzle's `node-postgres` driver).
