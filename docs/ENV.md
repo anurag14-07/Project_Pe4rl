@@ -24,6 +24,42 @@ Loading order when `loadWebEnv()` / `loadWorkerEnv()` is called without an expli
 In production (Vercel, Railway, Fly) there is no `.env` file or workspace marker on disk,
 so the config package validates the host-provided environment directly.
 
+## Hosted development database
+
+Local Docker Postgres is optional. If `DATABASE_URL` points anywhere other than
+`localhost`, `127.0.0.1` or `::1`, `scripts/dev.mjs` skips `docker compose` entirely and
+starts web and worker directly. With a loopback host the Docker behaviour is unchanged.
+A `DATABASE_URL` already in `process.env` wins over `.env`, matching the loading order
+above.
+
+The reference hosted setup is **Neon Postgres in the Singapore region** (`ap-southeast-1`).
+
+- The URL contains a password. It lives only in the git-ignored `.env`. Never print,
+  copy, paste into an issue, log or commit it.
+- A hosted connection string carries `sslmode=require`. TLS certificate verification
+  stays on: `pg` treats `sslmode=require` as full verification, and neither the scripts
+  nor the worker add `rejectUnauthorized: false` or `sslmode=disable`. If a
+  certificate check fails, fix the connection string or network instead of weakening it.
+- `pnpm dev` decides only from the host and never echoes the URL. A missing or
+  malformed `DATABASE_URL` skips Docker with a warning so env validation reports the
+  real problem.
+- At startup the worker connects once with `pg` (5 second connect timeout, 5 second
+  query timeout), runs `select 1`, then logs `database reachable` before `ready`. On
+  failure it logs `database unreachable: <reason> (<code>)` and exits with status 1.
+  The reason is built from a short whitelist of error codes; the URL, host, user and
+  password never appear.
+
+### Tests must use a separate database
+
+Never point tests at the development database, hosted or local Docker. Tests must use
+a separate database:
+
+- Local and CI: the committed `.env.test` targets `localhost:5432/osquest_test`, which
+  matches the Postgres service container in `.github/workflows/ci.yml`.
+- Hosted: use a separate Neon database or branch (not the development database or
+  branch) and keep its URL out of committed files. `.env.test` is committed and must
+  stay fake values only.
+
 ## Runtime matrix
 
 `webEnv` is exported by `@osquest/config/web`; `workerEnv` by `@osquest/config/worker`.
@@ -32,7 +68,7 @@ variables that belong to the other runtime, so a runtime only ever receives what
 
 | Variable | Web | Worker | Format / notes |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | required | required | `postgres://` or `postgresql://` URL. Local default: `postgresql://osquest:osquest@localhost:5432/osquest`. |
+| `DATABASE_URL` | required | required | `postgres://` or `postgresql://` URL. Local Docker default: `postgresql://osquest:osquest@localhost:5432/osquest`. Hosted development uses Neon Postgres in the Singapore region; a non-loopback host makes `pnpm dev` skip Docker (see "Hosted development database"). |
 | `GITHUB_TOKENS` | not read | required | Comma-separated token pool, at least one token, no whitespace inside tokens, trimmed and deduplicated into `readonly string[]`. Never exposed to web code. |
 | `AUTH_SECRET` | required | not read | At least 32 characters. Generate with `openssl rand -base64 32`. Used by Auth.js. |
 | `AUTH_GITHUB_ID` | required | not read | GitHub OAuth app client ID. |
@@ -70,7 +106,9 @@ import { EnvValidationError, parseWebEnv, parseWorkerEnv } from "@osquest/config
   a message such as:
   `Invalid web environment: AUTH_SECRET: is required. See docs/ENV.md.`
 - `apps/worker/src/index.ts` imports `@osquest/config/worker` inside its entrypoint. A bad
-  environment exits non-zero before the worker logs `ready`.
+  environment exits non-zero before the worker logs `ready`. It then runs the startup
+  database check; an unreachable database logs the reason (never the URL) and exits
+  non-zero before `ready`.
 - Importing `@osquest/config` (the package root) does **not** validate anything eagerly; it
   only exports schemas, parsers, loaders and error types. Use the `./web`, `./worker` and
   `./test` subpaths for runtime-specific behaviour.

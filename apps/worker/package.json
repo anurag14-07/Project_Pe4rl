@@ -13,9 +13,11 @@
   },
   "dependencies": {
     "@osquest/config": "workspace:*",
+    "pg": "^8.23.1",
     "pino": "10.4.0"
   },
   "devDependencies": {
+    "@types/pg": "^8.23.1",
     "tsup": "9.0.0",
     "tsx": "4.23.16"
   }

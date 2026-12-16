@@ -1,4 +1,5 @@
 import pino from "pino";
+import { checkDatabase } from "./db-check";
 import { WORKER_READY_MESSAGE } from "./ready";
 
 async function main(): Promise<void> {
@@ -6,6 +7,14 @@ async function main(): Promise<void> {
   // instead of as an unhandled module-evaluation stack trace.
   const { workerEnv } = await import("@osquest/config/worker");
   const logger = pino({ level: workerEnv.LOG_LEVEL });
+
+  // One-shot startup probe. The result never carries the URL or credentials.
+  const database = await checkDatabase({ databaseUrl: workerEnv.DATABASE_URL });
+  if (!database.ok) {
+    logger.error(`database unreachable: ${database.reason}`);
+    process.exit(1);
+  }
+  logger.info("database reachable");
 
   logger.info(WORKER_READY_MESSAGE);
 
