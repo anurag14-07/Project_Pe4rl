@@ -1,0 +1,32 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# builds
+.next/
+out/
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+next-env.d.ts
+
+# tests
+coverage/
+
+# environment files (only the template and safe test values are committed)
+.env
+.env.*
+!.env.example
+!.env.test
+
+# logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# editors and OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
