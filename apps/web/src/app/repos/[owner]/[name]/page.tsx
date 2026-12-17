@@ -127,11 +127,14 @@ export default async function RepoPage({ params, searchParams }: RepoPageProps) 
 
       {repo.topics.length > 0 ? (
         <ul className="topic-list mono" aria-label="Topics">
-          {repo.topics.map((topic) => (
-            <li key={topic} className="chip chip-label">
-              {topic}
-            </li>
-          ))}
+          {repo.topics.map((topic, index) => {
+            return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: server-rendered topic list, never reordered; index disambiguates repeated topics
+              <li key={`${topic}-${index}`} className="chip chip-label">
+                {topic}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
 

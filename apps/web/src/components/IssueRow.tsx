@@ -38,11 +38,14 @@ export function IssueRow({ issue, showRepo = false, pointsEligible = true }: Iss
           <li className={`chip chip-${issue.difficulty}`}>
             {issue.difficulty} · {issue.points} pts
           </li>
-          {issue.labels.slice(0, 6).map((label) => (
-            <li key={label} className="chip chip-label">
-              {label}
-            </li>
-          ))}
+          {issue.labels.slice(0, 6).map((label, index) => {
+            return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: server-rendered label list, never reordered; index disambiguates repeated labels
+              <li key={`${label}-${index}`} className="chip chip-label">
+                {label}
+              </li>
+            );
+          })}
         </ul>
       </div>
       <div className="issue-action">

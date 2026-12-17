@@ -13,8 +13,8 @@ export const metadata: Metadata = {
 /** Minimal inline formatting for trusted local markdown: **bold** and `code`. */
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).filter((part) => part.length > 0);
-  return parts.map((part) => {
-    const key = `${keyPrefix}:${part}`;
+  return parts.map((part, index) => {
+    const key = `${keyPrefix}-${index}`;
     if (part.startsWith("**") && part.endsWith("**")) {
       return <strong key={key}>{part.slice(2, -2)}</strong>;
     }
@@ -48,9 +48,12 @@ function RulesContent({ markdown }: Readonly<{ markdown: string }>) {
     listItems = null;
     blocks.push(
       <ul key={`ul-${blocks.length}`}>
-        {items.map((item) => (
-          <li key={item}>{renderInline(item, `li-${item}`)}</li>
-        ))}
+        {items.map((item, index) => {
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: static markdown list, never reordered; index disambiguates repeated item text
+            <li key={`${index}-${item}`}>{renderInline(item, `li-${blocks.length}-${index}`)}</li>
+          );
+        })}
       </ul>,
     );
   }
