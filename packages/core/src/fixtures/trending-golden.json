@@ -1,0 +1,112 @@
+[
+  {
+    "id": "repo-01",
+    "description": "Brand-new repository with no stars or forks yet",
+    "input": {
+      "starsGained7d": 0,
+      "forksGained7d": 0,
+      "goodFirstIssueCount": 0,
+      "ageDays": 7
+    },
+    "expectedScore": 0
+  },
+  {
+    "id": "repo-02",
+    "description": "One-week-old tool with a handful of new stars",
+    "input": {
+      "starsGained7d": 5,
+      "forksGained7d": 0,
+      "goodFirstIssueCount": 0,
+      "ageDays": 7
+    },
+    "expectedScore": 1.199
+  },
+  {
+    "id": "repo-03",
+    "description": "Month-old project with a few good first issues",
+    "input": {
+      "starsGained7d": 40,
+      "forksGained7d": 5,
+      "goodFirstIssueCount": 2,
+      "ageDays": 30
+    },
+    "expectedScore": 2.396
+  },
+  {
+    "id": "repo-04",
+    "description": "Two-month-old project at the beginner-boost cap",
+    "input": {
+      "starsGained7d": 120,
+      "forksGained7d": 15,
+      "goodFirstIssueCount": 5,
+      "ageDays": 60
+    },
+    "expectedScore": 3.035
+  },
+  {
+    "id": "repo-05",
+    "description": "Six-month-old project with strong weekly momentum",
+    "input": {
+      "starsGained7d": 300,
+      "forksGained7d": 40,
+      "goodFirstIssueCount": 10,
+      "ageDays": 180
+    },
+    "expectedScore": 2.5506
+  },
+  {
+    "id": "repo-06",
+    "description": "One-year-old project with steady growth",
+    "input": {
+      "starsGained7d": 800,
+      "forksGained7d": 100,
+      "goodFirstIssueCount": 3,
+      "ageDays": 365
+    },
+    "expectedScore": 2.0613
+  },
+  {
+    "id": "repo-07",
+    "description": "Two-year-old project with a large weekly star gain",
+    "input": {
+      "starsGained7d": 1500,
+      "forksGained7d": 200,
+      "goodFirstIssueCount": 1,
+      "ageDays": 730
+    },
+    "expectedScore": 1.5097
+  },
+  {
+    "id": "repo-08",
+    "description": "Three-year-old project with many good first issues",
+    "input": {
+      "starsGained7d": 2500,
+      "forksGained7d": 350,
+      "goodFirstIssueCount": 8,
+      "ageDays": 1095
+    },
+    "expectedScore": 1.5899
+  },
+  {
+    "id": "repo-09",
+    "description": "Four-year-old project with high raw growth",
+    "input": {
+      "starsGained7d": 4000,
+      "forksGained7d": 500,
+      "goodFirstIssueCount": 0,
+      "ageDays": 1460
+    },
+    "expectedScore": 1.1738
+  },
+  {
+    "id": "repo-10",
+    "description": "Five-year-old project with maximum sample growth",
+    "input": {
+      "starsGained7d": 5000,
+      "forksGained7d": 600,
+      "goodFirstIssueCount": 12,
+      "ageDays": 1825
+    },
+    "expectedScore": 1.3523
+  }
+]

@@ -1,0 +1,6 @@
+- Pure functions only. No I/O, no Date.now(), no Math.random(), no process.env. Pass time and randomness in as arguments.
+- This package imports nothing from other workspace packages.
+- Every tunable number lives in src/constants.ts with a comment explaining why. No magic numbers in functions.
+- Each public function has: a zod-validated input type, JSDoc with an example, table-driven tests, and edge cases (nulls, zero, huge values).
+- Changing a formula requires updating its golden-file tests in the same commit, and a note in docs/DECISIONS.md.
+- Return explanations with results (e.g. `{ score, reasons: [...] }`) so admins can see why an issue got its tier.

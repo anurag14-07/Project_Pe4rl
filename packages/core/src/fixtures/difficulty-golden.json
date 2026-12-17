@@ -1,0 +1,398 @@
+[
+  {
+    "id": "issue-01",
+    "title": "Add dark mode toggle to settings page",
+    "input": {
+      "labels": ["enhancement"],
+      "commentsCount": 24,
+      "ageDays": 420,
+      "bodyLength": 60,
+      "repoLanguage": "TypeScript",
+      "mentionedFilesCount": 5,
+      "manualOverride": "easy"
+    },
+    "expected": { "tier": "easy", "source": "manual", "score": 4 }
+  },
+  {
+    "id": "issue-02",
+    "title": "Fix typo in README contribution link",
+    "input": {
+      "labels": ["documentation"],
+      "commentsCount": 0,
+      "ageDays": 1,
+      "bodyLength": 240,
+      "repoLanguage": "Markdown",
+      "mentionedFilesCount": 0,
+      "manualOverride": "easy"
+    },
+    "expected": { "tier": "easy", "source": "manual", "score": 0 }
+  },
+  {
+    "id": "issue-03",
+    "title": "Improve onboarding docs for first-time contributors",
+    "input": {
+      "labels": ["good first issue", "documentation"],
+      "commentsCount": 14,
+      "ageDays": 220,
+      "bodyLength": 80,
+      "repoLanguage": "JavaScript",
+      "mentionedFilesCount": 4
+    },
+    "expected": { "tier": "easy", "source": "label", "score": 4 }
+  },
+  {
+    "id": "issue-04",
+    "title": "Add unit tests for date formatter",
+    "input": {
+      "labels": ["Beginner", "help wanted"],
+      "commentsCount": 12,
+      "ageDays": 300,
+      "bodyLength": 350,
+      "repoLanguage": "TypeScript",
+      "mentionedFilesCount": null
+    },
+    "expected": { "tier": "easy", "source": "label", "score": 2 }
+  },
+  {
+    "id": "issue-05",
+    "title": "Rename configuration option in sample app",
+    "input": {
+      "labels": ["starter"],
+      "commentsCount": 0,
+      "ageDays": 5,
+      "bodyLength": 100,
+      "repoLanguage": "Python",
+      "mentionedFilesCount": 0
+    },
+    "expected": { "tier": "easy", "source": "label", "score": 0 }
+  },
+  {
+    "id": "issue-06",
+    "title": "Update copyright year in footer",
+    "input": {
+      "labels": ["bug"],
+      "commentsCount": 3,
+      "ageDays": 12,
+      "bodyLength": 400,
+      "repoLanguage": "HTML",
+      "mentionedFilesCount": 1
+    },
+    "expected": { "tier": "easy", "source": "heuristic", "score": 0 }
+  },
+  {
+    "id": "issue-07",
+    "title": "Clarify error message for invalid email",
+    "input": {
+      "labels": ["bug", "help wanted"],
+      "commentsCount": 12,
+      "ageDays": 20,
+      "bodyLength": 500,
+      "repoLanguage": "Go",
+      "mentionedFilesCount": 0
+    },
+    "expected": { "tier": "easy", "source": "heuristic", "score": 1 }
+  },
+  {
+    "id": "issue-08",
+    "title": "Document environment variables",
+    "input": {
+      "labels": ["documentation"],
+      "commentsCount": 0,
+      "ageDays": 3,
+      "bodyLength": 42,
+      "repoLanguage": null,
+      "mentionedFilesCount": 0
+    },
+    "expected": { "tier": "easy", "source": "heuristic", "score": 1 }
+  },
+  {
+    "id": "issue-09",
+    "title": "Refactor legacy authentication middleware",
+    "input": {
+      "labels": ["maintenance"],
+      "commentsCount": 0,
+      "ageDays": 400,
+      "bodyLength": 600,
+      "repoLanguage": "Ruby",
+      "mentionedFilesCount": 0
+    },
+    "expected": { "tier": "easy", "source": "heuristic", "score": 1 }
+  },
+  {
+    "id": "issue-10",
+    "title": "Update deprecated API examples in guides",
+    "input": {
+      "labels": ["documentation"],
+      "commentsCount": 2,
+      "ageDays": 15,
+      "bodyLength": 450,
+      "repoLanguage": "TypeScript",
+      "mentionedFilesCount": 4
+    },
+    "expected": { "tier": "easy", "source": "heuristic", "score": 1 }
+  },
+  {
+    "id": "issue-11",
+    "title": "Add pagination to audit log table",
+    "input": {
+      "labels": ["feature"],
+      "commentsCount": 4,
+      "ageDays": 30,
+      "bodyLength": 450,
+      "repoLanguage": "TypeScript",
+      "mentionedFilesCount": 1,
+      "manualOverride": "medium"
+    },
+    "expected": { "tier": "medium", "source": "manual", "score": 0 }
+  },
+  {
+    "id": "issue-12",
+    "title": "Replace session store with Redis adapter",
+    "input": {
+      "labels": ["feature", "backend"],
+      "commentsCount": 40,
+      "ageDays": 500,
+      "bodyLength": 30,
+      "repoLanguage": "Go",
+      "mentionedFilesCount": 6,
+      "manualOverride": "medium"
+    },
+    "expected": { "tier": "medium", "source": "manual", "score": 4 }
+  },
+  {
+    "id": "issue-13",
+    "title": "Investigate intermittent webhook timeout",
+    "input": {
+      "labels": ["bug"],
+      "commentsCount": 15,
+      "ageDays": 365,
+      "bodyLength": 520,
+      "repoLanguage": "Python",
+      "mentionedFilesCount": 1
+    },
+    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+  },
+  {
+    "id": "issue-14",
+    "title": "Improve validation messages for nested forms",
+    "input": {
+      "labels": ["enhancement"],
+      "commentsCount": 10,
+      "ageDays": 20,
+      "bodyLength": 99,
+      "repoLanguage": "TypeScript",
+      "mentionedFilesCount": 0
+    },
+    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+  },
+  {
+    "id": "issue-15",
+    "title": "Optimize database connection retry loop",
+    "input": {
+      "labels": ["bug"],
+      "commentsCount": 2,
+      "ageDays": 180,
+      "bodyLength": 500,
+      "repoLanguage": "Go",
+      "mentionedFilesCount": 3
+    },
+    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+  },
+  {
+    "id": "issue-16",
+    "title": "Add support for custom themes in editor",
+    "input": {
+      "labels": ["feature"],
+      "commentsCount": 5,
+      "ageDays": 15,
+      "bodyLength": 0,
+      "repoLanguage": "JavaScript",
+      "mentionedFilesCount": 10
+    },
+    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+  },
+  {
+    "id": "issue-17",
+    "title": "Handle OAuth token refresh race condition",
+    "input": {
+      "labels": ["bug"],
+      "commentsCount": 50,
+      "ageDays": 20,
+      "bodyLength": 800,
+      "repoLanguage": "TypeScript",
+      "mentionedFilesCount": 3
+    },
+    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+  },
+  {
+    "id": "issue-18",
+    "title": "Migrate date utilities to new locale API",
+    "input": {
+      "labels": ["maintenance"],
+      "commentsCount": 4,
+      "ageDays": 1000,
+      "bodyLength": 60,
+      "repoLanguage": "Python",
+      "mentionedFilesCount": 1
+    },
+    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+  },
+  {
+    "id": "issue-19",
+    "title": "Add CSV export to reports page",
+    "input": {
+      "labels": ["feature"],
+      "commentsCount": 10,
+      "ageDays": 0,
+      "bodyLength": 500,
+      "repoLanguage": "TypeScript",
+      "mentionedFilesCount": 3
+    },
+    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+  },
+  {
+    "id": "issue-20",
+    "title": "Support incremental builds in monorepo",
+    "input": {
+      "labels": ["build"],
+      "commentsCount": 3,
+      "ageDays": 250,
+      "bodyLength": 99,
+      "repoLanguage": "Rust",
+      "mentionedFilesCount": null
+    },
+    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+  },
+  {
+    "id": "issue-21",
+    "title": "Redesign multi-tenant authorization model",
+    "input": {
+      "labels": ["feature"],
+      "commentsCount": 0,
+      "ageDays": 5,
+      "bodyLength": 500,
+      "repoLanguage": "TypeScript",
+      "mentionedFilesCount": 0,
+      "manualOverride": "hard"
+    },
+    "expected": { "tier": "hard", "source": "manual", "score": 0 }
+  },
+  {
+    "id": "issue-22",
+    "title": "Split monolithic billing service",
+    "input": {
+      "labels": ["feature"],
+      "commentsCount": 0,
+      "ageDays": 50,
+      "bodyLength": 40,
+      "repoLanguage": "Go",
+      "mentionedFilesCount": 0,
+      "manualOverride": "hard"
+    },
+    "expected": { "tier": "hard", "source": "manual", "score": 1 }
+  },
+  {
+    "id": "issue-23",
+    "title": "Redesign plugin loading lifecycle",
+    "input": {
+      "labels": ["hard"],
+      "commentsCount": 0,
+      "ageDays": 1,
+      "bodyLength": 600,
+      "repoLanguage": "TypeScript",
+      "mentionedFilesCount": 0
+    },
+    "expected": { "tier": "hard", "source": "label", "score": 0 }
+  },
+  {
+    "id": "issue-24",
+    "title": "Rewrite event dispatcher for async handlers",
+    "input": {
+      "labels": ["Complex"],
+      "commentsCount": 3,
+      "ageDays": 400,
+      "bodyLength": 700,
+      "repoLanguage": "Python",
+      "mentionedFilesCount": 1
+    },
+    "expected": { "tier": "hard", "source": "label", "score": 1 }
+  },
+  {
+    "id": "issue-25",
+    "title": "Unify storage layer interfaces",
+    "input": {
+      "labels": ["architecture"],
+      "commentsCount": 4,
+      "ageDays": 20,
+      "bodyLength": 500,
+      "repoLanguage": "Go",
+      "mentionedFilesCount": 2
+    },
+    "expected": { "tier": "hard", "source": "label", "score": 0 }
+  },
+  {
+    "id": "issue-26",
+    "title": "Harden OAuth callback validation",
+    "input": {
+      "labels": ["good first issue", "security"],
+      "commentsCount": 30,
+      "ageDays": 500,
+      "bodyLength": 20,
+      "repoLanguage": "TypeScript",
+      "mentionedFilesCount": 6
+    },
+    "expected": { "tier": "hard", "source": "label", "score": 4 }
+  },
+  {
+    "id": "issue-27",
+    "title": "Speed up search indexing pipeline",
+    "input": {
+      "labels": ["performance", "help wanted"],
+      "commentsCount": 10,
+      "ageDays": 200,
+      "bodyLength": 500,
+      "repoLanguage": "Rust",
+      "mentionedFilesCount": 1
+    },
+    "expected": { "tier": "hard", "source": "label", "score": 2 }
+  },
+  {
+    "id": "issue-28",
+    "title": "Fix race in distributed lock renewal",
+    "input": {
+      "labels": ["bug"],
+      "commentsCount": 10,
+      "ageDays": 180,
+      "bodyLength": 99,
+      "repoLanguage": "Go",
+      "mentionedFilesCount": 2
+    },
+    "expected": { "tier": "hard", "source": "heuristic", "score": 3 }
+  },
+  {
+    "id": "issue-29",
+    "title": "Refactor cache invalidation across services",
+    "input": {
+      "labels": ["bug", "backend"],
+      "commentsCount": 20,
+      "ageDays": 365,
+      "bodyLength": 400,
+      "repoLanguage": "TypeScript",
+      "mentionedFilesCount": 3
+    },
+    "expected": { "tier": "hard", "source": "heuristic", "score": 3 }
+  },
+  {
+    "id": "issue-30",
+    "title": "Replace data ingestion pipeline",
+    "input": {
+      "labels": ["feature"],
+      "commentsCount": 50,
+      "ageDays": 800,
+      "bodyLength": 0,
+      "repoLanguage": "Python",
+      "mentionedFilesCount": 5
+    },
+    "expected": { "tier": "hard", "source": "heuristic", "score": 4 }
+  }
+]

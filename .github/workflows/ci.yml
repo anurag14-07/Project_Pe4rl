@@ -71,3 +71,5 @@ jobs:
           # use only TEST_DATABASE_URL.
           DATABASE_URL: postgresql://osquest:osquest@localhost:5432/osquest
           TEST_DATABASE_URL: postgresql://osquest:osquest@localhost:5432/osquest_test
+      - name: Core coverage
+        run: pnpm --filter @osquest/core test:coverage
