@@ -1,0 +1,13 @@
+{
+  "type": "file",
+  "encoding": "base64",
+  "size": 23,
+  "name": "CODEOWNERS",
+  "path": ".github/CODEOWNERS",
+  "content": "IyBDT0RFT1dORVJTCiogQG9jdG9jYXQK",
+  "sha": "6f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a",
+  "url": "https://api.github.com/repos/octocat/Hello-World/contents/.github/CODEOWNERS?ref=main",
+  "html_url": "https://github.com/octocat/Hello-World/blob/main/.github/CODEOWNERS",
+  "git_url": "https://api.github.com/repos/octocat/Hello-World/git/blobs/6f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a",
+  "download_url": "https://raw.githubusercontent.com/octocat/Hello-World/main/.github/CODEOWNERS"
+}

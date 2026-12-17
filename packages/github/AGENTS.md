@@ -1,0 +1,7 @@
+- Only apps/worker and server-side admin/submission code may import this package. Never import it in public page code.
+- Every response is parsed with a zod schema. If GitHub changes a shape, we fail loudly in one place.
+- Respect rate limits proactively: read x-ratelimit-remaining and x-ratelimit-reset, and GraphQL rateLimit { cost remaining resetAt }.
+- Honor retry-after and secondary-rate-limit responses. Never hammer after a 403/429.
+- Use conditional requests (If-None-Match with ETag). A 304 is a success that costs nothing against the primary limit for authenticated requests.
+- Tests use recorded fixtures (JSON files). No live network calls in unit tests.
+- Tokens come from the pool in config. Never log a token, and redact Authorization headers in error objects.

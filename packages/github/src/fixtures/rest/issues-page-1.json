@@ -1,0 +1,63 @@
+[
+  {
+    "id": 9001,
+    "node_id": "I_kwDOIssue101",
+    "number": 101,
+    "title": "Add a CLI flag for JSON output",
+    "body": "It would help scripts if the CLI supported `--json`.",
+    "state": "open",
+    "labels": [
+      {
+        "id": 11,
+        "node_id": "LA_11",
+        "name": "good first issue",
+        "color": "7057ff",
+        "description": "Good for newcomers"
+      },
+      {
+        "id": 12,
+        "node_id": "LA_12",
+        "name": "enhancement",
+        "color": "a2eeef",
+        "description": null
+      }
+    ],
+    "comments": 3,
+    "user": { "login": "alice", "id": 1001, "node_id": "MDQ6VXNlcjEwMDE=" },
+    "created_at": "2026-11-01T10:00:00Z",
+    "updated_at": "2026-12-10T15:30:00Z"
+  },
+  {
+    "id": 9002,
+    "node_id": "I_kwDOPr102",
+    "number": 102,
+    "title": "Fix typo in docs",
+    "body": "PR that fixes a docs typo.",
+    "state": "open",
+    "labels": [],
+    "comments": 0,
+    "user": { "login": "bob", "id": 1002, "node_id": "MDQ6VXNlcjEwMDI=" },
+    "created_at": "2026-11-05T10:00:00Z",
+    "updated_at": "2026-12-11T11:00:00Z",
+    "pull_request": {
+      "url": "https://api.github.com/repos/octocat/Hello-World/pulls/102",
+      "html_url": "https://github.com/octocat/Hello-World/pull/102",
+      "diff_url": "https://github.com/octocat/Hello-World/pull/102.diff",
+      "patch_url": "https://github.com/octocat/Hello-World/pull/102.patch",
+      "merged_at": null
+    }
+  },
+  {
+    "id": 9003,
+    "node_id": "I_kwDOIssue103",
+    "number": 103,
+    "title": "Document environment variables",
+    "body": null,
+    "state": "open",
+    "labels": ["documentation"],
+    "comments": 1,
+    "user": null,
+    "created_at": "2026-11-08T09:00:00Z",
+    "updated_at": "2026-12-12T09:15:00Z"
+  }
+]

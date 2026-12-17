@@ -1,0 +1,24 @@
+[
+  {
+    "type": "file",
+    "size": 262,
+    "name": "CONTRIBUTING.md",
+    "path": "docs/CONTRIBUTING.md",
+    "sha": "1111111111111111111111111111111111111111",
+    "url": "https://api.github.com/repos/octocat/Hello-World/contents/docs/CONTRIBUTING.md?ref=main",
+    "html_url": "https://github.com/octocat/Hello-World/blob/main/docs/CONTRIBUTING.md",
+    "git_url": "https://api.github.com/repos/octocat/Hello-World/git/blobs/1111111111111111111111111111111111111111",
+    "download_url": "https://raw.githubusercontent.com/octocat/Hello-World/main/docs/CONTRIBUTING.md"
+  },
+  {
+    "type": "dir",
+    "size": 0,
+    "name": "nested",
+    "path": "docs/nested",
+    "sha": "2222222222222222222222222222222222222222",
+    "url": "https://api.github.com/repos/octocat/Hello-World/contents/docs/nested?ref=main",
+    "html_url": "https://github.com/octocat/Hello-World/tree/main/docs/nested",
+    "git_url": "https://api.github.com/repos/octocat/Hello-World/git/trees/2222222222222222222222222222222222222222",
+    "download_url": null
+  }
+]

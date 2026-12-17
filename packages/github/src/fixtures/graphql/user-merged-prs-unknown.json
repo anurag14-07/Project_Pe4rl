@@ -1,0 +1,54 @@
+{
+  "data": {
+    "user": {
+      "pullRequests": {
+        "nodes": [
+          {
+            "id": "PR_kwDOExample5",
+            "number": 50,
+            "title": "Large refactor across many files",
+            "url": "https://github.com/octocat/Hello-World/pull/50",
+            "mergedAt": "2026-12-05T10:00:00Z",
+            "mergedBy": { "login": "octocat" },
+            "additions": 900,
+            "deletions": 100,
+            "changedFiles": 120,
+            "updatedAt": "2026-12-06T10:00:00Z",
+            "author": { "login": "alice" },
+            "repository": {
+              "id": "R_kgDOExample",
+              "fullDatabaseId": "1296269",
+              "databaseId": 1296269,
+              "nameWithOwner": "octocat/Hello-World",
+              "name": "Hello-World",
+              "owner": { "login": "octocat" }
+            },
+            "closingIssuesReferences": {
+              "nodes": [
+                {
+                  "number": 103,
+                  "repository": { "nameWithOwner": "octocat/Hello-World" }
+                }
+              ]
+            },
+            "files": {
+              "nodes": [{ "path": "src/index.ts" }],
+              "pageInfo": { "hasNextPage": true }
+            }
+          }
+        ],
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+        }
+      }
+    },
+    "rateLimit": {
+      "limit": 5000,
+      "remaining": 4994,
+      "used": 6,
+      "resetAt": "2026-12-17T01:00:00Z",
+      "cost": 1
+    }
+  }
+}

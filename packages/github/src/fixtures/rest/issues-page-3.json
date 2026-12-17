@@ -1,0 +1,23 @@
+[
+  {
+    "id": 9006,
+    "node_id": "I_kwDOIssue106",
+    "number": 106,
+    "title": "Improve error message for missing token",
+    "body": "Mention GITHUB_TOKENS in the startup error.",
+    "state": "open",
+    "labels": [
+      {
+        "id": 14,
+        "node_id": "LA_14",
+        "name": "good first issue",
+        "color": "7057ff",
+        "description": null
+      }
+    ],
+    "comments": 0,
+    "user": { "login": "erin", "id": 1005, "node_id": "MDQ6VXNlcjEwMDU=" },
+    "created_at": "2026-11-20T10:00:00Z",
+    "updated_at": "2026-12-15T10:45:00Z"
+  }
+]

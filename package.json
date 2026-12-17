@@ -23,6 +23,7 @@
     "format": "biome format --write .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:live": "pnpm --filter @osquest/github test:live",
     "test:turbo": "turbo run test",
     "prepare": "lefthook install"
   },

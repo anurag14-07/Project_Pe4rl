@@ -292,7 +292,15 @@ importers:
         specifier: ^4.23.16
         version: 4.23.16
 
-  packages/github: {}
+  packages/github:
+    dependencies:
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@osquest/config':
+        specifier: workspace:*
+        version: link:../config
 
 packages:
 

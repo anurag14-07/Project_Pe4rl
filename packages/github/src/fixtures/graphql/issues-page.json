@@ -1,0 +1,49 @@
+{
+  "data": {
+    "repository": {
+      "issues": {
+        "nodes": [
+          {
+            "id": "I_kwDOIssue101",
+            "fullDatabaseId": "9001",
+            "number": 101,
+            "title": "Add a CLI flag for JSON output",
+            "body": "It would help scripts if the CLI supported `--json`.",
+            "state": "OPEN",
+            "createdAt": "2026-11-01T10:00:00Z",
+            "updatedAt": "2026-12-10T15:30:00Z",
+            "author": { "login": "alice" },
+            "labels": {
+              "nodes": [{ "name": "good first issue" }, { "name": "enhancement" }]
+            },
+            "comments": { "totalCount": 3 }
+          },
+          {
+            "id": "I_kwDOIssue103",
+            "fullDatabaseId": "9003",
+            "number": 103,
+            "title": "Document environment variables",
+            "body": null,
+            "state": "OPEN",
+            "createdAt": "2026-11-08T09:00:00Z",
+            "updatedAt": "2026-12-12T09:15:00Z",
+            "author": null,
+            "labels": { "nodes": [{ "name": "documentation" }] },
+            "comments": { "totalCount": 1 }
+          }
+        ],
+        "pageInfo": {
+          "hasNextPage": true,
+          "endCursor": "cursor-issues-page-2"
+        }
+      }
+    },
+    "rateLimit": {
+      "limit": 5000,
+      "remaining": 4998,
+      "used": 2,
+      "resetAt": "2026-12-17T01:00:00Z",
+      "cost": 1
+    }
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "total_count": 2,
+  "incomplete_results": false,
+  "items": [
+    {
+      "id": 1296269,
+      "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+      "name": "Hello-World",
+      "full_name": "octocat/Hello-World",
+      "owner": { "login": "octocat", "id": 583231, "node_id": "MDQ6VXNlcjU4MzIzMQ==" },
+      "description": "My first repository on GitHub!",
+      "fork": false,
+      "created_at": "2024-01-15T10:00:00Z",
+      "updated_at": "2026-12-01T08:30:00Z",
+      "pushed_at": "2026-12-10T12:00:00Z",
+      "size": 108,
+      "stargazers_count": 1520,
+      "forks_count": 320,
+      "open_issues_count": 12,
+      "language": "TypeScript",
+      "default_branch": "main",
+      "topics": ["cli", "open-source"],
+      "visibility": "public",
+      "archived": false,
+      "license": { "key": "mit", "name": "MIT License", "spdx_id": "MIT" }
+    },
+    {
+      "id": 777777,
+      "node_id": "MDEwOlJlcG9zaXRvcnk3Nzc3Nzc=",
+      "name": "tiny-lib",
+      "full_name": "smalltools/tiny-lib",
+      "owner": { "login": "smalltools", "id": 222200, "node_id": "MDQ6VXNlcjIyMjIwMA==" },
+      "description": null,
+      "fork": false,
+      "created_at": "2025-06-01T10:00:00Z",
+      "updated_at": "2026-10-01T08:30:00Z",
+      "pushed_at": null,
+      "size": 5,
+      "stargazers_count": 2,
+      "forks_count": 0,
+      "open_issues_count": 0,
+      "language": null,
+      "default_branch": "trunk",
+      "topics": [],
+      "visibility": "public",
+      "archived": false,
+      "license": null
+    }
+  ]
+}

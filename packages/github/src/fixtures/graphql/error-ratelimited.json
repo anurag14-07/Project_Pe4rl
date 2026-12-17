@@ -1,0 +1,19 @@
+{
+  "data": {
+    "repository": null,
+    "rateLimit": {
+      "limit": 5000,
+      "remaining": 0,
+      "used": 5000,
+      "resetAt": "2026-12-17T01:00:00Z",
+      "cost": 0
+    }
+  },
+  "errors": [
+    {
+      "type": "RATE_LIMITED",
+      "message": "API rate limit exceeded for user ID 1.",
+      "path": ["repository"]
+    }
+  ]
+}

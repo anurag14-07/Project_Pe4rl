@@ -1,0 +1,48 @@
+{
+  "data": {
+    "r0": {
+      "id": "R_kgDOExample",
+      "fullDatabaseId": "1296269",
+      "name": "Hello-World",
+      "nameWithOwner": "octocat/Hello-World",
+      "owner": { "login": "octocat" },
+      "description": "My first repository on GitHub!",
+      "isArchived": false,
+      "isEmpty": false,
+      "isFork": false,
+      "visibility": "PUBLIC",
+      "stargazerCount": 1520,
+      "forkCount": 320,
+      "pushedAt": "2026-12-10T12:00:00Z",
+      "createdAt": "2024-01-15T10:00:00Z",
+      "updatedAt": "2026-12-01T08:30:00Z",
+      "defaultBranchRef": { "name": "main" },
+      "primaryLanguage": { "name": "TypeScript" },
+      "licenseInfo": {
+        "key": "mit",
+        "name": "MIT License",
+        "spdxId": "MIT"
+      },
+      "repositoryTopics": {
+        "nodes": [{ "topic": { "name": "cli" } }]
+      },
+      "issues": { "totalCount": 12 }
+    },
+    "r1": null,
+    "r2": null,
+    "rateLimit": {
+      "limit": 5000,
+      "remaining": 4997,
+      "used": 3,
+      "resetAt": "2026-12-17T01:00:00Z",
+      "cost": 3
+    }
+  },
+  "errors": [
+    {
+      "type": "FORBIDDEN",
+      "message": "Resource not accessible by integration",
+      "path": ["r2"]
+    }
+  ]
+}

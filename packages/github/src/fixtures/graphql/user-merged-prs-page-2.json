@@ -1,0 +1,73 @@
+{
+  "data": {
+    "user": {
+      "pullRequests": {
+        "nodes": [
+          {
+            "id": "PR_kwDOExample3",
+            "number": 35,
+            "title": "Refactor parser internals",
+            "url": "https://github.com/octocat/Hello-World/pull/35",
+            "mergedAt": "2026-11-25T10:00:00Z",
+            "mergedBy": { "login": "octocat" },
+            "additions": 64,
+            "deletions": 21,
+            "changedFiles": 2,
+            "updatedAt": "2026-11-25T10:00:00Z",
+            "author": { "login": "alice" },
+            "repository": {
+              "id": "R_kgDOExample",
+              "fullDatabaseId": "1296269",
+              "databaseId": 1296269,
+              "nameWithOwner": "octocat/Hello-World",
+              "name": "Hello-World",
+              "owner": { "login": "octocat" }
+            },
+            "closingIssuesReferences": { "nodes": [] },
+            "files": {
+              "nodes": [{ "path": "src/parser.ts" }],
+              "pageInfo": { "hasNextPage": false }
+            }
+          },
+          {
+            "id": "PR_kwDOExample4",
+            "number": 30,
+            "title": "Bump dependency versions",
+            "url": "https://github.com/octocat/Hello-World/pull/30",
+            "mergedAt": "2026-11-20T10:00:00Z",
+            "mergedBy": { "login": "octocat" },
+            "additions": 12,
+            "deletions": 12,
+            "changedFiles": 1,
+            "updatedAt": "2026-11-21T10:00:00Z",
+            "author": { "login": "alice" },
+            "repository": {
+              "id": "R_kgDOExample",
+              "fullDatabaseId": "1296269",
+              "databaseId": 1296269,
+              "nameWithOwner": "octocat/Hello-World",
+              "name": "Hello-World",
+              "owner": { "login": "octocat" }
+            },
+            "closingIssuesReferences": { "nodes": [] },
+            "files": {
+              "nodes": [{ "path": "package.json" }],
+              "pageInfo": { "hasNextPage": false }
+            }
+          }
+        ],
+        "pageInfo": {
+          "hasNextPage": true,
+          "endCursor": "cursor-page-3"
+        }
+      }
+    },
+    "rateLimit": {
+      "limit": 5000,
+      "remaining": 4995,
+      "used": 5,
+      "resetAt": "2026-12-17T01:00:00Z",
+      "cost": 2
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "id": 8000001,
+  "node_id": "MDEwOlJlcG9zaXRvcnk4MDAwMDAx",
+  "name": "empty-project",
+  "full_name": "fresh/empty-project",
+  "private": false,
+  "owner": {
+    "login": "fresh",
+    "id": 700001,
+    "node_id": "MDQ6VXNlcjcwMDAwMQ=="
+  },
+  "html_url": "https://github.com/fresh/empty-project",
+  "description": null,
+  "fork": false,
+  "created_at": "2026-12-16T10:00:00Z",
+  "updated_at": "2026-12-16T10:00:00Z",
+  "pushed_at": null,
+  "size": 0,
+  "stargazers_count": 0,
+  "forks_count": 0,
+  "open_issues_count": 0,
+  "language": null,
+  "default_branch": "main",
+  "topics": [],
+  "visibility": "public",
+  "archived": false,
+  "disabled": false,
+  "license": null
+}

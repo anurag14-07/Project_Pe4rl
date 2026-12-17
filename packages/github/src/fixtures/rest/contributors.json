@@ -1,0 +1,26 @@
+[
+  {
+    "login": "octocat",
+    "id": 583231,
+    "node_id": "MDQ6VXNlcjU4MzIzMQ==",
+    "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+    "html_url": "https://github.com/octocat",
+    "contributions": 120
+  },
+  {
+    "login": "hubot",
+    "id": 1,
+    "node_id": "MDQ6VXNlcjE=",
+    "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4",
+    "html_url": "https://github.com/hubot",
+    "contributions": 45
+  },
+  {
+    "login": "mona",
+    "id": 583232,
+    "node_id": "MDQ6VXNlcjU4MzIzMg==",
+    "avatar_url": null,
+    "html_url": null,
+    "contributions": 7
+  }
+]
