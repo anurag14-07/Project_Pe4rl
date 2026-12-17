@@ -1,0 +1,139 @@
+# Worker (apps/worker)
+
+Long-running Node process that keeps Postgres fresh from GitHub. Visitors never
+trigger GitHub calls; only this process talks to GitHub, via `@osquest/github`.
+Queue: pg-boss 12 (Postgres-backed, no Redis). Schedules, payload schemas, and
+retry policy live in `apps/worker/src/schedule.ts` and `apps/worker/src/payloads.ts`.
+
+## Jobs
+
+| Queue | Schedule (UTC) | Payload | Concurrency | Notes |
+| --- | --- | --- | --- | --- |
+| `discover-repos` | Mon 03:00 + manual | `{queries?, maxPagesPerQuery?, perPage?}` | 1 | Search gates: license present, public, not archived/fork/empty, pushed within 12 months, ≥3 open issues. Writes **hidden only**. |
+| `sync-repo` | manual + `schedule-sync` | `{repoId}` | 5 | Facts (ETag), contributors, CODEOWNERS/MAINTAINERS, README summary if empty. Rename by GitHub ID; archived listed → `hidden` + audit; deleted → `removed` only after 2 consecutive `not_found` audits. Enqueues `sync-issues` + `revalidate-web`. |
+| `sync-issues` | enqueued by `sync-repo` | `{repoId, maxPages?, pageSize?}` | 5 | Full paginated fetch (GraphQL, cap 25×50). Only after a **complete** fetch: upsert + close absent. Page-cap/failure → stats `truncated: true`, no writes. Manual difficulty preserved. |
+| `schedule-sync` | every 10 min | `{batchLimit?}` | 1 | Listed: hot 45m / quiet 24h. Hidden: once when first seen, then weekly. Removed never. `singletonKey=sync-repo:{repoId}`. Quota guard below. |
+| `snapshot-stars` | daily 00:10 | `{}` | 1 | One `repo_snapshots` row per listed repo per UTC day; same-day rerun inserts nothing. |
+| `recompute-trending` | every 30 min | `{}` | 1 | 7d gains from snapshots (missing baseline → 0), `@osquest/core` `trendingScore`, bulk update. Enqueues revalidate `home`. |
+| `refresh-leaderboards` | every 5 min | `{}` | 1 | `REFRESH MATERIALIZED VIEW CONCURRENTLY` for both views. |
+| `revalidate-web` | enqueued | `{tags, reason?}` | 2 | `POST {SITE_URL}/api/revalidate`, `Authorization: Bearer REVALIDATE_SECRET`, JSON `{tags}`. Own job: failure never fails a sync. Dev failures log at debug only. |
+
+Every queue has retry with exponential backoff (queue-configured) and a
+dead-letter queue named `{queue}-dead-letter`. Failed jobs also land in
+`job_runs` with `status='failed'`.
+
+## Running
+
+```bash
+pnpm dev:worker                       # tsx watch, all jobs
+pnpm --filter @osquest/worker dev -- --only=sync-repo,sync-issues
+WORKER_ONLY_JOBS=sync-repo,sync-issues pnpm dev:worker
+pnpm worker:run-job sync-repo '{"repoId":"<uuid>"}'
+pnpm worker:add-repo owner/name            # human seed: listed, sets listed_at
+pnpm worker:add-repo owner/name --hidden   # candidate only; never downgrades listed
+pnpm worker:list-candidates [--status=hidden|listed|removed] [--limit=50]
+GET /healthz  # DB check, per-job last success, pg-boss queue depth (WORKER_PORT, default 8081)
+```
+
+Ctrl+C / SIGTERM: handlers check the shutdown signal between items, pg-boss
+stops gracefully (30s), then the health server, boss, and DB pool close.
+
+## Reliability rules implemented
+
+- **Idempotency:** upserts on `github_id`/`node_id`/`(repo_id, day)`; maintainer
+  sets replaced per source in a transaction; re-running any job converges to the
+  same app state (verified by integration tests running each job twice).
+- **Poison isolation:** sync jobs are per-repo; batch jobs catch per item and
+  record `stats.errors`, continuing with the rest.
+- **Rate limits:** typed `rate_limited`/`secondary_rate_limited` results become an
+  internal deferral — the runner enqueues a replacement job with
+  `startAfter = resetAt` (singleton-guarded) and records `deferred: true` instead
+  of retrying immediately. Direct CLI runs surface the error instead.
+- **Quota budget guard:** `schedule-sync` enqueues nothing while the first core
+  token's `remaining` is below **20% of its limit**. Once the reset window
+  passes, the pool snapshot refreshes and scheduling resumes on its own. (With
+  multiple tokens the guard reads token 0's snapshot; raise token counts rather
+  than lowering the guard.)
+- **ETags:** validators live in `http_cache` and are only sent when the repo row
+  exists (`sync-repo` loads the row first; `add-repo` uses a validator-free client
+  for a brand-new repo). A 304 counts as `notModifiedHits` in `job_runs.stats`.
+- **`job_runs` stats:** `itemsProcessed`, `apiCalls`, `notModifiedHits`,
+  `errors[]`, `durationMs`, plus job-specific keys (`truncated`, `quotaGuard`,
+  `deferred`, `closed`, …). Logs are pino JSON with a per-job correlation id
+  (the pg-boss job id). Tokens and URLs are never logged.
+
+## Admin: failed jobs
+
+Authoritative, portable source is `job_runs`:
+
+```sql
+SELECT name, started_at, finished_at, stats
+FROM job_runs
+WHERE status = 'failed'
+ORDER BY started_at DESC
+LIMIT 50;
+```
+
+pg-boss retains failed jobs (and dead-letter copies) in its own schema:
+
+```sql
+SELECT name, data, retry_count, output, created_on, started_on, completed_on
+FROM pgboss.job
+WHERE state = 'failed'
+ORDER BY created_on DESC
+LIMIT 50;
+```
+
+## GitHub quota math (500 repos, full refresh)
+
+Per repo, steady state (summary already curated, CODEOWNERS found on 2nd try average):
+
+| Step | Calls | Bucket |
+| --- | --- | --- |
+| `getRepo` | 1 (304 often: call made, 0 quota) | core |
+| contributors (top 10) | 1 page | core |
+| maintainer files | 1–4 (assume 2) | core |
+| README | 0 steady / 1 first sync | core |
+| issues (GraphQL, 50/page, assume ~30 open) | 1 (busy repo ~4) | graphql points |
+
+- Typical steady refresh: ~5 calls/repo → **~2,500 calls for 500 repos** (≈50% of
+  one token's 5,000/hour core quota; 304s reduce quota, not the call count).
+- First-ever sync: ~6/repo → **~3,000**.
+- Worst planned case (4 maintainer probes + 4 issue pages): ~11/repo → **~5,500**,
+  i.e. a little over one token-hour; the scheduler staggers this across windows
+  and the 20% quota guard pauses enqueueing near exhaustion.
+- GraphQL issue pages cost roughly 1–2 points each → ~500–1,000 points per full
+  refresh against the separate 5,000 points/hour/user budget.
+- Discovery (weekly) is separate: 6 queries × 2 pages = 12 search calls/week,
+  paced by the client's 30 requests/minute/token search limiter.
+
+## Operations caveats
+
+- **Direct endpoint required:** worker startup rejects `DATABASE_URL` hosts
+  containing `-pooler` (Neon pooled endpoint) with a URL-free error. pg-boss
+  needs the direct connection string; app queries would work through the pooler,
+  polling/maintenance would not be reliable.
+- **Neon auto-suspend:** pg-boss polling wakes the compute on every poll, which
+  fights scale-to-zero. Dev defaults are deliberately long
+  (`PGBOSS_POLL_INTERVAL_SECONDS=5`, `PGBOSS_MAINTENANCE_INTERVAL_SECONDS=120`);
+  raise them further (or stop the worker) when you want the database to suspend.
+  After a cold wake, the first polls may be slow, scheduled occurrences missed
+  while suspended are skipped by pg-boss (`missed: skip` default), and retries
+  simply land later — no data loss, just latency.
+- **Revalidate contract (Part 06 must implement):** `POST /api/revalidate` with
+  `Authorization: Bearer REVALIDATE_SECRET` and JSON `{ "tags": ["repo:{repoId}", "home"] }`.
+  The web endpoint does not exist yet; until it does, `revalidate-web` jobs fail
+  (logged, retried, then dead-lettered) without affecting syncs.
+- **Maintainer parsing:** CODEOWNERS/MAINTAINERS lines keep individual
+  `@login` owners only; org/team entries (`@org/team`) and emails are skipped
+  (expanding teams needs a members API call — deferred).
+
+## Tests
+
+`pnpm --filter @osquest/worker test` — unit tests (parsers, pooler guard, due
+tiers) plus integration tests against a real Postgres
+(`TEST_DATABASE_URL` via the `@osquest/db` guard + `openTestDatabase()`, fake
+GitHub client injected, no network). Covered: every job twice-idempotent,
+rename, delete-after-two-404s, archived→hidden, 304, truncated/failed issue
+fetch, rate-limit mid-batch, poison repo, quota guard, adaptive due selection,
+snapshot/trending, and pg-boss retry recovery after a transient failure.

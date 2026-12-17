@@ -1,0 +1,87 @@
+import { z } from "zod";
+
+export const JOB_NAMES = [
+  "discover-repos",
+  "sync-repo",
+  "sync-issues",
+  "schedule-sync",
+  "snapshot-stars",
+  "recompute-trending",
+  "refresh-leaderboards",
+  "revalidate-web",
+] as const;
+
+export type JobName = (typeof JOB_NAMES)[number];
+
+export function isJobName(value: string): value is JobName {
+  return (JOB_NAMES as readonly string[]).includes(value);
+}
+
+const uuidSchema = z.string().uuid();
+
+export const discoverReposPayloadSchema = z
+  .object({
+    queries: z.array(z.string().trim().min(1).max(256)).max(12).optional(),
+    maxPagesPerQuery: z.number().int().min(1).max(10).optional(),
+    perPage: z.number().int().min(1).max(100).optional(),
+  })
+  .strict();
+export type DiscoverReposPayload = z.infer<typeof discoverReposPayloadSchema>;
+
+export const repoJobPayloadSchema = z.object({ repoId: uuidSchema }).strict();
+export type RepoJobPayload = z.infer<typeof repoJobPayloadSchema>;
+
+export const scheduleSyncPayloadSchema = z
+  .object({
+    batchLimit: z.number().int().min(1).max(1000).optional(),
+  })
+  .strict();
+export type ScheduleSyncPayload = z.infer<typeof scheduleSyncPayloadSchema>;
+
+export const emptyPayloadSchema = z.object({}).strict();
+export type EmptyPayload = z.infer<typeof emptyPayloadSchema>;
+
+export const syncIssuesPayloadSchema = z
+  .object({
+    repoId: uuidSchema,
+    maxPages: z.number().int().min(1).max(100).optional(),
+    pageSize: z.number().int().min(1).max(100).optional(),
+  })
+  .strict();
+export type SyncIssuesPayload = z.infer<typeof syncIssuesPayloadSchema>;
+
+export const revalidateWebPayloadSchema = z
+  .object({
+    tags: z.array(z.string().trim().min(1).max(128)).min(1).max(20),
+    reason: z.string().trim().min(1).max(64).optional(),
+  })
+  .strict();
+export type RevalidateWebPayload = z.infer<typeof revalidateWebPayloadSchema>;
+
+export const jobPayloadSchemas = {
+  "discover-repos": discoverReposPayloadSchema,
+  "sync-repo": repoJobPayloadSchema,
+  "sync-issues": syncIssuesPayloadSchema,
+  "schedule-sync": scheduleSyncPayloadSchema,
+  "snapshot-stars": emptyPayloadSchema,
+  "recompute-trending": emptyPayloadSchema,
+  "refresh-leaderboards": emptyPayloadSchema,
+  "revalidate-web": revalidateWebPayloadSchema,
+} as const;
+
+export type JobPayload<TName extends JobName = JobName> = z.infer<
+  (typeof jobPayloadSchemas)[TName]
+>;
+
+export function parseJobPayload<TName extends JobName>(
+  name: TName,
+  data: unknown,
+): JobPayload<TName> {
+  const result = jobPayloadSchemas[name].safeParse(data ?? {});
+  if (!result.success) {
+    throw new Error(
+      `Invalid payload for job ${name}: ${result.error.issues[0]?.message ?? "invalid"}`,
+    );
+  }
+  return result.data as JobPayload<TName>;
+}
