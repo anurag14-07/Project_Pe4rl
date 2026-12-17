@@ -203,6 +203,8 @@ Every helper returns `Result<T, GitHubError>`; errors have `kind`, `retryable`, 
   chunk may over- or under-estimate cost, but the next chunk adapts. The hard cap of 50
   aliases per request is never exceeded.
 - The live test (`pnpm test:live`) reads tokens via `loadGitHubTokens()` from
-  `@osquest/config`; if `GITHUB_TOKENS` is unset/blank it skips silently. It makes 3
-  real calls (REST repo, README, GraphQL overview) against `octocat/Hello-World` and
-  never prints a token.
+  `@osquest/config`; if `GITHUB_TOKENS` is unset/blank it skips through Vitest's skip
+  mechanism and prints `live: skipped (no GITHUB_TOKENS)`. It makes 3 real calls (REST
+  repo, README, GraphQL overview) against `octocat/Hello-World`, prints one summary line
+  (`live: N calls ok, core quota remaining X, graphql cost Y`), and never prints a token
+  or Authorization header.

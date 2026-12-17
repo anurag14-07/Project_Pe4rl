@@ -12,6 +12,8 @@ export interface RateLimitSnapshot {
   readonly remaining: number | null;
   readonly resetAt: Date | null;
   readonly fetchedAt: Date;
+  /** Actual GraphQL query cost from the last response, when reported. */
+  readonly cost?: number | null;
 }
 
 export type AcquireResult =
@@ -23,6 +25,7 @@ interface TokenBucket {
   remaining: number | null;
   resetAt: Date | null;
   fetchedAt: Date | null;
+  cost: number | null;
 }
 
 function isExhausted(bucket: TokenBucket, nowMs: number): boolean {
@@ -80,6 +83,7 @@ export class TokenPool {
         remaining: null,
         resetAt: null,
         fetchedAt: null,
+        cost: null,
       }));
       this.#buckets.set(resource, buckets);
     }
@@ -146,6 +150,7 @@ export class TokenPool {
       bucket.resetAt = resetAt;
     }
     bucket.fetchedAt = snapshot.fetchedAt;
+    bucket.cost = snapshot.cost ?? null;
   }
 
   /** Marks a token exhausted until resetAt after a primary rate-limit response. */
@@ -172,6 +177,11 @@ export class TokenPool {
       resetAt: bucket.resetAt,
       fetchedAt: bucket.fetchedAt ?? this.#now(),
     };
+  }
+
+  /** Actual GraphQL query cost from the last response, for diagnostics only. */
+  lastCost(tokenIndex: number, resource: RateLimitResource): number | null {
+    return this.#bucketsFor(resource)[tokenIndex]?.cost ?? null;
   }
 
   tokenAt(index: number): string | undefined {

@@ -69,6 +69,14 @@ describe("TokenPool", () => {
       resetAt: new Date(time.now().getTime() + 1_000),
       fetchedAt: time.now(),
     });
+    pool.update(0, "graphql", {
+      limit: 5_000,
+      remaining: 4_999,
+      resetAt: new Date(time.now().getTime() + 60_000),
+      fetchedAt: time.now(),
+      cost: 7,
+    });
+    expect(pool.lastCost(0, "graphql")).toBe(7);
     expect(pool.acquire("core").ok).toBe(false);
     time.advance(1_000);
     const after = pool.acquire("core");

@@ -450,6 +450,7 @@ export class GraphqlApi {
       remaining: rateLimit.remaining,
       resetAt: rateLimit.resetAt,
       fetchedAt: this.#now(),
+      cost: rateLimit.cost,
     });
   }
 
