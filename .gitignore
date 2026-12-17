@@ -13,6 +13,8 @@ next-env.d.ts
 
 # tests
 coverage/
+test-results/
+playwright-report/
 
 # environment files (only the template and safe test values are committed)
 .env

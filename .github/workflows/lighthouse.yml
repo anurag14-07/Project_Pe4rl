@@ -1,0 +1,40 @@
+name: Lighthouse (warn-first)
+
+# Warn-first: the job is continue-on-error until budgets are proven on the
+# seeded database in CI. Tighten assertions in .lighthouserc.json later.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "apps/web/**"
+      - ".lighthouserc.json"
+  pull_request:
+    paths:
+      - "apps/web/**"
+      - ".lighthouserc.json"
+
+jobs:
+  lighthouse:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SITE_URL: http://127.0.0.1:3100
+      AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+      AUTH_GITHUB_ID: ci-placeholder
+      AUTH_GITHUB_SECRET: ci-placeholder
+      RESEND_API_KEY: ci-placeholder
+      ADMIN_GITHUB_IDS: "1"
+      REVALIDATE_SECRET: ci-placeholder-revalidate-secret-32chars
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Lighthouse CI
+        run: pnpm dlx @lhci/cli@0.15.1 autorun
