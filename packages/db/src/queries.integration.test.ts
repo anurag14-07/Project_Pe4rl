@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { DatabaseHandle } from "./client";
 import {
   getLeaderboard,
+  getRepoFilterOptions,
   getRepoWithIssues,
   getUserTotals,
   InvalidCursorError,
@@ -101,6 +102,51 @@ describe("listRepos", () => {
     expect(new Set(seen).size).toBe(seen.length);
   });
 
+  it("filters by license, min stars, beginner issues and recency; sorts by stars and newest", async () => {
+    const match = await createRepo(handle, {
+      licenseSpdx: "MIT",
+      stars: 500,
+      pushedAt: new Date(),
+      listedAt: new Date("2026-12-01T00:00:00Z"),
+    });
+    await createIssue(handle, match.id, { labels: ["Good First Issue"] });
+    const other = await createRepo(handle, {
+      licenseSpdx: "Apache-2.0",
+      stars: 5,
+      pushedAt: new Date("2020-01-01T00:00:00Z"),
+      listedAt: new Date("2026-01-01T00:00:00Z"),
+    });
+    await createIssue(handle, other.id, { labels: ["bug"] });
+
+    expect((await listRepos(handle.db, { license: "MIT" })).items.map((i) => i.id)).toEqual([
+      match.id,
+    ]);
+    expect((await listRepos(handle.db, { minStars: 100 })).items.map((i) => i.id)).toEqual([
+      match.id,
+    ]);
+    const beginner = await listRepos(handle.db, { hasBeginnerIssues: true });
+    expect(beginner.items.map((i) => i.id)).toEqual([match.id]);
+    expect(beginner.items[0]?.beginnerIssueCount).toBe(1);
+    expect((await listRepos(handle.db, { pushedWithinDays: 30 })).items.map((i) => i.id)).toEqual([
+      match.id,
+    ]);
+
+    const byStars = await listRepos(handle.db, { sort: "stars", limit: 1 });
+    expect(byStars.items.map((i) => i.id)).toEqual([match.id]);
+    const byStars2 = await listRepos(handle.db, {
+      sort: "stars",
+      limit: 1,
+      cursor: byStars.nextCursor ?? undefined,
+    });
+    expect(byStars2.items.map((i) => i.id)).toEqual([other.id]);
+
+    const byNewest = await listRepos(handle.db, { sort: "newest" });
+    expect(byNewest.items.map((i) => i.id)).toEqual([match.id, other.id]);
+
+    const facets = await getRepoFilterOptions(handle.db);
+    expect(facets.licenses).toEqual(expect.arrayContaining(["MIT", "Apache-2.0"]));
+  });
+
   it("rejects an invalid cursor without echoing it", async () => {
     const error = await listRepos(handle.db, { cursor: "not-a-valid-cursor" }).catch((e) => e);
     expect(error).toBeInstanceOf(InvalidCursorError);
@@ -166,6 +212,43 @@ describe("listIssues and getRepoWithIssues", () => {
     expect(seen).toEqual(expected);
   });
 
+  it("filters issues by language and points and sorts by newest and most discussed", async () => {
+    const repo = await createRepo(handle, { primaryLanguage: "Rust" });
+    const quiet = await createIssue(handle, repo.id, {
+      points: 10,
+      commentsCount: 0,
+      githubCreatedAt: new Date("2026-01-01T00:00:00Z"),
+      githubUpdatedAt: new Date("2026-06-01T00:00:00Z"),
+    });
+    const loud = await createIssue(handle, repo.id, {
+      points: 80,
+      commentsCount: 42,
+      githubCreatedAt: new Date("2026-05-01T00:00:00Z"),
+      githubUpdatedAt: new Date("2026-01-01T00:00:00Z"),
+    });
+
+    expect((await listIssues(handle.db, { language: "Rust" })).items).toHaveLength(2);
+    expect((await listIssues(handle.db, { language: "Go" })).items).toHaveLength(0);
+    expect((await listIssues(handle.db, { minPoints: 50 })).items.map((i) => i.id)).toEqual([
+      loud.id,
+    ]);
+    expect((await listIssues(handle.db, { maxPoints: 20 })).items.map((i) => i.id)).toEqual([
+      quiet.id,
+    ]);
+    expect((await listIssues(handle.db, { sort: "newest" })).items.map((i) => i.id)).toEqual([
+      loud.id,
+      quiet.id,
+    ]);
+    const discussedFirst = await listIssues(handle.db, { sort: "discussed", limit: 1 });
+    expect(discussedFirst.items.map((i) => i.id)).toEqual([loud.id]);
+    const discussedSecond = await listIssues(handle.db, {
+      sort: "discussed",
+      limit: 1,
+      cursor: discussedFirst.nextCursor ?? undefined,
+    });
+    expect(discussedSecond.items.map((i) => i.id)).toEqual([quiet.id]);
+  });
+
   it("loads a repo with its issues case-insensitively and returns null when missing", async () => {
     const repo = await createRepo(handle, { owner: "Acme", name: "Widget" });
     const issue = await createIssue(handle, repo.id);
@@ -173,6 +256,8 @@ describe("listIssues and getRepoWithIssues", () => {
     const found = await getRepoWithIssues(handle.db, { owner: "acme", name: "widget" });
     expect(found?.repo.id).toBe(repo.id);
     expect(found?.issues.items.map((i) => i.id)).toEqual([issue.id]);
+    expect(found?.repo.beginnerIssueCount).toBe(0);
+    expect(found?.repo.maintainers).toEqual([]);
 
     expect(await getRepoWithIssues(handle.db, { owner: "nobody", name: "nothing" })).toBeNull();
   });

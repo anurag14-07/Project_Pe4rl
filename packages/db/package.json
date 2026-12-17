@@ -12,6 +12,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "tsx src/seed.ts",
+    "db:seed:dev": "tsx src/seed.ts --yes-dev",
+    "db:unseed:dev": "tsx src/unseed.ts --yes-dev",
     "db:explain": "tsx scripts/explain-catalog.ts",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",

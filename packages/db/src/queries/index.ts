@@ -3,9 +3,11 @@ export {
   type GetRepoWithIssuesInput,
   getRepoWithIssues,
   type IssueListItem,
+  type IssueSort,
   type IssueState,
   type ListIssuesInput,
   listIssues,
+  type RepoMaintainerRef,
 } from "./issues";
 export {
   type GetLeaderboardInput,
@@ -13,5 +15,14 @@ export {
   type LeaderboardEntry,
   refreshLeaderboards,
 } from "./leaderboard";
-export { type ListReposInput, listRepos, type Page, type RepoListItem } from "./repos";
+export {
+  getRepoFilterOptions,
+  getRepoFullNameById,
+  type ListReposInput,
+  listRepos,
+  type Page,
+  type RepoFilterOptions,
+  type RepoListItem,
+  type RepoSort,
+} from "./repos";
 export { type GetUserTotalsInput, getUserTotals, type UserTotals } from "./users";

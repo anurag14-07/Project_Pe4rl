@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { resolveDatabaseUrl, resolveTestDatabaseUrl } from "@osquest/config";
 import { createDb } from "./client";
 import { refreshLeaderboards } from "./queries";
@@ -17,19 +16,9 @@ import {
   userDecorations,
   users,
 } from "./schema";
+import { seededUuid } from "./seed-ids";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-function seededUuid(key: string): string {
-  const hex = createHash("sha256").update(`osquest-seed:${key}`).digest("hex").slice(0, 32);
-  return [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    `4${hex.slice(13, 16)}`,
-    `8${hex.slice(17, 20)}`,
-    hex.slice(20, 32),
-  ].join("-");
-}
 
 function pad(value: number, width = 2): string {
   return String(value).padStart(width, "0");
@@ -50,6 +39,12 @@ const RARITIES = ["common", "rare", "epic", "legendary"] as const;
  */
 async function main(): Promise<void> {
   const useTestDatabase = process.argv.includes("--test");
+  if (!useTestDatabase && !process.argv.includes("--yes-dev")) {
+    console.error(
+      "Refusing to seed the development database without confirmation. Re-run with --yes-dev (pnpm db:seed:dev).",
+    );
+    process.exit(2);
+  }
   const url = useTestDatabase ? resolveTestDatabaseUrl() : resolveDatabaseUrl();
   const handle = createDb(url, { max: 5, connectionTimeoutMillis: 15_000 });
   const now = new Date();
