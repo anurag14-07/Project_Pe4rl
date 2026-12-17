@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { EnvValidationError } from "./env-error";
+import { githubTokensSchema } from "./github-tokens";
 import { loadRootEnvFile } from "./load-env";
 import {
-  commaSeparatedStringList,
   databaseUrlSchema,
   type EnvSource,
   freezeEnv,
@@ -17,11 +17,7 @@ import {
  */
 export const workerEnvSchema = z.object({
   DATABASE_URL: databaseUrlSchema,
-  GITHUB_TOKENS: commaSeparatedStringList(
-    "GITHUB_TOKENS",
-    "must be a comma-separated list of GitHub tokens without whitespace",
-    /^\S+$/,
-  ),
+  GITHUB_TOKENS: githubTokensSchema,
   REVALIDATE_SECRET: requiredString("REVALIDATE_SECRET", 32),
   SITE_URL: siteUrlSchema,
   LOG_LEVEL: logLevelSchema,

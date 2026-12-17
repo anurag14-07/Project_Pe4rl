@@ -102,6 +102,11 @@ variables that belong to the other runtime, so a runtime only ever receives what
 | `SITE_URL` | required | required | `http://` or `https://` URL. Trailing slashes are stripped. Local default: `http://localhost:3000`. |
 | `LOG_LEVEL` | optional | optional | `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `silent`. Defaults to `info`. |
 
+`loadGitHubTokens()` is an optional loader exported by `@osquest/config` for opt-in
+tooling such as `pnpm test:live`. It returns a frozen empty list when `GITHUB_TOKENS` is
+unset or blank (so the live test skips silently) and still validates malformed values
+without echoing them.
+
 ### Why the split
 
 - `apps/web` must never call the GitHub API directly, so it cannot see `GITHUB_TOKENS`.
