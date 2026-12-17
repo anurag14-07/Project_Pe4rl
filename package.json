@@ -21,6 +21,7 @@
     "db:seed:dev": "pnpm --filter @osquest/db db:seed:dev",
     "db:unseed:dev": "pnpm --filter @osquest/db db:unseed:dev",
     "db:explain": "pnpm --filter @osquest/db db:explain",
+    "db:reset:local": "node scripts/db-reset-local.mjs",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "lint": "biome check .",

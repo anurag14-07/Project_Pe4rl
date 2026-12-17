@@ -11,6 +11,7 @@ interface IssueRowProps {
 
 export function IssueRow({ issue, showRepo = false, pointsEligible = true }: IssueRowProps) {
   const [owner, name] = issue.repoFullName.split("/", 2) as [string, string];
+  const reasonsId = `rating-reasons-${issue.id}`;
   return (
     <article className="issue-row" id={`issue-${issue.id}`}>
       <div className="issue-main">
@@ -35,8 +36,34 @@ export function IssueRow({ issue, showRepo = false, pointsEligible = true }: Iss
           {showRepo && issue.primaryLanguage !== null ? <li>{issue.primaryLanguage}</li> : null}
         </ul>
         <ul className="labels" aria-label="Labels">
-          <li className={`chip chip-${issue.difficulty}`}>
-            {issue.difficulty} · {issue.points} pts
+          <li className="rating-chip-item">
+            <details className="rating-disclosure">
+              <summary
+                className={`chip chip-${issue.difficulty} rating-chip`}
+                aria-describedby={reasonsId}
+              >
+                {issue.rating} rating · {issue.points} pts
+                <span className="rating-chip-hint" aria-hidden="true">
+                  {" "}
+                  ▾
+                </span>
+              </summary>
+              <div id={reasonsId} className="rating-reasons">
+                <p className="rating-reasons-title">
+                  Rating {issue.rating} · {issue.points} pts · source: {issue.ratingSource}
+                </p>
+                {issue.ratingReasons.length > 0 ? (
+                  <ul className="rating-reasons-list">
+                    {issue.ratingReasons.map((reason, index) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: server-rendered explanation list, never reordered; index disambiguates repeated text
+                      <li key={`${reason}-${index}`}>{reason}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>No rating explanation was recorded.</p>
+                )}
+              </div>
+            </details>
           </li>
           {issue.labels.slice(0, 6).map((label, index) => {
             return (

@@ -43,3 +43,53 @@ export function classifyDatabaseUrl(value) {
     ? DATABASE_URL_CLASS.local
     : DATABASE_URL_CLASS.remote;
 }
+
+/**
+ * Decides whether `pnpm db:reset:local` may drop and recreate the local
+ * Docker databases. Allowed only when DATABASE_URL is present and points at
+ * a loopback host, and TEST_DATABASE_URL (when set) also points at loopback.
+ * The returned reason names the offending variable only; no URL, host or
+ * credential ever appears in it.
+ *
+ * @param {{ databaseUrl?: unknown, testDatabaseUrl?: unknown }} input
+ * @returns {{ allowed: boolean, reason: string }}
+ */
+export function localResetDecision({ databaseUrl, testDatabaseUrl } = {}) {
+  const databaseClass = classifyDatabaseUrl(databaseUrl);
+  if (databaseClass === DATABASE_URL_CLASS.unknown) {
+    return {
+      allowed: false,
+      reason: "DATABASE_URL is missing or not a valid postgres URL; refusing to reset.",
+    };
+  }
+  if (databaseClass === DATABASE_URL_CLASS.remote) {
+    return {
+      allowed: false,
+      reason:
+        "DATABASE_URL does not point at localhost; refusing to reset. " +
+        "Point it at the local Docker Postgres (see .env.example) to use this command.",
+    };
+  }
+
+  const testClass = classifyDatabaseUrl(testDatabaseUrl);
+  if (testClass === DATABASE_URL_CLASS.remote) {
+    return {
+      allowed: false,
+      reason:
+        "TEST_DATABASE_URL does not point at localhost; refusing to reset. " +
+        "The reset drops the local test database, so a remote test URL is never touched.",
+    };
+  }
+  if (testClass === DATABASE_URL_CLASS.unknown) {
+    const testIsSet = typeof testDatabaseUrl === "string" && testDatabaseUrl.trim().length > 0;
+    if (testIsSet) {
+      return {
+        allowed: false,
+        reason: "TEST_DATABASE_URL is set but not a valid postgres URL; refusing to reset.",
+      };
+    }
+    // Unset test URL is fine: the local test database is still recreated.
+  }
+
+  return { allowed: true, reason: "Local Docker Postgres confirmed." };
+}

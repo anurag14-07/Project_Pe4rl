@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   awardForMergedPr,
-  basePoints,
   classifyIssue,
   computeStreak,
   detectReciprocalPairs,
   isBurstFarming,
+  pointsForRating,
   reverseAward,
   trendingScore,
   userTier,
@@ -28,14 +28,14 @@ describe("determinism", () => {
         }),
     },
     {
-      name: "basePoints",
-      run: () => basePoints("hard"),
+      name: "pointsForRating",
+      run: () => pointsForRating(2000),
     },
     {
       name: "awardForMergedPr",
       run: () =>
         awardForMergedPr({
-          pointsAtClaim: 30,
+          pointsAtClaim: 120,
           prAdditions: 10,
           prDeletions: 5,
           touchesTests: true,
@@ -46,14 +46,14 @@ describe("determinism", () => {
           repoStars: 500,
           repoAgeDays: 400,
           userMonthlyPointsInRepo: 0,
-          monthlyRepoCap: 300,
+          monthlyRepoCap: 1200,
         }),
     },
     {
       name: "reverseAward",
       run: () =>
         reverseAward({
-          points: 30,
+          points: 120,
           reason: "merged_pr",
           prNodeId: "PR_1",
           prUrl: "https://github.com/osquest/example/pull/1",
@@ -74,7 +74,7 @@ describe("determinism", () => {
     },
     {
       name: "userTier",
-      run: () => userTier(75),
+      run: () => userTier(250),
     },
     {
       name: "detectReciprocalPairs",

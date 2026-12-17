@@ -14,6 +14,7 @@ import type { Page } from "./repos";
 
 export type Difficulty = "easy" | "medium" | "hard";
 export type IssueState = "open" | "closed";
+export type RatingSource = "heuristic" | "label" | "manual" | "ai" | "calibrated";
 
 export interface IssueListItem {
   readonly id: string;
@@ -35,11 +36,21 @@ export interface IssueListItem {
   readonly githubUpdatedAt: Date;
   readonly difficulty: Difficulty;
   readonly difficultySource: "heuristic" | "label" | "manual";
+  readonly rating: number;
+  readonly ratingSource: RatingSource;
+  readonly ratingReasons: readonly string[];
   readonly points: number;
   readonly lastSyncedAt: Date | null;
 }
 
 export type IssueSort = "updated" | "newest" | "discussed";
+
+const ratingFilterSchema = z
+  .number()
+  .int()
+  .min(100)
+  .max(3000)
+  .refine((value) => value % 100 === 0, { message: "rating must be a multiple of 100" });
 
 const listIssuesSchema = z
   .object({
@@ -48,6 +59,8 @@ const listIssuesSchema = z
     difficulty: z.enum(["easy", "medium", "hard"]).optional(),
     language: z.string().trim().min(1).max(100).optional(),
     label: z.string().trim().min(1).max(100).optional(),
+    minRating: ratingFilterSchema.optional(),
+    maxRating: ratingFilterSchema.optional(),
     minPoints: z.number().int().min(0).max(100_000).optional(),
     maxPoints: z.number().int().min(0).max(100_000).optional(),
     sort: z.enum(["updated", "newest", "discussed"]).default("updated"),
@@ -55,6 +68,13 @@ const listIssuesSchema = z
     cursor: z.string().trim().min(1).optional(),
     limit: z.number().int().min(1).max(50).default(20),
   })
+  .refine(
+    (value) =>
+      value.minRating === undefined ||
+      value.maxRating === undefined ||
+      value.minRating <= value.maxRating,
+    { message: "minRating must be <= maxRating" },
+  )
   .refine(
     (value) =>
       value.minPoints === undefined ||
@@ -110,6 +130,12 @@ export async function listIssues(
   }
   if (filters.language !== undefined) {
     conditions.push(eq(repos.primaryLanguage, filters.language));
+  }
+  if (filters.minRating !== undefined) {
+    conditions.push(gte(issues.rating, filters.minRating));
+  }
+  if (filters.maxRating !== undefined) {
+    conditions.push(lte(issues.rating, filters.maxRating));
   }
   if (filters.minPoints !== undefined) {
     conditions.push(gte(issues.points, filters.minPoints));
@@ -208,6 +234,9 @@ export async function listIssues(
       githubUpdatedAt: issue.githubUpdatedAt,
       difficulty: issue.difficulty,
       difficultySource: issue.difficultySource,
+      rating: issue.rating,
+      ratingSource: issue.ratingSource,
+      ratingReasons: issue.ratingReasons,
       points: issue.points,
       lastSyncedAt: issue.lastSyncedAt,
     }),

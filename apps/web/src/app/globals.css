@@ -98,6 +98,7 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
+summary:focus-visible,
 [tabindex]:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -350,6 +351,92 @@ h2 {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-weight: 500;
   color: var(--muted);
+}
+
+.rating-chip-item {
+  max-width: 100%;
+}
+
+.rating-disclosure {
+  position: relative;
+}
+
+.rating-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  list-style: none;
+}
+
+.rating-chip::-webkit-details-marker {
+  display: none;
+}
+
+.rating-chip-hint {
+  font-size: 0.65rem;
+  line-height: 1;
+}
+
+.rating-disclosure[open] .rating-chip-hint {
+  transform: rotate(180deg);
+}
+
+.rating-reasons {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 0.4rem);
+  left: 0;
+  width: max-content;
+  max-width: min(24rem, 85vw);
+  max-height: 15rem;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.65rem 0.8rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.rating-reasons p {
+  margin: 0;
+}
+
+.rating-reasons-title {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color: var(--muted);
+}
+
+.rating-reasons-list {
+  margin: 0.35rem 0 0;
+  padding-left: 1.1rem;
+}
+
+.rating-reasons-list li + li {
+  margin-top: 0.2rem;
+}
+
+@media (max-width: 600px) {
+  .rating-chip-item {
+    flex: 1 1 100%;
+  }
+
+  .rating-disclosure {
+    position: static;
+  }
+
+  .rating-reasons {
+    position: static;
+    margin-top: 0.45rem;
+    width: 100%;
+    max-width: none;
+  }
 }
 
 .quick-filters {

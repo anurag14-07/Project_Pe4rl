@@ -1,4 +1,4 @@
-import { basePoints, classifyIssue } from "@osquest/core";
+import { classifyIssue, pointsForRating } from "@osquest/core";
 import type { IssueFacts, IssuesPageResult } from "@osquest/github";
 import type { JobContext } from "../context";
 import type { SyncIssuesPayload } from "../payloads";
@@ -34,7 +34,10 @@ function toUpsertRow(
     githubUpdatedAt: issue.githubUpdatedAt,
     difficulty: classified.tier,
     difficultySource: classified.source,
-    points: basePoints(classified.tier),
+    rating: classified.rating,
+    ratingSource: classified.source,
+    ratingReasons: classified.reasons,
+    points: pointsForRating(classified.rating),
   };
 }
 

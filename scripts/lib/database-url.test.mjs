@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyDatabaseUrl, DATABASE_URL_CLASS } from "./database-url.mjs";
+import { classifyDatabaseUrl, DATABASE_URL_CLASS, localResetDecision } from "./database-url.mjs";
 
 describe("classifyDatabaseUrl", () => {
   it("treats localhost as local", () => {
@@ -71,5 +71,57 @@ describe("classifyDatabaseUrl", () => {
     const result = classifyDatabaseUrl(hosted);
     expect(result).toBe(DATABASE_URL_CLASS.remote);
     expect(String(result)).not.toContain("secret");
+  });
+});
+
+describe("localResetDecision", () => {
+  const localDev = "postgresql://osquest:osquest@localhost:5432/osquest_dev";
+  const localTest = "postgresql://osquest:osquest@localhost:5432/osquest_test";
+  const remote = "postgresql://user:pw@ep-example-123456.aws.neon.tech/db?sslmode=require";
+
+  it("allows loopback dev and test URLs", () => {
+    expect(localResetDecision({ databaseUrl: localDev, testDatabaseUrl: localTest })).toEqual({
+      allowed: true,
+      reason: expect.any(String),
+    });
+  });
+
+  it("allows an unset test URL", () => {
+    expect(localResetDecision({ databaseUrl: localDev }).allowed).toBe(true);
+    expect(localResetDecision({ databaseUrl: localDev, testDatabaseUrl: undefined }).allowed).toBe(
+      true,
+    );
+  });
+
+  it("refuses a remote dev URL and names only the variable", () => {
+    const decision = localResetDecision({ databaseUrl: remote, testDatabaseUrl: localTest });
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason).toContain("DATABASE_URL");
+    expect(decision.reason).not.toContain("neon.tech");
+    expect(decision.reason).not.toContain("pw");
+  });
+
+  it("refuses a remote test URL even when dev is local", () => {
+    const decision = localResetDecision({ databaseUrl: localDev, testDatabaseUrl: remote });
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason).toContain("TEST_DATABASE_URL");
+    expect(decision.reason).not.toContain("neon.tech");
+  });
+
+  it("refuses a missing or malformed dev URL", () => {
+    for (const databaseUrl of [undefined, null, "", "not-a-url"]) {
+      const decision = localResetDecision({ databaseUrl, testDatabaseUrl: localTest });
+      expect(decision.allowed).toBe(false);
+      expect(decision.reason).toContain("DATABASE_URL");
+    }
+  });
+
+  it("refuses a set-but-malformed test URL", () => {
+    const decision = localResetDecision({
+      databaseUrl: localDev,
+      testDatabaseUrl: "not-a-url",
+    });
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason).toContain("TEST_DATABASE_URL");
   });
 });

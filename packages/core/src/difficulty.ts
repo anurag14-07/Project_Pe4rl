@@ -1,11 +1,10 @@
 import { z } from "zod";
 import {
+  AI_RATING_MAX_DELTA,
   DIFFICULTY_AGE_THRESHOLD_DAYS,
   DIFFICULTY_AGE_WEIGHT,
   DIFFICULTY_COMMENTS_THRESHOLD,
   DIFFICULTY_COMMENTS_WEIGHT,
-  DIFFICULTY_HEURISTIC_EASY_MAX_SCORE,
-  DIFFICULTY_HEURISTIC_MEDIUM_MAX_SCORE,
   DIFFICULTY_LABEL_SIGNALS,
   DIFFICULTY_LANGUAGE_ADJUSTMENT_DEFAULT,
   DIFFICULTY_LANGUAGE_WEIGHTS,
@@ -13,13 +12,20 @@ import {
   DIFFICULTY_MANY_FILES_WEIGHT,
   DIFFICULTY_VAGUE_BODY_MAX_LENGTH,
   DIFFICULTY_VAGUE_BODY_WEIGHT,
+  EASY_LABEL_RATING,
+  HARD_LABEL_RATING,
+  RATING_BANDS,
+  RATING_BY_HEURISTIC_SCORE,
+  RATING_MAX,
+  RATING_MIN,
 } from "./constants";
 import {
   type DifficultySource,
   type DifficultyTier,
-  difficultyTierSchema,
   nonNegativeIntegerSchema,
   nonNegativeNumberSchema,
+  type RatingSource,
+  ratingSchema,
 } from "./types";
 
 export const classifyIssueInputSchema = z.object({
@@ -29,15 +35,30 @@ export const classifyIssueInputSchema = z.object({
   bodyLength: nonNegativeIntegerSchema,
   repoLanguage: z.string().nullish(),
   mentionedFilesCount: nonNegativeIntegerSchema.nullish(),
-  manualOverride: difficultyTierSchema.nullish(),
+  manualOverride: ratingSchema.nullish(),
 });
 
 export type ClassifyIssueInput = z.infer<typeof classifyIssueInputSchema>;
 
 export interface ClassifyIssueResult {
+  rating: number;
   tier: DifficultyTier;
   score: number;
   source: DifficultySource;
+  reasons: string[];
+}
+
+export const finalRatingInputSchema = z.object({
+  heuristic: ratingSchema,
+  ai: ratingSchema.nullish(),
+  manual: ratingSchema.nullish(),
+});
+
+export type FinalRatingInput = z.infer<typeof finalRatingInputSchema>;
+
+export interface FinalRatingResult {
+  rating: number;
+  source: RatingSource;
   reasons: string[];
 }
 
@@ -48,22 +69,34 @@ function normalizeLabel(label: string): string {
   return label.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-function tierForHeuristicScore(score: number): DifficultyTier {
-  if (score <= DIFFICULTY_HEURISTIC_EASY_MAX_SCORE) {
+/** Derive the display tier from a validated rating band. */
+export function tierForRating(rating: number): DifficultyTier {
+  const parsed = ratingSchema.parse(rating);
+  if (parsed <= RATING_BANDS.easy.max) {
     return "easy";
   }
-  if (score <= DIFFICULTY_HEURISTIC_MEDIUM_MAX_SCORE) {
+  if (parsed <= RATING_BANDS.medium.max) {
     return "medium";
   }
   return "hard";
 }
 
+function ratingForHeuristicScore(score: number): number {
+  const lastIndex = RATING_BY_HEURISTIC_SCORE.length - 1;
+  const index = Math.min(lastIndex, Math.max(0, Math.floor(score)));
+  const rating = RATING_BY_HEURISTIC_SCORE[index];
+  if (rating === undefined) {
+    throw new Error("RATING_BY_HEURISTIC_SCORE must contain at least one anchor");
+  }
+  return rating;
+}
+
 /**
- * Classify an issue into an easy, medium or hard tier.
+ * Classify an issue into a numeric rating and its derived difficulty band.
  *
- * Precedence: manual override, then strong labels (hard wins over easy when both
- * are present), then the weak heuristic score. The returned `score` is always the
- * heuristic score and `reasons` explains every signal that fired.
+ * Precedence: manual rating, then strong labels (hard wins over easy when both
+ * are present), then the weak heuristic score. The returned `score` is always
+ * the heuristic score and `reasons` explains every signal that fired.
  *
  * @example
  * classifyIssue({
@@ -73,7 +106,7 @@ function tierForHeuristicScore(score: number): DifficultyTier {
  *   bodyLength: 250,
  *   repoLanguage: "TypeScript",
  *   mentionedFilesCount: 1,
- * }).tier === "easy";
+ * }).rating === 600;
  */
 export function classifyIssue(input: ClassifyIssueInput): ClassifyIssueResult {
   const parsed = classifyIssueInputSchema.parse(input);
@@ -117,50 +150,100 @@ export function classifyIssue(input: ClassifyIssueInput): ClassifyIssueResult {
     signalReasons.push(`Language ${parsed.repoLanguage} adjustment: ${adjustment} point(s).`);
   }
 
-  const heuristicTier = tierForHeuristicScore(score);
+  const heuristicRating = ratingForHeuristicScore(score);
+  const heuristicTier = tierForRating(heuristicRating);
   const normalizedLabels = new Set(
     parsed.labels.map(normalizeLabel).filter((label) => label.length > 0),
   );
   const matchedHard = [...normalizedLabels].filter((label) => hardLabelSignals.has(label)).sort();
   const matchedEasy = [...normalizedLabels].filter((label) => easyLabelSignals.has(label)).sort();
 
-  let tier: DifficultyTier;
+  let rating: number;
   let source: DifficultySource;
   const reasons: string[] = [];
 
   if (parsed.manualOverride !== null && parsed.manualOverride !== undefined) {
-    tier = parsed.manualOverride;
+    rating = parsed.manualOverride;
     source = "manual";
     reasons.push(
-      `Manual override sets difficulty to ${tier} (heuristic score ${score} would map to ${heuristicTier}).`,
+      `Manual override sets rating to ${rating} (${tierForRating(rating)} band; heuristic score ${score} would map to ${heuristicRating} in the ${heuristicTier} band).`,
     );
   } else if (matchedHard.length > 0) {
-    tier = "hard";
+    rating = HARD_LABEL_RATING;
     source = "label";
-    reasons.push(`Hard label signal(s) matched: ${matchedHard.join(", ")}.`);
+    reasons.push(
+      `Hard label signal(s) matched: ${matchedHard.join(", ")}. Rating set to ${rating}.`,
+    );
     if (matchedEasy.length > 0) {
       reasons.push(
         `Easy label signal(s) also present (${matchedEasy.join(", ")}) but hard takes precedence.`,
       );
     }
-    reasons.push(`Heuristic score ${score} would map to ${heuristicTier}; label signal sets hard.`);
+    reasons.push(
+      `Heuristic score ${score} would map to ${heuristicRating} (${heuristicTier}); label signal sets ${rating}.`,
+    );
   } else if (matchedEasy.length > 0) {
-    tier = "easy";
+    rating = EASY_LABEL_RATING;
     source = "label";
-    reasons.push(`Easy label signal(s) matched: ${matchedEasy.join(", ")}.`);
-    reasons.push(`Heuristic score ${score} would map to ${heuristicTier}; label signal sets easy.`);
+    reasons.push(
+      `Easy label signal(s) matched: ${matchedEasy.join(", ")}. Rating set to ${rating}.`,
+    );
+    reasons.push(
+      `Heuristic score ${score} would map to ${heuristicRating} (${heuristicTier}); label signal sets ${rating}.`,
+    );
   } else {
-    tier = heuristicTier;
+    rating = heuristicRating;
     source = "heuristic";
-    reasons.push(`No manual override or strong label; heuristic score ${score} maps to ${tier}.`);
+    reasons.push(
+      `No manual override or strong label; heuristic score ${score} maps to rating ${rating} (${heuristicTier}).`,
+    );
   }
 
   reasons.push(...signalReasons);
 
   return {
-    tier,
+    rating,
+    tier: tierForRating(rating),
     score,
     source,
     reasons,
   };
+}
+
+/**
+ * Choose the final rating when a future AI value is available. Manual ratings
+ * win outright. AI values are clamped to +/-400 around the heuristic baseline;
+ * a clamped AI result keeps source "ai" (the "calibrated" source is reserved
+ * for a future outcome-based step).
+ *
+ * @example
+ * finalRating({ heuristic: 600, ai: 1200 }).rating === 1000;
+ */
+export function finalRating(input: FinalRatingInput): FinalRatingResult {
+  const parsed = finalRatingInputSchema.parse(input);
+
+  if (parsed.manual !== null && parsed.manual !== undefined) {
+    const reasons = [
+      `Manual rating ${parsed.manual} wins over heuristic ${parsed.heuristic}${parsed.ai === null || parsed.ai === undefined ? "" : ` and AI ${parsed.ai}`}.`,
+    ];
+    return { rating: parsed.manual, source: "manual", reasons };
+  }
+
+  if (parsed.ai === null || parsed.ai === undefined) {
+    return {
+      rating: parsed.heuristic,
+      source: "heuristic",
+      reasons: [`No manual or AI rating; heuristic baseline ${parsed.heuristic} used.`],
+    };
+  }
+
+  const lower = Math.max(RATING_MIN, parsed.heuristic - AI_RATING_MAX_DELTA);
+  const upper = Math.min(RATING_MAX, parsed.heuristic + AI_RATING_MAX_DELTA);
+  const rating = Math.min(upper, Math.max(lower, parsed.ai));
+  const reasons = [
+    rating === parsed.ai
+      ? `AI rating ${parsed.ai} accepted within ${lower}..${upper} around heuristic ${parsed.heuristic}.`
+      : `AI rating ${parsed.ai} clamped to ${rating} (allowed ${lower}..${upper} around heuristic ${parsed.heuristic}).`,
+  ];
+  return { rating, source: "ai", reasons };
 }

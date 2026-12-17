@@ -5,7 +5,7 @@ OSQuest is a public website that lists a hand-curated set of open-source reposit
 Visitors browse repos and their open issues without logging in. Clicking an issue asks
 for GitHub login, records a "claim", then sends the user to the issue on github.com.
 When the user's pull request is merged and closes that issue, the user earns points
-based on the issue's difficulty. Points feed a leaderboard and profile decorations.
+based on the issue's rating. Points feed a leaderboard and profile decorations.
 Maintainers submit repos by form; the owner (a single human) reviews and approves them.
 
 ## Stack (do not change without asking)
@@ -26,12 +26,12 @@ apps/web, apps/worker, packages/db, packages/core, packages/github, packages/con
 ## Non-negotiable rules
 1. Visitor requests NEVER call the GitHub API. Web reads Postgres only. Only the worker talks to GitHub.
 2. Points live in an append-only ledger (point_events). Never store a mutable "total points" as the source of truth. Totals are computed or come from a materialized view.
-3. Difficulty and points are FROZEN on the claim row at claim time. Later label changes never alter them.
+3. Issue rating, its derived difficulty tier and points are FROZEN on the claim row at claim time (`rating_at_claim`, `difficulty_at_claim`, `points_at_claim`). Later label or rating changes never alter them.
 4. Every job is idempotent. Running it twice must not duplicate rows or points. Use unique constraints plus ON CONFLICT.
 5. All external input is validated with zod at the boundary (HTTP bodies, query params, GitHub responses, env vars).
 6. Schema changes happen only through drizzle-kit migrations committed to git. Never edit a deployed migration.
 7. Never log secrets or OAuth tokens. Never persist user OAuth access tokens in the database.
-8. Pure logic (difficulty, points, ranking) lives in packages/core and has unit tests. No network or DB there.
+8. Pure logic (issue ratings, difficulty derivation, points, ranking) lives in packages/core and has unit tests. No network or DB there.
 9. Do not invent GitHub API fields. When unsure, read the official docs or ask. Record any assumption in docs/DECISIONS.md.
 10. Keep dependencies minimal. Justify each new one in the PR description.
 

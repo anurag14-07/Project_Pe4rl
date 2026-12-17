@@ -1,4 +1,10 @@
-import { MIN_REPO_AGE_DAYS, MIN_REPO_STARS } from "@osquest/core";
+import {
+  MIN_REPO_AGE_DAYS,
+  MIN_REPO_STARS,
+  RATING_MAX,
+  RATING_MIN,
+  RATING_STEP,
+} from "@osquest/core";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { FilterForm } from "@/components/FilterForm";
@@ -12,7 +18,7 @@ import { canonicalUrl, pageTitle } from "@/lib/site";
 export const metadata: Metadata = {
   title: pageTitle("Issues"),
   description:
-    "Browse open issues across hand-curated repositories. Filter by difficulty, language, label and points.",
+    "Browse open issues across hand-curated repositories. Filter by rating, difficulty, language, label and points.",
   alternates: { canonical: canonicalUrl("/issues") },
 };
 
@@ -28,8 +34,8 @@ export default async function IssuesPage({
       ...(params.difficulty !== undefined ? { difficulty: params.difficulty } : {}),
       ...(params.language !== undefined ? { language: params.language } : {}),
       ...(params.label !== undefined ? { label: params.label } : {}),
-      ...(params.minPoints !== undefined ? { minPoints: params.minPoints } : {}),
-      ...(params.maxPoints !== undefined ? { maxPoints: params.maxPoints } : {}),
+      ...(params.minRating !== undefined ? { minRating: params.minRating } : {}),
+      ...(params.maxRating !== undefined ? { maxRating: params.maxRating } : {}),
       ...(params.cursor !== undefined ? { cursor: params.cursor } : {}),
     }),
     getFacets(),
@@ -39,8 +45,8 @@ export default async function IssuesPage({
     <div className="shell">
       <h1>Issue explorer</h1>
       <p className="lede">
-        Not sure which project fits? Start from the issue: filter by difficulty, language, label, or
-        the points a merged fix would earn.
+        Not sure which project fits? Start from the issue: filter by rating, language, label, or the
+        difficulty band and points a merged fix would earn.
       </p>
 
       <FilterForm action="/issues">
@@ -74,22 +80,28 @@ export default async function IssuesPage({
           />
         </label>
         <label className="filter-field">
-          Min points
+          Min rating
           <input
             type="number"
-            name="minPoints"
-            min={0}
-            defaultValue={params.minPoints ?? ""}
+            name="minRating"
+            min={RATING_MIN}
+            max={RATING_MAX}
+            step={RATING_STEP}
+            defaultValue={params.minRating ?? ""}
+            placeholder={`${RATING_MIN}–${RATING_MAX}`}
             inputMode="numeric"
           />
         </label>
         <label className="filter-field">
-          Max points
+          Max rating
           <input
             type="number"
-            name="maxPoints"
-            min={0}
-            defaultValue={params.maxPoints ?? ""}
+            name="maxRating"
+            min={RATING_MIN}
+            max={RATING_MAX}
+            step={RATING_STEP}
+            defaultValue={params.maxRating ?? ""}
+            placeholder={`${RATING_MIN}–${RATING_MAX}`}
             inputMode="numeric"
           />
         </label>
@@ -98,7 +110,7 @@ export default async function IssuesPage({
       {page.items.length === 0 ? (
         <div className="empty-state">
           <h2>No issues match those filters</h2>
-          <p>Try a wider points range or a different label.</p>
+          <p>Try a wider rating range or a different label.</p>
           <p>
             <Link href="/issues">Clear all filters</Link>
           </p>
@@ -123,8 +135,8 @@ export default async function IssuesPage({
               difficulty: params.difficulty,
               language: params.language,
               label: params.label,
-              minPoints: params.minPoints,
-              maxPoints: params.maxPoints,
+              minRating: params.minRating,
+              maxRating: params.maxRating,
             }}
             nextCursor={page.nextCursor}
           />

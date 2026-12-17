@@ -31,13 +31,27 @@ describe("repo catalog params", () => {
 });
 
 describe("issues explorer params", () => {
-  it("parses points range and drops inverted ranges", () => {
-    expect(parseIssuesExplorerParams({ minPoints: "10", maxPoints: "30" })).toMatchObject({
-      minPoints: 10,
-      maxPoints: 30,
+  it("parses difficulty and rating filters", () => {
+    expect(
+      parseIssuesExplorerParams({ difficulty: "easy", minRating: "100", maxRating: "800" }),
+    ).toMatchObject({ difficulty: "easy", minRating: 100, maxRating: 800 });
+  });
+
+  it("parses rating ranges, validates bounds/step, and drops inverted ranges", () => {
+    expect(parseIssuesExplorerParams({ minRating: "100", maxRating: "3000" })).toMatchObject({
+      minRating: 100,
+      maxRating: 3000,
     });
-    const inverted = parseIssuesExplorerParams({ minPoints: "50", maxPoints: "10" });
-    expect(inverted.minPoints).toBeUndefined();
+    expect(parseIssuesExplorerParams({ minRating: "650" })).toMatchObject({
+      minRating: undefined,
+    });
+    expect(parseIssuesExplorerParams({ minRating: "50", maxRating: "3100" })).toMatchObject({
+      minRating: undefined,
+      maxRating: undefined,
+    });
+    const inverted = parseIssuesExplorerParams({ minRating: "800", maxRating: "100" });
+    expect(inverted.minRating).toBeUndefined();
+    expect(inverted.maxRating).toBeUndefined();
   });
 });
 

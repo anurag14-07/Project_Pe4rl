@@ -65,7 +65,11 @@ export async function createIssue(
       githubCreatedAt: now,
       githubUpdatedAt: now,
       difficulty: "medium",
-      points: 30,
+      difficultySource: "heuristic",
+      rating: 1200,
+      ratingSource: "heuristic",
+      ratingReasons: ["Fixture heuristic rating."],
+      points: 120,
       ...overrides,
     })
     .returning();

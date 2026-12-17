@@ -161,13 +161,54 @@ describe("repos and issues constraints", () => {
         githubCreatedAt: new Date(),
         githubUpdatedAt: new Date(),
         difficulty: "easy",
-        points: 10,
+        rating: 600,
+        points: 60,
       }),
       "23505",
     );
     const other = await createIssue(handle, repoB.id, { number: 7 });
     expect(other.repoId).toBe(repoB.id);
     expect(issue.number).toBe(7);
+  });
+
+  it("enforces rating range/step, points = rating / 10 and array reasons", async () => {
+    const repo = await createRepo(handle);
+
+    for (const rating of [0, 50, 99, 150, 3100, 6000]) {
+      await expectDbError(createIssue(handle, repo.id, { rating, points: 0 }), "23514");
+    }
+    await expectDbError(createIssue(handle, repo.id, { rating: 600, points: 50 }), "23514");
+    await expectDbError(
+      createIssue(handle, repo.id, {
+        rating: 600,
+        points: 60,
+        ratingReasons: "not-an-array" as unknown as string[],
+      }),
+      "23514",
+    );
+
+    const min = await createIssue(handle, repo.id, {
+      rating: 100,
+      points: 10,
+      ratingSource: "manual",
+      ratingReasons: ["Manual lowest rating."],
+    });
+    const max = await createIssue(handle, repo.id, {
+      rating: 3000,
+      points: 300,
+      ratingSource: "ai",
+      ratingReasons: ["AI clamped to maximum."],
+    });
+    expect({ rating: min.rating, source: min.ratingSource, points: min.points }).toEqual({
+      rating: 100,
+      source: "manual",
+      points: 10,
+    });
+    expect({ rating: max.rating, source: max.ratingSource, reasons: max.ratingReasons }).toEqual({
+      rating: 3000,
+      source: "ai",
+      reasons: ["AI clamped to maximum."],
+    });
   });
 });
 
@@ -185,6 +226,7 @@ describe("claims constraints", () => {
           userId: alice.id,
           issueId: issue.id,
           difficultyAtClaim: "medium",
+          ratingAtClaim: 1200,
           pointsAtClaim: 30,
           status: "active",
         },
@@ -192,6 +234,7 @@ describe("claims constraints", () => {
           userId: bob.id,
           issueId: issue.id,
           difficultyAtClaim: "medium",
+          ratingAtClaim: 1200,
           pointsAtClaim: 30,
           status: "active",
         },
@@ -209,6 +252,7 @@ describe("claims constraints", () => {
       userId: user.id,
       issueId: issue.id,
       difficultyAtClaim: "easy",
+      ratingAtClaim: 600,
       pointsAtClaim: 10,
     });
     await expectDbError(
@@ -216,10 +260,29 @@ describe("claims constraints", () => {
         userId: user.id,
         issueId: issue.id,
         difficultyAtClaim: "easy",
+        ratingAtClaim: 600,
         pointsAtClaim: 10,
       }),
       "23505",
     );
+  });
+
+  it("rejects an invalid frozen rating at claim", async () => {
+    const repo = await createRepo(handle);
+    const issue = await createIssue(handle, repo.id);
+    const user = await createUser(handle);
+    for (const ratingAtClaim of [0, 650, 3100]) {
+      await expectDbError(
+        handle.db.insert(claims).values({
+          userId: user.id,
+          issueId: issue.id,
+          difficultyAtClaim: "easy",
+          ratingAtClaim,
+          pointsAtClaim: 10,
+        }),
+        "23514",
+      );
+    }
   });
 
   it("requires a resolved PR node id for merged claims", async () => {
@@ -231,6 +294,7 @@ describe("claims constraints", () => {
         userId: user.id,
         issueId: issue.id,
         difficultyAtClaim: "easy",
+        ratingAtClaim: 600,
         pointsAtClaim: 10,
         status: "merged",
       }),

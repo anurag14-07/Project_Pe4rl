@@ -8,6 +8,11 @@ Source of truth: `packages/db/src/schema/*.ts` (Drizzle ORM). Migrations live in
 - `0001_guards_and_views.sql` — `set_updated_at()` triggers, append-only triggers on
   `point_events`, and the `leaderboard_all_time` / `leaderboard_monthly` materialized
   views with unique indexes.
+- `0002_issue_ratings.sql` — adds `issue_rating_source` and the numeric rating
+  columns/constraints to `issues` and `claims`; hand-edited to backfill existing rows
+  before setting `NOT NULL` (issues map easy/medium/hard → 600/1200/2000 and
+  recompute `points = rating / 10`; legacy claims keep historical `points_at_claim`
+  and 10/30/80 and only gain `rating_at_claim` = 600/1200/2000).
 
 The typed query helpers in `packages/db/src/queries/` are the supported read/write API
 for other packages (`listRepos`, `listIssues`, `getRepoWithIssues`, `getLeaderboard`,
@@ -141,6 +146,9 @@ erDiagram
         timestamptz github_updated_at
         issue_difficulty difficulty
         difficulty_source difficulty_source
+        int rating
+        issue_rating_source rating_source
+        jsonb rating_reasons
         int points
         timestamptz last_synced_at
         timestamptz created_at
@@ -152,6 +160,7 @@ erDiagram
         uuid user_id FK
         uuid issue_id FK
         issue_difficulty difficulty_at_claim
+        int rating_at_claim
         int points_at_claim
         timestamptz claimed_at
         claim_status status
@@ -257,7 +266,9 @@ Materialized views (not shown as entities; derived read models over `point_event
   `http_cache`. `verification_tokens`, `point_events`, `user_decorations` and
   `audit_log` are insert-only/immutable and have no `updated_at`.
 - Enums: `user_role`, `maintainer_source`, `repo_status`, `issue_state`,
-  `issue_difficulty`, `difficulty_source`, `claim_status`, `point_reason`,
+  `issue_difficulty` (derived tier: `easy | medium | hard`), `difficulty_source`,
+  `issue_rating_source` (`heuristic | label | manual | ai | calibrated`; `calibrated`
+  reserved), `claim_status`, `point_reason`,
   `submission_status`, `decoration_rarity` (`common | rare | epic | legendary`),
   `job_status`.
 
@@ -306,8 +317,18 @@ Materialized views (not shown as entities; derived read models over `point_event
 - `github_id` and `node_id` unique globally; `(repo_id, number)` unique so an issue number
   is unique only within its repository.
 - Checks: `number > 0`, `comments_count >= 0`, `points >= 0`.
+- `rating` is an integer from `100` to `3000` in steps of `100`
+  (`issues_rating_range_check`); `rating_source` defaults to `heuristic`;
+  `rating_reasons` is a JSONB array (`issues_rating_reasons_array_check`,
+  default `'[]'`).
+- `points` is derived from the rating: `issues_points_rating_check` enforces
+  `points = rating / 10` (integer division; accurate because ratings step by 100).
+- `difficulty` and `difficulty_source` remain stored for filters and legacy
+  compatibility; `difficulty` is derived from the rating band in core
+  (`easy` 100–800, `medium` 900–1600, `hard` 1700–3000).
 - `github_created_at` and `github_updated_at` are required (freshness/ordering),
-  `state`, `difficulty`, `difficulty_source` are enums, `labels` defaults to `'{}'`.
+  `state`, `difficulty`, `difficulty_source` and `rating_source` are enums,
+  `labels` defaults to `'{}'`.
 - `repo_id` cascades: deleting a repo removes its issues.
 
 ### `claims`
@@ -317,9 +338,12 @@ Materialized views (not shown as entities; derived read models over `point_event
 - **No** partial unique index for "one active claim per issue": several users may hold
   active claims on the same issue; the first merged PR closing the issue wins in
   application logic. See `docs/DECISIONS.md`.
-- `difficulty_at_claim` and `points_at_claim` are not references — they are frozen copies
-  taken at claim time, so later label/difficulty or points-table changes never alter an
-  existing claim (AGENTS.md rule 3). `points_at_claim >= 0`.
+- `difficulty_at_claim`, `rating_at_claim` and `points_at_claim` are not references —
+  they are frozen copies taken at claim time, so later label/rating or points-policy
+  changes never alter an existing claim (AGENTS.md rule 3). `points_at_claim >= 0`
+  and `rating_at_claim` is 100–3000 in steps of 100
+  (`claims_rating_at_claim_check`). Legacy rows backfilled from the three-tier system
+  keep their historical frozen points (10/30/80) with `rating_at_claim` 600/1200/2000.
 - Check `status <> 'merged' OR resolved_pr_node_id IS NOT NULL`: a merged claim must name
   the PR that resolved it.
 - Foreign keys `user_id` / `issue_id` use `ON DELETE RESTRICT` so a user or issue with
@@ -390,7 +414,8 @@ Materialized views (not shown as entities; derived read models over `point_event
 | `repos_search_vector_gin_idx` | GIN `(search_vector)` | `listRepos({ search })` (`search_vector @@ websearch_to_tsquery('english', $1)`). |
 | `issues_github_updated_at_idx` | `(github_updated_at DESC NULLS LAST, id DESC NULLS LAST)` | `listIssues` default ordering `ORDER BY github_updated_at DESC NULLS LAST, id DESC NULLS LAST` and keyset cursor predicate. |
 | `issues_repo_state_idx` | `(repo_id, state)` | Repo detail issue lists filtered by repo (and optionally state). |
-| `issues_state_difficulty_idx` | `(state, difficulty)` | Open/easy-style issue filters across repos. |
+| `issues_state_difficulty_idx` | `(state, difficulty)` | Open/easy-style issue filters across repos (derived difficulty tiers retained for filtering). |
+| `issues_state_rating_idx` | `(state, rating)` | Open/rating-range issue filters (`minRating`/`maxRating`) across repos. |
 | `issues_labels_gin_idx` | GIN `(labels)` | `listIssues({ label })` (`labels @> ARRAY[$1]`). |
 | `claims_user_status_idx` | `(user_id, status)` | A user's active/merged claims (profile, claim checks). |
 | `claims_issue_id_idx` | `(issue_id)` | Claims for an issue (verification/winner resolution). |
@@ -487,8 +512,10 @@ leaderboard queries read the materialized views with their unique indexes.
   Migrations apply on an empty database and a second run is a no-op (tested).
 - `pnpm db:seed` — deterministic seed with stable UUIDs derived from sha256 keys and
   `ON CONFLICT DO NOTHING`; safe to run repeatedly. Builds 20 users (admin, reviewer,
-  banned), 15 repos (12 listed, 2 hidden, 1 removed), 200 issues across difficulties,
-  61 claims exercising every status plus competing active claims on one issue, 45
+  banned), 15 repos (12 listed, 2 hidden, 1 removed), 200 issues spanning ratings
+  100–3000 with every derived difficulty tier and emitted rating source (`ai` included;
+  `calibrated` reserved), 61 claims exercising every status plus competing active claims
+  on one issue, 45
   `point_events` (merged PRs, reverts, bonuses, adjustments, including negative points),
   6 submissions exercising every status, 4 decorations (all rarities), maintainers,
   7-day snapshots, job runs, cache rows and audit rows, then refreshes leaderboards.
@@ -497,12 +524,15 @@ leaderboard queries read the materialized views with their unique indexes.
 - Integration tests (`packages/db/src/*.integration.test.ts`) reset a separate test
   database before each test (`global-setup.ts` drops `drizzle` + `public` schemas and
   re-migrates), run serially, and cover: migrations from empty + second run no-op,
-  unique/check/partial-index constraint violations, `accounts` token columns absent and
+  upgrading the previous schema with legacy issues/claims backfilled by migration 0002
+  and its new CHECK constraints, unique/check/partial-index constraint violations,
+  `accounts` token columns absent and
   token values not stored, multiple active claims per issue allowed, duplicate
   `(user_id, pr_node_id, reason)` blocked with `ON CONFLICT DO NOTHING` proven, ledger
   append-only UPDATE/DELETE/TRUNCATE rejection, `updated_at` trigger, keyset pagination
   stability on ties and mid-pagination inserts, filters (language/topic/search/labels),
-  materialized-view refresh and leaderboards (all-time and UTC monthly), and exact
+  materialized-view refresh and leaderboards (all-time and UTC monthly), issue rating
+  filters (`minRating`/`maxRating`) alongside retained legacy points filters, and exact
   ledger totals. Destructive test helpers accept only handles opened by
   `openTestDatabase()` (tracked in a module-private `WeakSet`); a handle created directly
   with `createDb()` is rejected before any connection or SQL runs. The test database URL

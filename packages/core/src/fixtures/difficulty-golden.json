@@ -9,9 +9,14 @@
       "bodyLength": 60,
       "repoLanguage": "TypeScript",
       "mentionedFilesCount": 5,
-      "manualOverride": "easy"
+      "manualOverride": 600
     },
-    "expected": { "tier": "easy", "source": "manual", "score": 4 }
+    "expected": {
+      "rating": 600,
+      "tier": "easy",
+      "source": "manual",
+      "score": 4
+    }
   },
   {
     "id": "issue-02",
@@ -23,9 +28,14 @@
       "bodyLength": 240,
       "repoLanguage": "Markdown",
       "mentionedFilesCount": 0,
-      "manualOverride": "easy"
+      "manualOverride": 600
     },
-    "expected": { "tier": "easy", "source": "manual", "score": 0 }
+    "expected": {
+      "rating": 600,
+      "tier": "easy",
+      "source": "manual",
+      "score": 0
+    }
   },
   {
     "id": "issue-03",
@@ -38,7 +48,12 @@
       "repoLanguage": "JavaScript",
       "mentionedFilesCount": 4
     },
-    "expected": { "tier": "easy", "source": "label", "score": 4 }
+    "expected": {
+      "rating": 600,
+      "tier": "easy",
+      "source": "label",
+      "score": 4
+    }
   },
   {
     "id": "issue-04",
@@ -51,7 +66,12 @@
       "repoLanguage": "TypeScript",
       "mentionedFilesCount": null
     },
-    "expected": { "tier": "easy", "source": "label", "score": 2 }
+    "expected": {
+      "rating": 600,
+      "tier": "easy",
+      "source": "label",
+      "score": 2
+    }
   },
   {
     "id": "issue-05",
@@ -64,7 +84,12 @@
       "repoLanguage": "Python",
       "mentionedFilesCount": 0
     },
-    "expected": { "tier": "easy", "source": "label", "score": 0 }
+    "expected": {
+      "rating": 600,
+      "tier": "easy",
+      "source": "label",
+      "score": 0
+    }
   },
   {
     "id": "issue-06",
@@ -77,7 +102,12 @@
       "repoLanguage": "HTML",
       "mentionedFilesCount": 1
     },
-    "expected": { "tier": "easy", "source": "heuristic", "score": 0 }
+    "expected": {
+      "rating": 500,
+      "tier": "easy",
+      "source": "heuristic",
+      "score": 0
+    }
   },
   {
     "id": "issue-07",
@@ -90,7 +120,12 @@
       "repoLanguage": "Go",
       "mentionedFilesCount": 0
     },
-    "expected": { "tier": "easy", "source": "heuristic", "score": 1 }
+    "expected": {
+      "rating": 800,
+      "tier": "easy",
+      "source": "heuristic",
+      "score": 1
+    }
   },
   {
     "id": "issue-08",
@@ -103,7 +138,12 @@
       "repoLanguage": null,
       "mentionedFilesCount": 0
     },
-    "expected": { "tier": "easy", "source": "heuristic", "score": 1 }
+    "expected": {
+      "rating": 800,
+      "tier": "easy",
+      "source": "heuristic",
+      "score": 1
+    }
   },
   {
     "id": "issue-09",
@@ -116,7 +156,12 @@
       "repoLanguage": "Ruby",
       "mentionedFilesCount": 0
     },
-    "expected": { "tier": "easy", "source": "heuristic", "score": 1 }
+    "expected": {
+      "rating": 800,
+      "tier": "easy",
+      "source": "heuristic",
+      "score": 1
+    }
   },
   {
     "id": "issue-10",
@@ -129,7 +174,12 @@
       "repoLanguage": "TypeScript",
       "mentionedFilesCount": 4
     },
-    "expected": { "tier": "easy", "source": "heuristic", "score": 1 }
+    "expected": {
+      "rating": 800,
+      "tier": "easy",
+      "source": "heuristic",
+      "score": 1
+    }
   },
   {
     "id": "issue-11",
@@ -141,9 +191,14 @@
       "bodyLength": 450,
       "repoLanguage": "TypeScript",
       "mentionedFilesCount": 1,
-      "manualOverride": "medium"
+      "manualOverride": 1200
     },
-    "expected": { "tier": "medium", "source": "manual", "score": 0 }
+    "expected": {
+      "rating": 1200,
+      "tier": "medium",
+      "source": "manual",
+      "score": 0
+    }
   },
   {
     "id": "issue-12",
@@ -155,9 +210,14 @@
       "bodyLength": 30,
       "repoLanguage": "Go",
       "mentionedFilesCount": 6,
-      "manualOverride": "medium"
+      "manualOverride": 1200
     },
-    "expected": { "tier": "medium", "source": "manual", "score": 4 }
+    "expected": {
+      "rating": 1200,
+      "tier": "medium",
+      "source": "manual",
+      "score": 4
+    }
   },
   {
     "id": "issue-13",
@@ -170,7 +230,12 @@
       "repoLanguage": "Python",
       "mentionedFilesCount": 1
     },
-    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+    "expected": {
+      "rating": 1300,
+      "tier": "medium",
+      "source": "heuristic",
+      "score": 2
+    }
   },
   {
     "id": "issue-14",
@@ -183,7 +248,12 @@
       "repoLanguage": "TypeScript",
       "mentionedFilesCount": 0
     },
-    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+    "expected": {
+      "rating": 1300,
+      "tier": "medium",
+      "source": "heuristic",
+      "score": 2
+    }
   },
   {
     "id": "issue-15",
@@ -196,7 +266,12 @@
       "repoLanguage": "Go",
       "mentionedFilesCount": 3
     },
-    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+    "expected": {
+      "rating": 1300,
+      "tier": "medium",
+      "source": "heuristic",
+      "score": 2
+    }
   },
   {
     "id": "issue-16",
@@ -209,7 +284,12 @@
       "repoLanguage": "JavaScript",
       "mentionedFilesCount": 10
     },
-    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+    "expected": {
+      "rating": 1300,
+      "tier": "medium",
+      "source": "heuristic",
+      "score": 2
+    }
   },
   {
     "id": "issue-17",
@@ -222,7 +302,12 @@
       "repoLanguage": "TypeScript",
       "mentionedFilesCount": 3
     },
-    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+    "expected": {
+      "rating": 1300,
+      "tier": "medium",
+      "source": "heuristic",
+      "score": 2
+    }
   },
   {
     "id": "issue-18",
@@ -235,7 +320,12 @@
       "repoLanguage": "Python",
       "mentionedFilesCount": 1
     },
-    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+    "expected": {
+      "rating": 1300,
+      "tier": "medium",
+      "source": "heuristic",
+      "score": 2
+    }
   },
   {
     "id": "issue-19",
@@ -248,7 +338,12 @@
       "repoLanguage": "TypeScript",
       "mentionedFilesCount": 3
     },
-    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+    "expected": {
+      "rating": 1300,
+      "tier": "medium",
+      "source": "heuristic",
+      "score": 2
+    }
   },
   {
     "id": "issue-20",
@@ -261,7 +356,12 @@
       "repoLanguage": "Rust",
       "mentionedFilesCount": null
     },
-    "expected": { "tier": "medium", "source": "heuristic", "score": 2 }
+    "expected": {
+      "rating": 1300,
+      "tier": "medium",
+      "source": "heuristic",
+      "score": 2
+    }
   },
   {
     "id": "issue-21",
@@ -273,9 +373,14 @@
       "bodyLength": 500,
       "repoLanguage": "TypeScript",
       "mentionedFilesCount": 0,
-      "manualOverride": "hard"
+      "manualOverride": 2000
     },
-    "expected": { "tier": "hard", "source": "manual", "score": 0 }
+    "expected": {
+      "rating": 2000,
+      "tier": "hard",
+      "source": "manual",
+      "score": 0
+    }
   },
   {
     "id": "issue-22",
@@ -287,9 +392,14 @@
       "bodyLength": 40,
       "repoLanguage": "Go",
       "mentionedFilesCount": 0,
-      "manualOverride": "hard"
+      "manualOverride": 2000
     },
-    "expected": { "tier": "hard", "source": "manual", "score": 1 }
+    "expected": {
+      "rating": 2000,
+      "tier": "hard",
+      "source": "manual",
+      "score": 1
+    }
   },
   {
     "id": "issue-23",
@@ -302,7 +412,12 @@
       "repoLanguage": "TypeScript",
       "mentionedFilesCount": 0
     },
-    "expected": { "tier": "hard", "source": "label", "score": 0 }
+    "expected": {
+      "rating": 2000,
+      "tier": "hard",
+      "source": "label",
+      "score": 0
+    }
   },
   {
     "id": "issue-24",
@@ -315,7 +430,12 @@
       "repoLanguage": "Python",
       "mentionedFilesCount": 1
     },
-    "expected": { "tier": "hard", "source": "label", "score": 1 }
+    "expected": {
+      "rating": 2000,
+      "tier": "hard",
+      "source": "label",
+      "score": 1
+    }
   },
   {
     "id": "issue-25",
@@ -328,7 +448,12 @@
       "repoLanguage": "Go",
       "mentionedFilesCount": 2
     },
-    "expected": { "tier": "hard", "source": "label", "score": 0 }
+    "expected": {
+      "rating": 2000,
+      "tier": "hard",
+      "source": "label",
+      "score": 0
+    }
   },
   {
     "id": "issue-26",
@@ -341,7 +466,12 @@
       "repoLanguage": "TypeScript",
       "mentionedFilesCount": 6
     },
-    "expected": { "tier": "hard", "source": "label", "score": 4 }
+    "expected": {
+      "rating": 2000,
+      "tier": "hard",
+      "source": "label",
+      "score": 4
+    }
   },
   {
     "id": "issue-27",
@@ -354,7 +484,12 @@
       "repoLanguage": "Rust",
       "mentionedFilesCount": 1
     },
-    "expected": { "tier": "hard", "source": "label", "score": 2 }
+    "expected": {
+      "rating": 2000,
+      "tier": "hard",
+      "source": "label",
+      "score": 2
+    }
   },
   {
     "id": "issue-28",
@@ -367,7 +502,12 @@
       "repoLanguage": "Go",
       "mentionedFilesCount": 2
     },
-    "expected": { "tier": "hard", "source": "heuristic", "score": 3 }
+    "expected": {
+      "rating": 1800,
+      "tier": "hard",
+      "source": "heuristic",
+      "score": 3
+    }
   },
   {
     "id": "issue-29",
@@ -380,7 +520,12 @@
       "repoLanguage": "TypeScript",
       "mentionedFilesCount": 3
     },
-    "expected": { "tier": "hard", "source": "heuristic", "score": 3 }
+    "expected": {
+      "rating": 1800,
+      "tier": "hard",
+      "source": "heuristic",
+      "score": 3
+    }
   },
   {
     "id": "issue-30",
@@ -393,6 +538,11 @@
       "repoLanguage": "Python",
       "mentionedFilesCount": 5
     },
-    "expected": { "tier": "hard", "source": "heuristic", "score": 4 }
+    "expected": {
+      "rating": 2200,
+      "tier": "hard",
+      "source": "heuristic",
+      "score": 4
+    }
   }
 ]

@@ -13,7 +13,7 @@ export default function AboutPage() {
       <h1>About OSQuest</h1>
       <p className="lede">
         OSQuest is a hand-curated catalog of open-source repositories that welcome new contributors
-        — with their open issues, difficulty, and points in one place.
+        — with their open issues, ratings, and points in one place.
       </p>
       <h2>How curation works</h2>
       <p>
@@ -29,7 +29,7 @@ export default function AboutPage() {
       </p>
       <h2>Points</h2>
       <p>
-        Points reward difficulty and merged results. The exact rules live on the{" "}
+        Points reward issue rating and merged results. The exact rules live on the{" "}
         <a href="/how-points-work">How points work</a> page.
       </p>
     </div>

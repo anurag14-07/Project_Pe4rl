@@ -161,11 +161,19 @@ describe("listIssues and getRepoWithIssues", () => {
     const openEasy = await createIssue(handle, listed.id, {
       state: "open",
       difficulty: "easy",
+      rating: 600,
+      ratingSource: "label",
+      ratingReasons: ["Easy label matched."],
+      points: 60,
       labels: ["good first issue", "docs"],
     });
     const closedHard = await createIssue(handle, listed.id, {
       state: "closed",
       difficulty: "hard",
+      rating: 2000,
+      ratingSource: "manual",
+      ratingReasons: ["Manual hard rating."],
+      points: 200,
       labels: ["bug"],
     });
     const hiddenIssue = await createIssue(handle, hidden.id, { state: "open" });
@@ -179,6 +187,14 @@ describe("listIssues and getRepoWithIssues", () => {
     expect((await listIssues(handle.db, { difficulty: "hard" })).items.map((i) => i.id)).toEqual([
       closedHard.id,
     ]);
+    const easy = await listIssues(handle.db, { difficulty: "easy" });
+    expect(easy.items.map((i) => i.id)).toEqual([openEasy.id]);
+    expect(easy.items[0]).toMatchObject({
+      rating: 600,
+      ratingSource: "label",
+      ratingReasons: ["Easy label matched."],
+      points: 60,
+    });
     expect((await listIssues(handle.db, { label: "docs" })).items.map((i) => i.id)).toEqual([
       openEasy.id,
     ]);
@@ -212,16 +228,24 @@ describe("listIssues and getRepoWithIssues", () => {
     expect(seen).toEqual(expected);
   });
 
-  it("filters issues by language and points and sorts by newest and most discussed", async () => {
+  it("filters issues by language, rating, and legacy points and sorts by newest and most discussed", async () => {
     const repo = await createRepo(handle, { primaryLanguage: "Rust" });
     const quiet = await createIssue(handle, repo.id, {
+      rating: 100,
+      ratingSource: "manual",
+      ratingReasons: ["Lowest manual rating."],
       points: 10,
+      difficulty: "easy",
       commentsCount: 0,
       githubCreatedAt: new Date("2026-01-01T00:00:00Z"),
       githubUpdatedAt: new Date("2026-06-01T00:00:00Z"),
     });
     const loud = await createIssue(handle, repo.id, {
+      rating: 800,
+      ratingSource: "heuristic",
+      ratingReasons: ["Heuristic anchor."],
       points: 80,
+      difficulty: "easy",
       commentsCount: 42,
       githubCreatedAt: new Date("2026-05-01T00:00:00Z"),
       githubUpdatedAt: new Date("2026-01-01T00:00:00Z"),
@@ -229,12 +253,29 @@ describe("listIssues and getRepoWithIssues", () => {
 
     expect((await listIssues(handle.db, { language: "Rust" })).items).toHaveLength(2);
     expect((await listIssues(handle.db, { language: "Go" })).items).toHaveLength(0);
+    expect((await listIssues(handle.db, { minRating: 600 })).items.map((i) => i.id)).toEqual([
+      loud.id,
+    ]);
+    expect((await listIssues(handle.db, { maxRating: 500 })).items.map((i) => i.id)).toEqual([
+      quiet.id,
+    ]);
+    expect((await listIssues(handle.db, { minRating: 100, maxRating: 800 })).items).toHaveLength(2);
+    expect((await listIssues(handle.db, { minRating: 900 })).items).toHaveLength(0);
+    // Legacy points-range filters remain supported for compatibility.
     expect((await listIssues(handle.db, { minPoints: 50 })).items.map((i) => i.id)).toEqual([
       loud.id,
     ]);
     expect((await listIssues(handle.db, { maxPoints: 20 })).items.map((i) => i.id)).toEqual([
       quiet.id,
     ]);
+    for (const badInput of [
+      { minRating: 650 },
+      { maxRating: 3100 },
+      { minRating: 50 },
+      { minRating: 800, maxRating: 600 },
+    ]) {
+      await expect(listIssues(handle.db, badInput)).rejects.toThrow();
+    }
     expect((await listIssues(handle.db, { sort: "newest" })).items.map((i) => i.id)).toEqual([
       loud.id,
       quiet.id,

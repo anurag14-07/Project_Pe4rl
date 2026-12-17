@@ -24,10 +24,41 @@ function pad(value: number, width = 2): string {
   return String(value).padStart(width, "0");
 }
 
-const DIFFICULTIES = ["easy", "medium", "hard"] as const;
-const POINTS_BY_DIFFICULTY = { easy: 10, medium: 30, hard: 100 } as const;
-const DIFFICULTY_SOURCES = ["heuristic", "label", "manual"] as const;
+type SeedRatingSource = "heuristic" | "label" | "manual" | "ai";
+
+const ISSUE_RATING_FIXTURES: ReadonlyArray<{
+  readonly rating: number;
+  readonly ratingSource: SeedRatingSource;
+}> = [
+  { rating: 100, ratingSource: "manual" },
+  { rating: 500, ratingSource: "heuristic" },
+  { rating: 600, ratingSource: "label" },
+  { rating: 800, ratingSource: "ai" },
+  { rating: 900, ratingSource: "manual" },
+  { rating: 1100, ratingSource: "ai" },
+  { rating: 1200, ratingSource: "heuristic" },
+  { rating: 1300, ratingSource: "manual" },
+  { rating: 1600, ratingSource: "ai" },
+  { rating: 1700, ratingSource: "manual" },
+  { rating: 1800, ratingSource: "heuristic" },
+  { rating: 2000, ratingSource: "label" },
+  { rating: 2200, ratingSource: "heuristic" },
+  { rating: 2600, ratingSource: "ai" },
+  { rating: 3000, ratingSource: "manual" },
+];
 const LANGUAGES = ["TypeScript", "Rust", "Python", "Go", "JavaScript"] as const;
+
+function seedTierForRating(rating: number): "easy" | "medium" | "hard" {
+  if (rating <= 800) return "easy";
+  if (rating <= 1600) return "medium";
+  return "hard";
+}
+
+function seedDifficultySourceForRating(source: SeedRatingSource): "heuristic" | "label" | "manual" {
+  if (source === "manual") return "manual";
+  if (source === "label") return "label";
+  return "heuristic";
+}
 const CLAIM_STATUSES = ["active", "merged", "abandoned", "expired", "rejected"] as const;
 const SUBMISSION_STATUSES = ["pending", "approved", "rejected", "auto_rejected"] as const;
 const MAINTAINER_SOURCES = ["contributor", "codeowners", "submitter"] as const;
@@ -114,14 +145,18 @@ async function main(): Promise<void> {
       };
     });
 
-    // Issues: 200 total across the 15 repos, all difficulties.
+    // Issues: 200 total across the 15 repos, all derived tiers and rating sources.
     const issueRows = Array.from({ length: 200 }, (_, index) => {
       const n = index + 1;
       const repo = repoRows[index % repoRows.length];
       if (repo === undefined) {
         throw new Error("Seed repo setup failed");
       }
-      const difficulty = DIFFICULTIES[index % DIFFICULTIES.length] ?? "easy";
+      const fixture = ISSUE_RATING_FIXTURES[index % ISSUE_RATING_FIXTURES.length];
+      if (fixture === undefined) {
+        throw new Error("Seed rating fixture setup failed");
+      }
+      const difficulty = seedTierForRating(fixture.rating);
       return {
         id: seededUuid(`issue:${n}`),
         githubId: BigInt(3_000_000 + n),
@@ -137,8 +172,11 @@ async function main(): Promise<void> {
         githubCreatedAt: new Date(now.getTime() - (index + 1) * DAY_MS),
         githubUpdatedAt: new Date(now.getTime() - (index % 45) * DAY_MS),
         difficulty,
-        difficultySource: DIFFICULTY_SOURCES[index % DIFFICULTY_SOURCES.length] ?? "heuristic",
-        points: POINTS_BY_DIFFICULTY[difficulty],
+        difficultySource: seedDifficultySourceForRating(fixture.ratingSource),
+        rating: fixture.rating,
+        ratingSource: fixture.ratingSource,
+        ratingReasons: [`Seeded rating ${fixture.rating} from ${fixture.ratingSource} fixture.`],
+        points: fixture.rating / 10,
         lastSyncedAt: new Date(now.getTime() - DAY_MS),
       };
     });
@@ -156,6 +194,7 @@ async function main(): Promise<void> {
         userId: user.id,
         issueId: issue.id,
         difficultyAtClaim: issue.difficulty,
+        ratingAtClaim: issue.rating,
         pointsAtClaim: issue.points,
         claimedAt: new Date(now.getTime() - (120 - (index % 90)) * DAY_MS),
         status,
@@ -171,6 +210,7 @@ async function main(): Promise<void> {
         userId: secondUser.id,
         issueId: firstIssue.id,
         difficultyAtClaim: firstIssue.difficulty,
+        ratingAtClaim: firstIssue.rating,
         pointsAtClaim: firstIssue.points,
         claimedAt: new Date(now.getTime() - 10 * DAY_MS),
         status: "active",
@@ -194,7 +234,10 @@ async function main(): Promise<void> {
         prUrl: `https://github.com/${repoRows[0]?.fullName ?? "seed"}/pull/${mergedIndex}`,
         points: claim.pointsAtClaim,
         reason: "merged_pr",
-        meta: { difficulty: claim.difficultyAtClaim },
+        meta: {
+          difficulty: claim.difficultyAtClaim,
+          rating: claim.ratingAtClaim,
+        },
         createdAt: new Date(now.getTime() - eventAgeDays * DAY_MS),
       });
       if (mergedIndex % 4 === 0) {

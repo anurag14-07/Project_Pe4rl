@@ -1,3 +1,4 @@
+import { RATING_MAX, RATING_MIN, RATING_STEP } from "@osquest/core";
 import { z } from "zod";
 
 export const REPOS_PAGE_SIZE = 24;
@@ -25,6 +26,18 @@ const optionalText = (max: number) => z.string().trim().min(1).max(max).optional
 const optionalInt = (min: number, max: number) =>
   z.coerce.number().int().min(min).max(max).optional().catch(undefined);
 
+const optionalRating = () =>
+  z.coerce
+    .number()
+    .int()
+    .min(RATING_MIN)
+    .max(RATING_MAX)
+    .refine((value) => value % RATING_STEP === 0, {
+      message: `Rating must be a multiple of ${RATING_STEP}`,
+    })
+    .optional()
+    .catch(undefined);
+
 const optionalCursor = z.string().trim().min(1).max(4096).optional().catch(undefined);
 
 export const repoCatalogParamsSchema = z.object({
@@ -49,16 +62,16 @@ export const issuesExplorerParamsSchema = z
     difficulty: z.enum(["easy", "medium", "hard"]).optional().catch(undefined),
     language: optionalText(100),
     label: optionalText(100),
-    minPoints: optionalInt(0, 100_000),
-    maxPoints: optionalInt(0, 100_000),
+    minRating: optionalRating(),
+    maxRating: optionalRating(),
     cursor: optionalCursor,
   })
   .refine(
     (value) =>
-      value.minPoints === undefined ||
-      value.maxPoints === undefined ||
-      value.minPoints <= value.maxPoints,
-    { message: "minPoints must be <= maxPoints" },
+      value.minRating === undefined ||
+      value.maxRating === undefined ||
+      value.minRating <= value.maxRating,
+    { message: "minRating must be <= maxRating" },
   );
 export type IssuesExplorerParams = z.infer<typeof issuesExplorerParamsSchema>;
 
@@ -77,7 +90,7 @@ export function parseRepoCatalogParams(input: SearchParamsInput): RepoCatalogPar
 export function parseIssuesExplorerParams(input: SearchParamsInput): IssuesExplorerParams {
   const parsed = issuesExplorerParamsSchema.safeParse(recordOf(input));
   if (parsed.success) return parsed.data;
-  // e.g. minPoints > maxPoints: drop the range rather than failing the page.
+  // e.g. minRating > maxRating: drop the filters rather than failing the page.
   return { difficulty: undefined, language: undefined, label: undefined, cursor: undefined };
 }
 

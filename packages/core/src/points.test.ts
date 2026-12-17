@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { AWARD_BLOCK_CODES } from "./constants";
-import { type AwardForMergedPrInput, awardForMergedPr, basePoints } from "./points";
+import { type AwardForMergedPrInput, awardForMergedPr, pointsForRating } from "./points";
 
 const baseAward: AwardForMergedPrInput = {
-  pointsAtClaim: 30,
+  pointsAtClaim: 120,
   prAdditions: 10,
   prDeletions: 5,
   touchesTests: false,
@@ -20,26 +20,30 @@ function award(overrides: Partial<AwardForMergedPrInput>): AwardForMergedPrInput
   return { ...baseAward, ...overrides };
 }
 
-describe("basePoints", () => {
+describe("pointsForRating", () => {
   const validCases = [
-    { tier: "easy" as const, expected: 10 },
-    { tier: "medium" as const, expected: 30 },
-    { tier: "hard" as const, expected: 80 },
+    { rating: 100, expected: 10 },
+    { rating: 500, expected: 50 },
+    { rating: 600, expected: 60 },
+    { rating: 1200, expected: 120 },
+    { rating: 2000, expected: 200 },
+    { rating: 3000, expected: 300 },
   ];
 
-  it.each(validCases)("returns $expected for $tier", ({ tier, expected }) => {
-    expect(basePoints(tier)).toBe(expected);
+  it.each(validCases)("returns $expected points for rating $rating", ({ rating, expected }) => {
+    expect(pointsForRating(rating)).toBe(expected);
   });
 
   it.each([
-    ["unknown tier", "expert"],
-    ["empty string", ""],
+    ["below minimum", 0],
+    ["not a step", 650],
+    ["above maximum", 3100],
+    ["fractional", 600.5],
     ["null", null],
-    ["undefined", undefined],
-    ["number", 2],
+    ["string", "600"],
     ["object", {}],
-  ])("rejects invalid tier: %s", (_name, invalid) => {
-    expect(() => basePoints(invalid as never)).toThrow();
+  ])("rejects invalid rating: %s", (_name, invalid) => {
+    expect(() => pointsForRating(invalid as never)).toThrow();
   });
 });
 
@@ -52,112 +56,112 @@ describe("awardForMergedPr", () => {
     reasonContains?: string;
   }> = [
     {
-      name: "easy claim with a full diff awards 10",
-      input: award({ pointsAtClaim: 10 }),
-      expectedPoints: 10,
+      name: "easy-band 60-point claim with a full diff awards 60",
+      input: award({ pointsAtClaim: 60 }),
+      expectedPoints: 60,
     },
     {
-      name: "medium claim with a full diff awards 30",
-      input: award({ pointsAtClaim: 30 }),
-      expectedPoints: 30,
+      name: "medium-band 120-point claim with a full diff awards 120",
+      input: award({ pointsAtClaim: 120 }),
+      expectedPoints: 120,
     },
     {
-      name: "hard claim with a full diff awards 80",
-      input: award({ pointsAtClaim: 80 }),
-      expectedPoints: 80,
+      name: "hard-band 200-point claim with a full diff awards 200",
+      input: award({ pointsAtClaim: 200 }),
+      expectedPoints: 200,
     },
     {
-      name: "4 changed lines caps a hard claim at 10",
-      input: award({ pointsAtClaim: 80, prAdditions: 2, prDeletions: 2 }),
-      expectedPoints: 10,
-      reasonContains: "low-diff cap 10",
+      name: "4 changed lines caps a hard claim at 40",
+      input: award({ pointsAtClaim: 200, prAdditions: 2, prDeletions: 2 }),
+      expectedPoints: 40,
+      reasonContains: "low-diff cap 40",
     },
     {
       name: "exactly 5 changed lines keeps the full hard award",
-      input: award({ pointsAtClaim: 80, prAdditions: 2, prDeletions: 3 }),
-      expectedPoints: 80,
+      input: award({ pointsAtClaim: 200, prAdditions: 2, prDeletions: 3 }),
+      expectedPoints: 200,
     },
     {
-      name: "touching tests multiplies easy 10 by 6/5 to 12",
-      input: award({ pointsAtClaim: 10, touchesTests: true }),
-      expectedPoints: 12,
+      name: "touching tests multiplies 60 by 6/5 to 72",
+      input: award({ pointsAtClaim: 60, touchesTests: true }),
+      expectedPoints: 72,
     },
     {
-      name: "touching tests multiplies medium 30 by 6/5 to 36",
-      input: award({ pointsAtClaim: 30, touchesTests: true }),
-      expectedPoints: 36,
+      name: "touching tests multiplies 120 by 6/5 to 144",
+      input: award({ pointsAtClaim: 120, touchesTests: true }),
+      expectedPoints: 144,
     },
     {
-      name: "touching tests multiplies hard 80 by 6/5 to 96",
-      input: award({ pointsAtClaim: 80, touchesTests: true }),
-      expectedPoints: 96,
+      name: "touching tests multiplies 200 by 6/5 to 240",
+      input: award({ pointsAtClaim: 200, touchesTests: true }),
+      expectedPoints: 240,
     },
     {
-      name: "low-diff cap applies before the tests multiplier (10 -> 12)",
+      name: "low-diff cap applies before the tests multiplier (40 -> 48)",
       input: award({
-        pointsAtClaim: 80,
+        pointsAtClaim: 200,
         prAdditions: 1,
         prDeletions: 1,
         touchesTests: true,
       }),
-      expectedPoints: 12,
-      reasonContains: "10 -> 12",
+      expectedPoints: 48,
+      reasonContains: "40 -> 48",
     },
     {
       name: "monthly award exactly at the cap is allowed",
-      input: award({ pointsAtClaim: 30, monthlyRepoCap: 30, userMonthlyPointsInRepo: 0 }),
-      expectedPoints: 30,
+      input: award({ pointsAtClaim: 120, monthlyRepoCap: 120, userMonthlyPointsInRepo: 0 }),
+      expectedPoints: 120,
     },
     {
       name: "partial award is clamped to the remaining monthly cap",
-      input: award({ pointsAtClaim: 30, monthlyRepoCap: 30, userMonthlyPointsInRepo: 25 }),
-      expectedPoints: 5,
+      input: award({ pointsAtClaim: 120, monthlyRepoCap: 120, userMonthlyPointsInRepo: 100 }),
+      expectedPoints: 20,
       reasonContains: "clamped",
     },
     {
       name: "tests bonus is clamped to the remaining monthly cap",
       input: award({
-        pointsAtClaim: 30,
+        pointsAtClaim: 120,
         touchesTests: true,
-        monthlyRepoCap: 20,
-        userMonthlyPointsInRepo: 10,
+        monthlyRepoCap: 80,
+        userMonthlyPointsInRepo: 40,
       }),
-      expectedPoints: 10,
+      expectedPoints: 40,
     },
     {
       name: "exhausted monthly cap blocks the award",
-      input: award({ pointsAtClaim: 30, monthlyRepoCap: 30, userMonthlyPointsInRepo: 30 }),
+      input: award({ pointsAtClaim: 120, monthlyRepoCap: 120, userMonthlyPointsInRepo: 120 }),
       expectedPoints: 0,
       expectedBlock: AWARD_BLOCK_CODES.MONTHLY_REPO_CAP_REACHED,
     },
     {
       name: "usage above the monthly cap also blocks the award",
-      input: award({ pointsAtClaim: 30, monthlyRepoCap: 30, userMonthlyPointsInRepo: 45 }),
+      input: award({ pointsAtClaim: 120, monthlyRepoCap: 120, userMonthlyPointsInRepo: 145 }),
       expectedPoints: 0,
       expectedBlock: AWARD_BLOCK_CODES.MONTHLY_REPO_CAP_REACHED,
     },
     {
       name: "zero monthly cap blocks the award",
-      input: award({ pointsAtClaim: 10, monthlyRepoCap: 0 }),
+      input: award({ pointsAtClaim: 60, monthlyRepoCap: 0 }),
       expectedPoints: 0,
       expectedBlock: AWARD_BLOCK_CODES.MONTHLY_REPO_CAP_REACHED,
     },
     {
       name: "negative monthly usage is treated as zero",
-      input: award({ pointsAtClaim: 30, monthlyRepoCap: 30, userMonthlyPointsInRepo: -50 }),
-      expectedPoints: 30,
+      input: award({ pointsAtClaim: 120, monthlyRepoCap: 120, userMonthlyPointsInRepo: -50 }),
+      expectedPoints: 120,
       reasonContains: "treated as 0",
     },
     {
-      name: "omitted monthly cap uses the default 300 point cap",
-      input: award({ pointsAtClaim: 400 }),
-      expectedPoints: 300,
-      reasonContains: "Monthly cap 300",
+      name: "omitted monthly cap uses the default 1200 point cap",
+      input: award({ pointsAtClaim: 1300 }),
+      expectedPoints: 1200,
+      reasonContains: "Monthly cap 1200",
     },
     {
-      name: "null monthly cap uses the default 300 point cap",
-      input: award({ pointsAtClaim: 400, monthlyRepoCap: null }),
-      expectedPoints: 300,
+      name: "null monthly cap uses the default 1200 point cap",
+      input: award({ pointsAtClaim: 1300, monthlyRepoCap: null }),
+      expectedPoints: 1200,
     },
     {
       name: "author matching repo owner (case-insensitive) is blocked",
@@ -185,8 +189,8 @@ describe("awardForMergedPr", () => {
     },
     {
       name: "repository exactly 14 days old is allowed",
-      input: award({ repoAgeDays: 14, repoStars: 10, pointsAtClaim: 10 }),
-      expectedPoints: 10,
+      input: award({ repoAgeDays: 14, repoStars: 10, pointsAtClaim: 60 }),
+      expectedPoints: 60,
     },
     {
       name: "repository with 9 stars is blocked",
@@ -196,8 +200,8 @@ describe("awardForMergedPr", () => {
     },
     {
       name: "repository with exactly 10 stars is allowed",
-      input: award({ repoStars: 10, pointsAtClaim: 10 }),
-      expectedPoints: 10,
+      input: award({ repoStars: 10, pointsAtClaim: 60 }),
+      expectedPoints: 60,
     },
     {
       name: "owner block wins over every later block",
@@ -209,7 +213,7 @@ describe("awardForMergedPr", () => {
         repoAgeDays: 1,
         repoStars: 0,
         monthlyRepoCap: 0,
-        userMonthlyPointsInRepo: 300,
+        userMonthlyPointsInRepo: 1200,
       }),
       expectedPoints: 0,
       expectedBlock: AWARD_BLOCK_CODES.AUTHOR_IS_OWNER,
@@ -292,10 +296,10 @@ describe("awardForMergedPr", () => {
   });
 
   it("reports the frozen start points and final award in reasons", () => {
-    const result = awardForMergedPr(award({ pointsAtClaim: 30, touchesTests: true }));
+    const result = awardForMergedPr(award({ pointsAtClaim: 120, touchesTests: true }));
 
-    expect(result.reasons.join(" ")).toContain("Frozen claim award starts at 30 points");
-    expect(result.reasons.join(" ")).toContain("Awarded 36 points");
+    expect(result.reasons.join(" ")).toContain("Frozen claim award starts at 120 points");
+    expect(result.reasons.join(" ")).toContain("Awarded 144 points");
     expect(Object.keys(result).sort()).toEqual(["points", "reasons"]);
   });
 

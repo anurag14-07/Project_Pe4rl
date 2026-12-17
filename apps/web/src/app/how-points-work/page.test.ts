@@ -17,7 +17,7 @@ describe("HowPointsWorkPage", () => {
       const element = await HowPointsWorkPage();
       const html = renderToString(element);
       expect(html).toContain("How points work");
-      expect(html).toContain("Issue difficulty");
+      expect(html).toContain("Issue ratings");
 
       const duplicateKeyWarnings = errorSpy.mock.calls
         .map((call) => call.map((arg) => String(arg)).join(" "))

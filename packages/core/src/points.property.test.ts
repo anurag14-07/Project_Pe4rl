@@ -13,12 +13,12 @@ const arbitraryAwardInput: fc.Arbitrary<AwardForMergedPrInput> = fc.record({
   repoMaintainers: fc.constant(["maintainer", "reviewer"]),
   repoStars: fc.integer({ min: 0, max: 1_000 }),
   repoAgeDays: fc.integer({ min: 0, max: 5_000 }),
-  userMonthlyPointsInRepo: fc.integer({ min: -100, max: 1_000 }),
-  monthlyRepoCap: fc.integer({ min: 0, max: 500 }),
+  userMonthlyPointsInRepo: fc.integer({ min: -100, max: 2_000 }),
+  monthlyRepoCap: fc.integer({ min: 0, max: 2_000 }),
 });
 
 describe("awardForMergedPr properties", () => {
-  it("never awards more than base points multiplied by 1.2", () => {
+  it("never awards more than frozen claim points multiplied by 1.2", () => {
     fc.assert(
       fc.property(arbitraryAwardInput, (input) => {
         const result = awardForMergedPr(input);

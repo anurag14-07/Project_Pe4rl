@@ -25,13 +25,39 @@ Loading order when `loadWebEnv()` / `loadWorkerEnv()` is called without an expli
 In production (Vercel, Railway, Fly) there is no `.env` file or workspace marker on disk,
 so the config package validates the host-provided environment directly.
 
-## Hosted development database
+## Local Docker database (default)
 
-Local Docker Postgres is optional. If `DATABASE_URL` points anywhere other than
+The default local setup is Postgres 16 in Docker (`docker-compose.yml`, named
+volume `osquest_postgres_data`). On first start against a fresh volume the
+image creates the development database from `POSTGRES_DB`, and the init script
+at `docker/postgres/init-databases.sh` (mounted into
+`/docker-entrypoint-initdb.d/`) creates the separate test database:
+
+| Database | Used by | Local URL (placeholder credentials) |
+| --- | --- | --- |
+| `osquest_dev` | development (`DATABASE_URL`) | `postgresql://osquest:osquest@localhost:5432/osquest_dev` |
+| `osquest_test` | integration tests (`TEST_DATABASE_URL`) | `postgresql://osquest:osquest@localhost:5432/osquest_test` |
+
+`scripts/dev.mjs` starts it with `docker compose up -d --wait postgres` when
+`DATABASE_URL` points at a loopback host, so startup blocks until the
+`pg_isready` healthcheck reports healthy. Existing volumes initialized before
+this split only contain the old single database; run `pnpm db:reset:local` to
+drop and recreate both databases (see below), or `docker compose down -v` for
+a fully fresh first start.
+
+`pnpm db:reset:local` drops and recreates `osquest_dev` and `osquest_test` in
+the local container only. It refuses to run unless `DATABASE_URL` — and
+`TEST_DATABASE_URL` when set — point at a loopback host, and it never prints a
+URL. Run `pnpm db:migrate` afterwards to recreate the development schema.
+
+## Hosted development database (optional)
+
+Docker local development is the default (see "Local Docker database" above).
+Hosted development is optional. If `DATABASE_URL` points anywhere other than
 `localhost`, `127.0.0.1` or `::1`, `scripts/dev.mjs` skips `docker compose` entirely and
 starts web and worker directly. With a loopback host the Docker behaviour is unchanged.
 A `DATABASE_URL` already in `process.env` wins over `.env`, matching the loading order
-above.
+above. `pnpm db:reset:local` always refuses to run in this hosted configuration.
 
 The reference hosted setup is **Neon Postgres in the Singapore region** (`ap-southeast-1`).
 
@@ -58,11 +84,16 @@ a separate database, supplied only through `TEST_DATABASE_URL` (never `DATABASE_
 - Resolution order for integration tests: `TEST_DATABASE_URL` in the environment, then
   the git-ignored repository-root `.env.test.local`. `.env` and `.env.test` are never used
   for `TEST_DATABASE_URL`.
-- Local and CI: the committed `.env.test` targets `localhost:5432/osquest_test`, which
+- Local: the Compose init script creates `osquest_test` on the first start of
+  a fresh volume (see "Local Docker database"); `pnpm db:reset:local` recreates
+  it alongside `osquest_dev`. Put the local test URL in the shell environment
+  or `.env.test.local`, not `.env`.
+- CI: the committed `.env.test` targets `localhost:5432/osquest_test`, which
   matches the Postgres service container in `.github/workflows/ci.yml`. CI creates a
   second database `osquest` on the same container and exports
   `DATABASE_URL=.../osquest` and `TEST_DATABASE_URL=.../osquest_test` to the Test step,
-  so the safety guard is exercised unweakened.
+  so the safety guard is exercised unweakened. (CI uses `osquest`, not
+  `osquest_dev`; the names only need to differ.)
 - Hosted: use a separate Neon database or branch (not the development database or
   branch) and put its URL in the shell environment or `.env.test.local`, which is
   git-ignored. Never commit a real URL or password.
@@ -76,8 +107,11 @@ a separate database, supplied only through `TEST_DATABASE_URL` (never `DATABASE_
 Example `.env.test.local` (git-ignored):
 
 ```dotenv
-TEST_DATABASE_URL=postgresql://user:password@host/dbname?sslmode=require
+TEST_DATABASE_URL=postgresql://osquest:osquest@localhost:5432/osquest_test
 ```
+
+That is the local Docker example; a hosted test database uses its own URL,
+with `sslmode=require`, kept out of git.
 
 Scripts such as `pnpm db:migrate` and `pnpm db:seed` (without `--test`) use `DATABASE_URL`
 from the environment or `.env`. `pnpm db:seed --test` and `pnpm db:explain` require
@@ -91,7 +125,7 @@ variables that belong to the other runtime, so a runtime only ever receives what
 
 | Variable | Web | Worker | Format / notes |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | required | required | `postgres://` or `postgresql://` URL. Local Docker default: `postgresql://osquest:osquest@localhost:5432/osquest`. Hosted development uses Neon Postgres in the Singapore region; a non-loopback host makes `pnpm dev` skip Docker (see "Hosted development database"). |
+| `DATABASE_URL` | required | required | `postgres://` or `postgresql://` URL. Local Docker default: `postgresql://osquest:osquest@localhost:5432/osquest_dev` (test database: `.../osquest_test` via `TEST_DATABASE_URL`). Hosted development uses Neon Postgres in the Singapore region; a non-loopback host makes `pnpm dev` skip Docker (see "Hosted development database"). |
 | `GITHUB_TOKENS` | not read | required | Comma-separated token pool, at least one token, no whitespace inside tokens, trimmed and deduplicated into `readonly string[]`. Never exposed to web code. |
 | `AUTH_SECRET` | required | not read | At least 32 characters. Generate with `openssl rand -base64 32`. Used by Auth.js. |
 | `AUTH_GITHUB_ID` | required | not read | GitHub OAuth app client ID. |

@@ -8,18 +8,35 @@ with zod and returns `reasons` so admins and contributors can see why a decision
 was made. All tunable numbers and policy data live in
 [`packages/core/src/constants.ts`](../packages/core/src/constants.ts).
 
-## 1. Issue difficulty (`classifyIssue`)
+## 1. Issue ratings and difficulty (`classifyIssue`, `finalRating`, `tierForRating`)
 
-The result is `{ tier, score, source, reasons }`, where `tier` is `easy`,
-`medium` or `hard`. The precedence is:
+Every issue has a numeric **rating** from **100 to 3000 in steps of 100**. The
+difficulty tier used by filters and chips is derived from the rating, never fed
+back into it:
 
-1. **Manual override always wins.** If an admin set `manualOverride`, that tier
-   is used and `source` is `"manual"`.
+| Derived tier | Rating band |
+| --- | --- |
+| `easy` | 100–800 |
+| `medium` | 900–1600 |
+| `hard` | 1700–3000 |
+
+Because ratings step by 100, there is no rating between 800 and 900 or between
+1600 and 1700.
+
+`classifyIssue` returns `{ rating, tier, score, source, reasons }`, where
+`tier` is `tierForRating(rating)` and `score` is always the weak heuristic
+score. The precedence is:
+
+1. **Manual override always wins.** If an admin set `manualOverride`, that
+   numeric rating is used and `source` is `"manual"`. Manual overrides may use
+   the full 100–3000 range.
 2. **Strong labels come next.** Labels are trimmed, lowercased and internal
    whitespace is collapsed before exact matching (so `  Good   First Issue  `
    matches `good first issue`).
-   - Easy labels: `beginner`, `good first issue`, `easy`, `starter`.
-   - Hard labels: `hard`, `complex`, `architecture`, `security`, `performance`.
+   - Easy labels: `beginner`, `good first issue`, `easy`, `starter` → rating
+     **600** (`easy`).
+   - Hard labels: `hard`, `complex`, `architecture`, `security`, `performance`
+     → rating **2000** (`hard`).
    - If both an easy and a hard label are present, **hard wins**.
    - Label decisions use `source: "label"`.
 3. **Otherwise the weak heuristic score decides** (`source: "heuristic"`).
@@ -31,27 +48,49 @@ The result is `{ tier, score, source, reasons }`, where `tier` is `easy`,
    - an optional per-language adjustment from
      `DIFFICULTY_LANGUAGE_WEIGHTS` (empty in v1, so difficulty is
      language-neutral; an explicit language still adds a 0-point reason)
-4. **Heuristic bands:** score `0-1` is easy, score `2` is medium, and score
-   `3-4` (or higher if future language weights add points) is hard.
+4. **Heuristic anchors:** score `0 → 500`, `1 → 800`, `2 → 1300`, `3 → 1800`,
+   `4 → 2200` (`RATING_BY_HEURISTIC_SCORE`). Out-of-range scores clamp to the
+   nearest anchor so future language weights cannot invent an undocumented
+   rating.
 
-The returned `score` is always the heuristic score, even when a label or manual
-override chose the tier. `reasons` lists the matched labels, conflicts, every
-signal that fired and what the heuristic score would have decided.
+The returned reasons list the matched labels, conflicts, every signal that
+fired and what the heuristic would have decided.
 
 **Worked example.** An issue with labels `["good first issue", "security"]`, 30
 comments, age 500 days, a 20-character body and 6 mentioned files:
 
 - Labels include hard `security` and easy `good first issue`; hard wins, so
-  `tier: "hard"`, `source: "label"`.
-- The heuristic score is 4 (comments + age + vague body + many files); the
-  reasons explain that the score would also be hard, and that the hard label
-  took precedence over the easy label.
+  `rating: 2000`, `tier: "hard"`, `source: "label"`.
+- The heuristic score is 4 (comments + age + vague body + many files), which
+  would map to rating 2200 (`hard`); the reasons explain that the score would
+  also be hard and that the hard label took precedence over the easy label.
 
-## 2. Points and merged PR awards (`basePoints`, `awardForMergedPr`)
+### Final rating with an AI proposal (`finalRating`)
 
-Base points are frozen onto a claim at claim time: **easy 10, medium 30, hard
-80**. `awardForMergedPr` starts from that frozen `pointsAtClaim` and never
-returns negative points.
+`finalRating({ heuristic, ai?, manual? })` chooses the rating stored on an
+issue when an AI proposal may exist:
+
+- A manual rating wins outright (`source: "manual"`).
+- Without an AI proposal, the heuristic rating is used (`source: "heuristic"`).
+- An AI proposal may move at most **±400** from the heuristic baseline,
+  clamped to 100–3000 (`AI_RATING_MAX_DELTA = 400`). A clamped value keeps
+  `source: "ai"` and explains the clamp; `"calibrated"` is reserved for a
+  future outcome-based step and is never emitted today.
+- Automatic sources therefore top out at **2600** (the 2200 heuristic anchor
+  plus the 400 AI allowance; labels top out at 2000). Ratings from 2700–3000
+  are reachable only through a manual override.
+
+## 2. Points and merged PR awards (`pointsForRating`, `awardForMergedPr`)
+
+Issues earn **one point per ten rating units**:
+`pointsForRating(rating) = rating / 10` (for example 600 → 60, 1200 → 120,
+2000 → 200). A claim freezes `rating_at_claim`, its derived `difficulty` tier
+and `points_at_claim` at claim time. Legacy claims created under the old
+three-tier system keep their historical frozen points (`10 / 30 / 80`) while
+their `rating_at_claim` was backfilled to `600 / 1200 / 2000`.
+
+`awardForMergedPr` starts from that frozen `pointsAtClaim` and never returns
+negative points.
 
 Blocks are checked in this fixed order, and the first match returns
 `{ points: 0, reasons, blocked: { code, message } }`. The `code` is
@@ -70,26 +109,28 @@ If no block applies, the award is calculated in this order:
 
 1. Start at the frozen `pointsAtClaim`.
 2. **Trivial diff cap:** if `prAdditions + prDeletions < 5`, cap the award at
-   `min(points, 10)`. Exactly 5 changed lines keeps full points.
+   `min(points, 40)` (`LOW_DIFF_MAX_POINTS`). Exactly 5 changed lines keeps
+   full points.
 3. **Tests reward:** if `touchesTests` is true, multiply using exact integer
    math: `floor(points * 6 / 5)` (the named numerator/denominator are 6 and 5,
    equivalent to 1.2x, rounded down). This is applied after the trivial-diff
-   cap, so a 10-point capped award with tests becomes 12.
-4. **Monthly cap:** the default per-user-per-repository monthly cap is 300
+   cap, so a 40-point capped award with tests becomes 48.
+4. **Monthly cap:** the default per-user-per-repository monthly cap is 1200
    points when `monthlyRepoCap` is omitted or null. Negative monthly usage is
    treated as 0. If remaining cap is 0, the award is blocked. If the computed
    award exceeds the remaining cap, the award is reduced to the remaining cap
    (a partial award) with a reason. An award exactly equal to the remaining cap
    is allowed.
 
-**Worked example.** A medium claim frozen at 30 points, a PR with 12 additions
-and 3 deletions (15 changed lines), tests touched, monthly cap 300, 0 used:
+**Worked example.** A medium claim frozen at rating 1200 / 120 points, a PR
+with 12 additions and 3 deletions (15 changed lines), tests touched, monthly
+cap 1200, 0 used:
 
 - No block applies (contributor is not owner/maintainer and did not self-merge;
   repo is 400 days old with 500 stars).
 - 15 changed lines is not under 5, so no low-diff cap.
-- Tests touched: `floor(30 * 6 / 5) = 36`.
-- Remaining cap is 300, so the full **36 points** are awarded.
+- Tests touched: `floor(120 * 6 / 5) = 144`.
+- Remaining cap is 1200, so the full **144 points** are awarded.
 
 If the same user already had 25 points in that repo this month with cap 30, the
 award would be clamped to the remaining **5 points**.
@@ -109,10 +150,10 @@ updated or deleted. `reverseAward` builds a **new** ledger row with
 - `meta` records `kind: "reversal"`, the cause, original reason, original
   points, original event id and a human-readable note.
 
-**Worked example.** Reversing a merged-PR award of 30 points for
-`PR_kwDOExample` with cause `reverted` returns `points: -30`,
-`reason: "revert"`, and reasons showing the original 30-point award became a
--30-point ledger entry.
+**Worked example.** Reversing a merged-PR award of 120 points for
+`PR_kwDOExample` with cause `reverted` returns `points: -120`,
+`reason: "revert"`, and reasons showing the original 120-point award became a
+-120-point ledger entry.
 
 ## 4. Trending score (`trendingScore`)
 
@@ -150,10 +191,10 @@ Tiers are data in `USER_TIERS`, ordered by threshold:
 | Tier | Minimum points | Color token |
 | --- | --- | --- |
 | Novice | 0 | `tier-novice` |
-| Contributor | 50 | `tier-contributor` |
-| Adventurer | 200 | `tier-adventurer` |
-| Veteran | 600 | `tier-veteran` |
-| Legend | 1500 | `tier-legend` |
+| Contributor | 200 | `tier-contributor` |
+| Adventurer | 800 | `tier-adventurer` |
+| Veteran | 2400 | `tier-veteran` |
+| Legend | 6000 | `tier-legend` |
 
 - Negative totals are treated as 0 for the tier and progress (and reported as
   0 in `totalPoints`), with a reason noting the clamp.
@@ -164,10 +205,10 @@ Tiers are data in `USER_TIERS`, ordered by threshold:
 - At Legend there is no next tier; `nextTier`, `tierSpanPoints` and
   `pointsToNextTier` are `null`, and `ratio` is `1`.
 
-**Worked example.** A user with 75 points is Contributor (50+ points). They
-have 25 points into the tier, the Contributor-to-Adventurer span is 150, they
-need 125 more points for Adventurer, and their progress ratio is
-`25 / 150 ≈ 0.1667`.
+**Worked example.** A user with 250 points is Contributor (200+ points). They
+have 50 points into the tier, the Contributor-to-Adventurer span is 600, they
+need 550 more points for Adventurer, and their progress ratio is
+`50 / 600 ≈ 0.0833`.
 
 ## 6. Anti-abuse detection (`detectReciprocalPairs`, `isBurstFarming`)
 
@@ -235,12 +276,13 @@ has passed with no activity and `current` resets to 0.
   as 4/5 changed lines, exact caps, 0 stars and huge values) and a determinism
   test that calls it twice and compares results.
 - Property tests (`fast-check`) verify trending monotonicity in recent stars,
-  that awards never exceed base points times 1.2, and that award points are
-  never negative.
+  that awards never exceed frozen claim points times 1.2, and that award points
+  are never negative.
 - Golden fixtures live in `packages/core/src/fixtures/`:
-  `difficulty-golden.json` (30 realistic issues with at least 8 of each tier)
-  and `trending-golden.json` (10 repos aged 7 days to 5 years with 0-5000
-  weekly stars). Changing a formula requires updating the relevant golden
-  fixture in the same commit and adding a note to `docs/DECISIONS.md`.
+  `difficulty-golden.json` (30 realistic issues covering ratings 100–3000 and
+  at least 8 of each derived tier) and `trending-golden.json` (10 repos aged 7
+  days to 5 years with 0-5000 weekly stars). Changing a formula requires
+  updating the relevant golden fixture in the same commit and adding a note to
+  `docs/DECISIONS.md`.
 - `pnpm --filter @osquest/core test:coverage` enforces at least 95% line
   coverage, and CI runs this check.

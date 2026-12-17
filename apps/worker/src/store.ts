@@ -294,12 +294,16 @@ export interface IssueUpsertRow {
   readonly githubUpdatedAt: Date;
   readonly difficulty: "easy" | "medium" | "hard";
   readonly difficultySource: "heuristic" | "label" | "manual";
+  readonly rating: number;
+  readonly ratingSource: "heuristic" | "label" | "manual" | "ai" | "calibrated";
+  readonly ratingReasons: readonly string[];
   readonly points: number;
 }
 
 /**
  * Upserts issues and (only when `complete`) closes open rows absent from the
- * fetched set. Manual difficulty/points are preserved on conflict.
+ * fetched set. Manual difficulty or manual rating preserves the stored rating,
+ * derived difficulty, source, reasons and points on conflict.
  */
 export async function upsertIssuesAndClose(
   pool: Pool,
@@ -316,8 +320,9 @@ export async function upsertIssuesAndClose(
         `INSERT INTO issues (
            github_id, node_id, repo_id, number, title, body_excerpt, state, labels,
            comments_count, author_login, github_created_at, github_updated_at,
-           difficulty, difficulty_source, points, last_synced_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,'open',$7,$8,$9,$10,$11,$12,$13,$14,$15)
+           difficulty, difficulty_source, rating, rating_source, rating_reasons,
+           points, last_synced_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,'open',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17,$18)
          ON CONFLICT (github_id) DO UPDATE SET
            node_id = EXCLUDED.node_id,
            repo_id = EXCLUDED.repo_id,
@@ -329,9 +334,12 @@ export async function upsertIssuesAndClose(
            comments_count = EXCLUDED.comments_count,
            author_login = EXCLUDED.author_login,
            github_updated_at = EXCLUDED.github_updated_at,
-           difficulty = CASE WHEN issues.difficulty_source = 'manual' THEN issues.difficulty ELSE EXCLUDED.difficulty END,
-           difficulty_source = CASE WHEN issues.difficulty_source = 'manual' THEN issues.difficulty_source ELSE EXCLUDED.difficulty_source END,
-           points = CASE WHEN issues.difficulty_source = 'manual' THEN issues.points ELSE EXCLUDED.points END,
+           difficulty = CASE WHEN issues.difficulty_source = 'manual' OR issues.rating_source = 'manual' THEN issues.difficulty ELSE EXCLUDED.difficulty END,
+           difficulty_source = CASE WHEN issues.difficulty_source = 'manual' OR issues.rating_source = 'manual' THEN issues.difficulty_source ELSE EXCLUDED.difficulty_source END,
+           rating = CASE WHEN issues.difficulty_source = 'manual' OR issues.rating_source = 'manual' THEN issues.rating ELSE EXCLUDED.rating END,
+           rating_source = CASE WHEN issues.difficulty_source = 'manual' OR issues.rating_source = 'manual' THEN issues.rating_source ELSE EXCLUDED.rating_source END,
+           rating_reasons = CASE WHEN issues.difficulty_source = 'manual' OR issues.rating_source = 'manual' THEN issues.rating_reasons ELSE EXCLUDED.rating_reasons END,
+           points = CASE WHEN issues.difficulty_source = 'manual' OR issues.rating_source = 'manual' THEN issues.points ELSE EXCLUDED.points END,
            last_synced_at = EXCLUDED.last_synced_at`,
         [
           row.githubId.toString(),
@@ -347,6 +355,9 @@ export async function upsertIssuesAndClose(
           row.githubUpdatedAt,
           row.difficulty,
           row.difficultySource,
+          row.rating,
+          row.ratingSource,
+          JSON.stringify(row.ratingReasons),
           row.points,
           syncedAt,
         ],

@@ -6,30 +6,27 @@ import {
   MIN_CHANGED_LINES_FOR_FULL_POINTS,
   MIN_REPO_AGE_DAYS,
   MIN_REPO_STARS,
-  POINTS_BY_TIER,
+  RATING_POINTS_DIVISOR,
   TESTS_MULTIPLIER_DENOMINATOR,
   TESTS_MULTIPLIER_NUMERATOR,
 } from "./constants";
 import {
-  type DifficultyTier,
-  difficultyTierSchema,
   integerSchema,
   loginSchema,
   nonNegativeIntegerSchema,
   nonNegativeNumberSchema,
+  ratingSchema,
 } from "./types";
 
-export const basePointsInputSchema = difficultyTierSchema;
-
 /**
- * Base points for a difficulty tier, frozen onto a claim at claim time.
+ * Points for a frozen issue rating: one point per ten rating units.
  *
  * @example
- * basePoints("medium") === 30;
+ * pointsForRating(600) === 60;
  */
-export function basePoints(tier: DifficultyTier): number {
-  const parsedTier = basePointsInputSchema.parse(tier);
-  return POINTS_BY_TIER[parsedTier];
+export function pointsForRating(rating: number): number {
+  const parsed = ratingSchema.parse(rating);
+  return parsed / RATING_POINTS_DIVISOR;
 }
 
 export const awardForMergedPrInputSchema = z.object({
@@ -73,12 +70,12 @@ function normalizeLogin(login: string): string {
  * too small, or the per-user-per-repository monthly cap is exhausted. Blocked
  * awards return zero points plus a machine-readable `blocked.code` for ledger
  * metadata. A wide diff starts from the frozen claim points, a diff under five
- * changed lines is capped at ten points, touching tests applies a 6/5 integer
+ * changed lines is capped at 40 points, touching tests applies a 6/5 integer
  * multiplier, and the monthly cap clamps any partial award to its remainder.
  *
  * @example
  * awardForMergedPr({
- *   pointsAtClaim: 30,
+ *   pointsAtClaim: 120,
  *   prAdditions: 12,
  *   prDeletions: 3,
  *   touchesTests: true,
@@ -89,8 +86,8 @@ function normalizeLogin(login: string): string {
  *   repoStars: 500,
  *   repoAgeDays: 400,
  *   userMonthlyPointsInRepo: 0,
- *   monthlyRepoCap: 300,
- * }).points === 36;
+ *   monthlyRepoCap: 1200,
+ * }).points === 144;
  */
 export function awardForMergedPr(input: AwardForMergedPrInput): AwardForMergedPrResult {
   const parsed = awardForMergedPrInputSchema.parse(input);

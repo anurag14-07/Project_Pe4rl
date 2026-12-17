@@ -1,4 +1,4 @@
-import type { DifficultyTier, TierDefinition } from "./types";
+import type { TierDefinition } from "./types";
 
 /**
  * All tunable numbers and policy data for the rule engine live here with a
@@ -27,8 +27,44 @@ export const MS_PER_WEEK = DAYS_PER_WEEK * MS_PER_DAY;
 export const UTC_WEEK_EPOCH_OFFSET_DAYS = 3;
 
 // ---------------------------------------------------------------------------
-// Difficulty classification
+// Issue rating and difficulty classification
 // ---------------------------------------------------------------------------
+
+/** Lowest valid issue rating. Ratings are always multiples of RATING_STEP. */
+export const RATING_MIN = 100;
+/** Highest valid issue rating. */
+export const RATING_MAX = 3000;
+/** Ratings move in steps of 100 so points are always whole numbers. */
+export const RATING_STEP = 100;
+
+/**
+ * Difficulty tiers are derived from rating bands. The step of 100 means there
+ * is no rating between 800 and 900 or between 1600 and 1700.
+ */
+export const RATING_BANDS: Readonly<
+  Record<"easy" | "medium" | "hard", Readonly<{ min: number; max: number }>>
+> = Object.freeze({
+  easy: Object.freeze({ min: RATING_MIN, max: 800 }),
+  medium: Object.freeze({ min: 900, max: 1600 }),
+  hard: Object.freeze({ min: 1700, max: RATING_MAX }),
+});
+
+/**
+ * Heuristic score anchors. The current signals produce integer scores 0-4;
+ * out-of-range scores clamp to the nearest anchor so future language weights
+ * cannot invent an undocumented rating.
+ */
+export const RATING_BY_HEURISTIC_SCORE: readonly number[] = Object.freeze([
+  500, 800, 1300, 1800, 2200,
+]);
+
+/** Strong easy labels set this rating. */
+export const EASY_LABEL_RATING = 600;
+/** Strong hard labels set this rating and win when easy labels are also present. */
+export const HARD_LABEL_RATING = 2000;
+
+/** An AI rating may move at most this far from the heuristic baseline. */
+export const AI_RATING_MAX_DELTA = 400;
 
 /**
  * Strong label signals, stored as lowercase display names. Labels are trimmed,
@@ -39,11 +75,6 @@ export const DIFFICULTY_LABEL_SIGNALS: Readonly<Record<"easy" | "hard", readonly
   easy: ["beginner", "good first issue", "easy", "starter"],
   hard: ["hard", "complex", "architecture", "security", "performance"],
 };
-
-/** Heuristic scores from 0 through this value are easy (0-1 easy). */
-export const DIFFICULTY_HEURISTIC_EASY_MAX_SCORE = 1;
-/** Heuristic scores through this value are medium; anything above is hard (2 medium, 3+ hard). */
-export const DIFFICULTY_HEURISTIC_MEDIUM_MAX_SCORE = 2;
 
 /** At or above this many comments an issue is treated as more complex. */
 export const DIFFICULTY_COMMENTS_THRESHOLD = 10;
@@ -77,17 +108,16 @@ export const DIFFICULTY_LANGUAGE_ADJUSTMENT_DEFAULT = 0;
 // Points and awards
 // ---------------------------------------------------------------------------
 
-/** Frozen base award for each difficulty tier. Easy 10, medium 30, hard 80. */
-export const POINTS_BY_TIER: Readonly<Record<DifficultyTier, number>> = Object.freeze({
-  easy: 10,
-  medium: 30,
-  hard: 80,
-});
+/** Points are one tenth of the frozen issue rating (rating 600 -> 60 points). */
+export const RATING_POINTS_DIVISOR = 10;
 
 /** A PR changing fewer than five lines is a trivial diff and gets reduced points. */
 export const MIN_CHANGED_LINES_FOR_FULL_POINTS = 5;
-/** Maximum award for a diff under the trivial-diff threshold. */
-export const LOW_DIFF_MAX_POINTS = 10;
+/**
+ * Maximum award for a diff under the trivial-diff threshold. Four times the old
+ * cap keeps it at one third of the 120-point medium anchor after the 4x rescale.
+ */
+export const LOW_DIFF_MAX_POINTS = 40;
 
 /** Integer numerator for the 1.2x tests-touched multiplier (6/5 = 1.2). */
 export const TESTS_MULTIPLIER_NUMERATOR = 6;
@@ -99,8 +129,11 @@ export const MIN_REPO_AGE_DAYS = 14;
 /** Repositories with fewer than this many stars cannot award points. */
 export const MIN_REPO_STARS = 10;
 
-/** Default per-user-per-repository monthly points cap when the caller omits it. */
-export const DEFAULT_MONTHLY_REPO_CAP_POINTS = 300;
+/**
+ * Default per-user-per-repository monthly points cap when the caller omits it.
+ * Four times the old 300 cap preserves roughly ten medium awards per month.
+ */
+export const DEFAULT_MONTHLY_REPO_CAP_POINTS = 1200;
 
 /** Machine-readable block codes stored in point_events.meta when no award is made. */
 export const AWARD_BLOCK_CODES = {
@@ -153,10 +186,10 @@ export const TRENDING_ROUNDING_FACTOR = TRENDING_ROUNDING_BASE ** TRENDING_SCORE
 /** Rank thresholds, display names and color tokens, ordered from lowest to highest. */
 export const USER_TIERS = [
   { key: "novice", name: "Novice", minPoints: 0, colorToken: "tier-novice" },
-  { key: "contributor", name: "Contributor", minPoints: 50, colorToken: "tier-contributor" },
-  { key: "adventurer", name: "Adventurer", minPoints: 200, colorToken: "tier-adventurer" },
-  { key: "veteran", name: "Veteran", minPoints: 600, colorToken: "tier-veteran" },
-  { key: "legend", name: "Legend", minPoints: 1500, colorToken: "tier-legend" },
+  { key: "contributor", name: "Contributor", minPoints: 200, colorToken: "tier-contributor" },
+  { key: "adventurer", name: "Adventurer", minPoints: 800, colorToken: "tier-adventurer" },
+  { key: "veteran", name: "Veteran", minPoints: 2400, colorToken: "tier-veteran" },
+  { key: "legend", name: "Legend", minPoints: 6000, colorToken: "tier-legend" },
 ] as const satisfies readonly TierDefinition[];
 
 /** Progress ratio shown for users already in the highest tier. */

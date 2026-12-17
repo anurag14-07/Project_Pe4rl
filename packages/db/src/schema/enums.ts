@@ -10,6 +10,13 @@ export const repoStatusEnum = pgEnum("repo_status", ["listed", "hidden", "remove
 export const issueStateEnum = pgEnum("issue_state", ["open", "closed"]);
 export const difficultyEnum = pgEnum("issue_difficulty", ["easy", "medium", "hard"]);
 export const difficultySourceEnum = pgEnum("difficulty_source", ["heuristic", "label", "manual"]);
+export const ratingSourceEnum = pgEnum("issue_rating_source", [
+  "heuristic",
+  "label",
+  "manual",
+  "ai",
+  "calibrated",
+]);
 export const claimStatusEnum = pgEnum("claim_status", [
   "active",
   "merged",

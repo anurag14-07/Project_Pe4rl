@@ -88,7 +88,8 @@ async function appState(handle: DatabaseHandle): Promise<unknown> {
   );
   const issues = await handle.pool.query(
     `SELECT github_id::text AS gid, number, title, state::text AS state, labels, comments_count,
-       difficulty::text AS difficulty, difficulty_source::text AS source, points
+       difficulty::text AS difficulty, difficulty_source::text AS source, rating,
+       rating_source::text AS rating_source, rating_reasons, points
      FROM issues ORDER BY github_id`,
   );
   const maintainers = await handle.pool.query(
@@ -280,14 +281,17 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
     expect(audits.rows).toHaveLength(1);
   }, 60_000);
 
-  it("sync-issues: complete fetch closes absent, preserves manual difficulty; truncated fetch does not", async () => {
+  it("sync-issues: complete fetch closes absent, preserves manual difficulty or rating; truncated fetch does not", async () => {
     const seeded = await seedRepo(handle, {});
-    // Existing manual issue 9001 + another open issue 9002 in DB.
+    // Existing manual-difficulty issue 9001, legacy stale issue 9002, and manual-rating issue 9006.
     await handle.pool.query(
       `INSERT INTO issues (github_id, node_id, repo_id, number, title, state, labels, comments_count,
-         github_created_at, github_updated_at, difficulty, difficulty_source, points)
-       VALUES (9001,'I_manual',$1,101,'Manual issue','open',ARRAY['good first issue'],0,now(),now(),'hard','manual',80),
-              (9002,'I_stale',$1,102,'Stale issue','open',ARRAY[]::text[],0,now(),now(),'easy','heuristic',10)`,
+         github_created_at, github_updated_at, difficulty, difficulty_source, rating, rating_source,
+         rating_reasons, points)
+       VALUES
+         (9001,'I_manual',$1,101,'Manual issue','open',ARRAY['good first issue'],0,now(),now(),'hard','manual',2000,'manual','["Manual hard rating."]'::jsonb,200),
+         (9002,'I_stale',$1,102,'Stale issue','open',ARRAY[]::text[],0,now(),now(),'easy','heuristic',600,'heuristic','["Heuristic rating."]'::jsonb,60),
+         (9006,'I_rating_manual',$1,106,'Rating manual issue','open',ARRAY[]::text[],0,now(),now(),'medium','heuristic',900,'manual','["Manual rating source."]'::jsonb,90)`,
       [seeded.id],
     );
 
@@ -319,19 +323,54 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
     );
     expect((inserted.rows[0] as { n: number }).n).toBe(0);
 
-    // Complete fetch: 9001 returned (labels say easy but manual hard/80 preserved), 9002 absent -> closed.
+    // Complete fetch: 9001 returned (labels say easy but manual difficulty/2000/200 preserved),
+    // 9006 returned (hard classification ignored because rating_source is manual), 9002 absent -> closed.
     fake.issuePages.set("octocat/hello-world", [
       {
-        issues: [makeIssueFacts({ githubId: 9001n, number: 101, labels: ["good first issue"] })],
+        issues: [
+          makeIssueFacts({
+            githubId: 9001n,
+            nodeId: "I_manual",
+            number: 101,
+            labels: ["good first issue"],
+          }),
+          makeIssueFacts({
+            githubId: 9006n,
+            nodeId: "I_rating_manual",
+            number: 106,
+            labels: ["performance"],
+          }),
+        ],
         hasNextPage: false,
         nextCursor: null,
       },
     ]);
     await runner.run("sync-issues", { repoId: seeded.id });
-    const manual = await handle.pool.query(
-      "SELECT difficulty::text AS d, difficulty_source::text AS s, points FROM issues WHERE github_id = 9001",
+    const manualRows = await handle.pool.query(
+      `SELECT github_id::text AS gid, difficulty::text AS d, difficulty_source::text AS s,
+         rating, rating_source::text AS rs, rating_reasons, points
+       FROM issues WHERE github_id IN (9001, 9006) ORDER BY github_id`,
     );
-    expect(manual.rows[0]).toMatchObject({ d: "hard", s: "manual", points: 80 });
+    expect(manualRows.rows).toEqual([
+      {
+        gid: "9001",
+        d: "hard",
+        s: "manual",
+        rating: 2000,
+        rs: "manual",
+        rating_reasons: ["Manual hard rating."],
+        points: 200,
+      },
+      {
+        gid: "9006",
+        d: "medium",
+        s: "heuristic",
+        rating: 900,
+        rs: "manual",
+        rating_reasons: ["Manual rating source."],
+        points: 90,
+      },
+    ]);
     stale = await handle.pool.query(
       "SELECT state::text AS state FROM issues WHERE github_id = 9002",
     );
@@ -540,7 +579,7 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
       [seeded.id, utcDay(NOW)],
     );
     await handle.pool.query(
-      "INSERT INTO issues (github_id, node_id, repo_id, number, title, state, labels, comments_count, github_created_at, github_updated_at, difficulty, difficulty_source, points) VALUES (9101,'I_gf',$1,1,'gf','open',ARRAY['good first issue'],0,now(),now(),'easy','heuristic',10)",
+      "INSERT INTO issues (github_id, node_id, repo_id, number, title, state, labels, comments_count, github_created_at, github_updated_at, difficulty, difficulty_source, rating, rating_source, rating_reasons, points) VALUES (9101,'I_gf',$1,1,'gf','open',ARRAY['good first issue'],0,now(),now(),'easy','heuristic',600,'heuristic','[]'::jsonb,60)",
       [seeded.id],
     );
     const expected = trendingScore({
