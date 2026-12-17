@@ -101,6 +101,11 @@ variables that belong to the other runtime, so a runtime only ever receives what
 | `REVALIDATE_SECRET` | required | required | At least 32 characters. Shared by the web revalidation endpoint and the worker that calls it. |
 | `SITE_URL` | required | required | `http://` or `https://` URL. Trailing slashes are stripped. Local default: `http://localhost:3000`. |
 | `LOG_LEVEL` | optional | optional | `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `silent`. Defaults to `info`. |
+| `NODE_ENV` | not read | optional | `development`, `test`, or `production`. Defaults to `development`. The worker logs revalidate failures at debug level outside production. |
+| `WORKER_PORT` | not read | optional | Health server (`/healthz`) port, 1–65535. Defaults to `8081`. |
+| `WORKER_ONLY_JOBS` | not read | optional | Comma-separated job names to register in this process (also `--only=a,b` CLI flag). Unknown names fail startup. |
+| `PGBOSS_POLL_INTERVAL_SECONDS` | not read | optional | pg-boss worker polling interval per queue, whole seconds ≥1. Defaults to `5`. |
+| `PGBOSS_MAINTENANCE_INTERVAL_SECONDS` | not read | optional | pg-boss maintenance/supervise/monitor interval, whole seconds ≥1. Defaults to `120`. Longer dev defaults reduce Neon wakeups; see docs/WORKER.md. |
 
 `loadGitHubTokens()` is an optional loader exported by `@osquest/config` for opt-in
 tooling such as `pnpm test:live`. It returns a frozen empty list when `GITHUB_TOKENS` is

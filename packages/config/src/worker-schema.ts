@@ -15,12 +15,41 @@ import {
  * Variables available to apps/worker. Auth, admin and email secrets are
  * deliberately absent: the worker does not need them.
  */
+const optionalPortSchema = z
+  .string()
+  .regex(/^\d+$/, { message: "must be a port number" })
+  .transform((value) => Number.parseInt(value, 10))
+  .refine((value) => value >= 1 && value <= 65535, { message: "must be a port number" })
+  .optional();
+
+const optionalPositiveSecondsSchema = z
+  .string()
+  .regex(/^\d+$/, { message: "must be a positive whole number of seconds" })
+  .transform((value) => Number.parseInt(value, 10))
+  .refine((value) => value >= 1, { message: "must be at least 1 second" })
+  .optional();
+
 export const workerEnvSchema = z.object({
   DATABASE_URL: databaseUrlSchema,
   GITHUB_TOKENS: githubTokensSchema,
   REVALIDATE_SECRET: requiredString("REVALIDATE_SECRET", 32),
   SITE_URL: siteUrlSchema,
   LOG_LEVEL: logLevelSchema,
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  WORKER_PORT: optionalPortSchema,
+  WORKER_ONLY_JOBS: z
+    .string()
+    .transform((raw) => [
+      ...new Set(
+        raw
+          .split(",")
+          .map((item) => item.trim())
+          .filter((item) => item.length > 0),
+      ),
+    ])
+    .optional(),
+  PGBOSS_POLL_INTERVAL_SECONDS: optionalPositiveSecondsSchema,
+  PGBOSS_MAINTENANCE_INTERVAL_SECONDS: optionalPositiveSecondsSchema,
 });
 
 export type WorkerEnv = Readonly<z.output<typeof workerEnvSchema>>;
