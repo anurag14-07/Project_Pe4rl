@@ -12,7 +12,7 @@ retry policy live in `apps/worker/src/schedule.ts` and `apps/worker/src/payloads
 | `discover-repos` | Mon 03:00 + manual | `{queries?, maxPagesPerQuery?, perPage?}` | 1 | Search gates: license present, public, not archived/fork/empty, pushed within 12 months, ≥3 open issues. Writes **hidden only**. |
 | `sync-repo` | manual + `schedule-sync` | `{repoId}` | 5 | Facts (ETag), contributors, CODEOWNERS/MAINTAINERS, README summary if empty. Rename by GitHub ID; archived listed → `hidden` + audit; deleted → `removed` only after 2 consecutive `not_found` audits. Enqueues `sync-issues` + `revalidate-web`. |
 | `sync-issues` | enqueued by `sync-repo` | `{repoId, maxPages?, pageSize?}` | 5 | Full paginated fetch (GraphQL, cap 25×50). Only after a **complete** fetch: upsert + close absent. Stores `mentioned_files_count` counted before truncation and applies `classifyIssue` on the 500–2500 step-10 scale (title, excerpt, labels, mention count). Page-cap/failure → stats `truncated: true`, no writes. Manual/calibrated/AI ratings preserved. Enqueues `rate-ai` once per listed repo with `singletonKey: rate-ai:{repoId}`. |
-| `rate-ai` | enqueued by `sync-issues` + manual | `{repoId?, limit?, dryRun?}` | 1 | AI issue rating (`issue-rating-v2`) for listed repos only; manual and calibrated rows pinned; current AI rows skipped before any provider call. Every attempt (including retries) counts against the DB-backed UTC-day budget `ai_daily_usage` (`AI_DAILY_CALL_BUDGET`, default 500). Up to 3 attempts (500/1000 ms backoff); failures and budget exhaustion fall back to label/heuristic, clear AI metadata, and leave the issue for a later run. Budget exhaustion stops the batch; per-issue failures never fail the batch. Enqueues `revalidate-web` with `home`, `issues`, `repo-page` + affected `repo:{id}` tags in chunks of ≤20. |
+| `rate-ai` | enqueued by `sync-issues` + manual | `{repoId?, limit?, dryRun?}` | 1 | AI issue rating (`issue-rating-v2`) for listed repos only; manual and calibrated rows pinned; current AI rows skipped before any provider call. Every attempt (including retries) counts against the DB-backed UTC-day budget `ai_daily_usage` (`AI_DAILY_CALL_BUDGET`, default 500). Up to 3 attempts (500/1000 ms backoff); failures and budget exhaustion fall back to label/heuristic, clear AI metadata, and leave the issue for a later run. `stats.errors[].kind` stores categories `budget`, `invalid_json`, `http_NNN`, `network`, `timeout`; a budget-blocked retry preserves the earlier category. Budget exhaustion stops the batch; per-issue failures never fail the batch. Enqueues `revalidate-web` with `home`, `issues`, `repo-page` + affected `repo:{id}` tags in chunks of ≤20. |
 | `schedule-sync` | every 10 min | `{batchLimit?}` | 1 | Listed: hot 45m / quiet 24h. Hidden: once when first seen, then weekly. Removed never. `singletonKey=sync-repo:{repoId}`. Quota guard below. |
 | `snapshot-stars` | daily 00:10 | `{}` | 1 | One `repo_snapshots` row per listed repo per UTC day; same-day rerun inserts nothing. |
 | `recompute-trending` | every 30 min | `{}` | 1 | 7d gains from snapshots (missing baseline → 0), `@osquest/core` `trendingScore`, bulk update. Enqueues revalidate `home`. |
@@ -41,7 +41,9 @@ GET /healthz  # DB check, per-job last success, pg-boss queue depth (WORKER_PORT
 
 `worker:rate-ai --dry-run` prints each preview's title, rating and reason
 without writing issues or revalidating, but still consumes the daily call
-budget. `--limit N` bounds actionable issues processed in that run. AI is
+budget. `--limit N` bounds actionable issues processed in that run. The summary
+line prints per-category error counts and the next UTC budget-day reset in UTC
+and machine local time. AI is
 optional: when `AI_BASE_URL`, `AI_MODEL` and `AI_API_KEY` are all unset
 (`@osquest/config` `loadAiConfig()`), AI is disabled and label/heuristic
 ratings are used; a partial configuration fails fast naming the variable only.

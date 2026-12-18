@@ -1,5 +1,6 @@
 import type { RateAiPreview } from "../jobs/rate-ai";
 import { parseRateAiArgs } from "./rate-ai-args";
+import { formatRateAiSummary } from "./rate-ai-summary";
 import { createCliRuntime } from "./runtime";
 
 let args: ReturnType<typeof parseRateAiArgs>;
@@ -24,9 +25,7 @@ try {
       console.log(`${preview.rating}\t${preview.title}\t${preview.reason}`);
     }
   }
-  console.log(
-    `rate-ai: scanned=${Number(stats.itemsProcessed)} rated=${Number(stats.rated)} updated=${Number(stats.updated)} fallbacks=${Number(stats.fallbacks)} skipped=${Number(stats.skippedCurrent)} affectedRepos=${Number(stats.affectedRepos)} budgetExhausted=${String(stats.budgetExhausted === true)} errors=${stats.errors.length}`,
-  );
+  console.log(formatRateAiSummary(stats));
   if (stats.errors.length > 0) {
     process.exitCode = 1;
   }

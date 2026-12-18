@@ -112,6 +112,12 @@ the variable only.
   backoff. Every attempt (including retries) consumes one call from the
   DB-backed daily budget `ai_daily_usage` (UTC day), capped by
   `AI_DAILY_CALL_BUDGET` (default 500).
+- **Diagnostics:** each failure records a stable category in
+  `job_runs.stats.errors[].kind`: `budget`, `invalid_json`, `http_NNN`,
+  `network`, `timeout` (or `aborted`). If a retry is blocked by the daily budget,
+  the earlier attempt's failure category is preserved while the job still stops
+  the batch (`budgetBlocked`). The CLI summary prints per-category counts and
+  the UTC budget day reset in UTC and machine local time.
 - **Fallback:** a failed issue or exhausted budget writes a heuristic/label
   fallback (`"label"` when a strong label matched, otherwise `"heuristic"`),
   clears AI metadata, and is picked up by a later run. Budget exhaustion stops
@@ -129,7 +135,9 @@ the variable only.
 - **CLI:** `pnpm worker:rate-ai [--dry-run] [--limit N]` (also `--limit=N`).
   `--dry-run` prints each preview's title, rating and reason without writing
   issues or revalidating, but still consumes the call budget. `--limit N`
-  bounds actionable issues processed in that run.
+  bounds actionable issues processed in that run. The final summary includes
+  `errorCategories=...` and the next UTC budget-day reset in UTC and machine
+  local time.
 
 ### Final rating combinator (`finalRating`)
 

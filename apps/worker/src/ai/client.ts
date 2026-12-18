@@ -16,7 +16,12 @@ export type AiCompletionErrorKind = "timeout" | "network" | "http" | "invalid_re
 
 export type AiCompletionResult =
   | { readonly ok: true; readonly content: string }
-  | { readonly ok: false; readonly kind: AiCompletionErrorKind; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly kind: AiCompletionErrorKind;
+      readonly message: string;
+      readonly status?: number;
+    };
 
 /** Minimal provider boundary; tests inject a fake implementation. */
 export interface AiCompletionClient {
@@ -90,6 +95,7 @@ export function createOpenAiCompatibleClient(
             ok: false,
             kind: "http",
             message: `AI provider returned HTTP ${response.status}`,
+            status: response.status,
           };
         }
 

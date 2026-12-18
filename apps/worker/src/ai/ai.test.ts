@@ -127,10 +127,25 @@ describe("OpenAI-compatible client", () => {
       temperature: 0,
       maxTokens: 400,
     });
-    expect(httpResult).toMatchObject({
+    expect(httpResult).toEqual({
       ok: false,
       kind: "http",
       message: "AI provider returned HTTP 503",
+      status: 503,
+    });
+
+    const statusClient = createOpenAiCompatibleClient({
+      baseUrl: "https://ai.example.test/v1",
+      apiKey: "secret",
+      fetchFn: (async () => new Response("nope", { status: 429 })) as typeof fetch,
+    });
+    expect(
+      await statusClient.complete({ model: "m", messages: [], temperature: 0, maxTokens: 400 }),
+    ).toEqual({
+      ok: false,
+      kind: "http",
+      message: "AI provider returned HTTP 429",
+      status: 429,
     });
 
     const badJsonClient = createOpenAiCompatibleClient({
@@ -258,6 +273,7 @@ describe("rateIssueWithAi", () => {
     expect(failed).toMatchObject({
       ok: false,
       kind: "invalid_output",
+      category: "invalid_json",
       attempts: AI_RATE_MAX_ATTEMPTS,
     });
     expect(budgetCalls).toBe(3);
@@ -272,7 +288,91 @@ describe("rateIssueWithAi", () => {
       consumeBudget: async () => false,
       sleep: async () => undefined,
     });
-    expect(exhausted).toMatchObject({ ok: false, kind: "budget_exhausted", attempts: 0 });
+    expect(exhausted).toMatchObject({
+      ok: false,
+      kind: "budget_exhausted",
+      category: "budget",
+      budgetBlocked: true,
+      attempts: 0,
+    });
     expect(unusedClient.requests).toHaveLength(0);
+  });
+
+  it("preserves HTTP status categories for 404 and 429 and maps network, timeout and invalid JSON", async () => {
+    const failure = async (completion: AiCompletionResult) => {
+      const client = new ScriptedClient([completion, completion, completion]);
+      return rateIssueWithAi(input, {
+        client,
+        model: "test-model",
+        consumeBudget: async () => true,
+        sleep: async () => undefined,
+      });
+    };
+
+    expect(
+      await failure({
+        ok: false,
+        kind: "http",
+        status: 404,
+        message: "AI provider returned HTTP 404",
+      }),
+    ).toMatchObject({ ok: false, category: "http_404", attempts: 3 });
+    expect(
+      await failure({
+        ok: false,
+        kind: "http",
+        status: 429,
+        message: "AI provider returned HTTP 429",
+      }),
+    ).toMatchObject({ ok: false, category: "http_429", attempts: 3 });
+    expect(
+      await failure({ ok: false, kind: "network", message: "AI provider request failed" }),
+    ).toMatchObject({ ok: false, category: "network" });
+    expect(
+      await failure({ ok: false, kind: "timeout", message: "AI provider request timed out" }),
+    ).toMatchObject({ ok: false, category: "timeout" });
+    expect(
+      await failure({
+        ok: false,
+        kind: "invalid_response",
+        message: "AI provider response was not valid JSON",
+      }),
+    ).toMatchObject({ ok: false, category: "invalid_json" });
+  });
+
+  it("preserves the earlier failure category when a retry is blocked by budget", async () => {
+    const client = new ScriptedClient([
+      {
+        ok: false,
+        kind: "http",
+        status: 404,
+        message: "AI provider returned HTTP 404",
+      },
+      success('{"rating":1000,"reason":"unused","confidence":1}'),
+    ]);
+    let budgetCalls = 0;
+    const sleeps: number[] = [];
+    const result = await rateIssueWithAi(input, {
+      client,
+      model: "test-model",
+      consumeBudget: async () => {
+        budgetCalls += 1;
+        return budgetCalls === 1;
+      },
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      kind: "provider_error",
+      category: "http_404",
+      message: "AI provider returned HTTP 404",
+      attempts: 1,
+      budgetBlocked: true,
+    });
+    expect(client.requests).toHaveLength(1);
+    expect(budgetCalls).toBe(2);
+    expect(sleeps).toEqual([500]);
   });
 });

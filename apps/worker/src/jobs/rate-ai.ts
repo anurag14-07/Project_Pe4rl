@@ -180,7 +180,7 @@ export async function rateAiHandler(ctx: JobContext, payload: RateAiPayload): Pr
 
         ctx.stats.errors.push({
           repoId: candidate.repoId,
-          kind: result.kind,
+          kind: result.category,
           message: result.message,
         });
 
@@ -199,7 +199,7 @@ export async function rateAiHandler(ctx: JobContext, payload: RateAiPayload): Pr
           }
         }
 
-        if (result.kind === "budget_exhausted") {
+        if (result.kind === "budget_exhausted" || result.budgetBlocked === true) {
           budgetExhausted = true;
           stop = true;
           break;

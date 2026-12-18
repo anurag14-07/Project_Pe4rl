@@ -13,6 +13,16 @@ export const AI_RATE_RETRY_BACKOFF_MS: readonly number[] = Object.freeze([500, 1
 
 export type AiRateErrorKind = "budget_exhausted" | "invalid_output" | "provider_error" | "aborted";
 
+/** Stable diagnostic categories stored in job_runs.stats.errors[].kind. */
+export type AiRateErrorCategory =
+  | "budget"
+  | "invalid_json"
+  | "network"
+  | "timeout"
+  | "aborted"
+  | `http_${number}`
+  | "provider_error";
+
 export interface AiRateSuccess {
   readonly ok: true;
   readonly rating: number;
@@ -24,8 +34,27 @@ export interface AiRateSuccess {
 export interface AiRateFailure {
   readonly ok: false;
   readonly kind: AiRateErrorKind;
+  readonly category: AiRateErrorCategory;
   readonly message: string;
   readonly attempts: number;
+  /** True when a retry was blocked by the daily budget so the job stops the batch. */
+  readonly budgetBlocked?: boolean;
+}
+
+function failureCategory(completion: AiCompletionResult): AiRateErrorCategory {
+  if (completion.ok) return "provider_error";
+  switch (completion.kind) {
+    case "timeout":
+      return "timeout";
+    case "network":
+      return "network";
+    case "http":
+      return typeof completion.status === "number" ? `http_${completion.status}` : "provider_error";
+    case "invalid_response":
+      return "invalid_json";
+    default:
+      return "provider_error";
+  }
 }
 
 export type AiRateResult = AiRateSuccess | AiRateFailure;
@@ -53,16 +82,27 @@ export async function rateIssueWithAi(
 
   for (let attempt = 0; attempt < AI_RATE_MAX_ATTEMPTS; attempt += 1) {
     if (deps.signal?.aborted) {
-      return { ok: false, kind: "aborted", message: "Shutdown signal", attempts };
+      return {
+        ok: false,
+        kind: "aborted",
+        category: "aborted",
+        message: "Shutdown signal",
+        attempts,
+      };
     }
 
     const allowed = await deps.consumeBudget();
     if (!allowed) {
+      if (lastFailure !== null) {
+        return { ...lastFailure, attempts, budgetBlocked: true };
+      }
       return {
         ok: false,
         kind: "budget_exhausted",
+        category: "budget",
         message: "Daily AI call budget exhausted",
         attempts,
+        budgetBlocked: true,
       };
     }
 
@@ -93,6 +133,7 @@ export async function rateIssueWithAi(
         lastFailure = {
           ok: false,
           kind: "invalid_output",
+          category: "invalid_json",
           message: "AI output was not valid rating JSON",
           attempts,
         };
@@ -101,6 +142,7 @@ export async function rateIssueWithAi(
       lastFailure = {
         ok: false,
         kind: "provider_error",
+        category: failureCategory(completion),
         message: completion.message,
         attempts,
       };
@@ -118,6 +160,7 @@ export async function rateIssueWithAi(
     lastFailure ?? {
       ok: false,
       kind: "provider_error",
+      category: "provider_error",
       message: "AI rating failed",
       attempts,
     }

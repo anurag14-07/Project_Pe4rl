@@ -13,7 +13,7 @@ import { type AiRatingInput, aiRatingInputHash } from "../ai/input";
 import { RATING_PROMPT_VERSION } from "../ai/prompt";
 import { createAiRuntime } from "../ai/runtime";
 import { createRuntime } from "../runtime";
-import { getRepoById, type RepoRow, upsertRepoFacts } from "../store";
+import { consumeAiDailyBudget, getRepoById, type RepoRow, upsertRepoFacts } from "../store";
 import { FakeGitHub, makeIssueFacts, makeRepoFacts } from "../testing/fake-github";
 
 let hasTestDb = true;
@@ -541,6 +541,7 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     });
     const failed = await retryRunner.run("rate-ai", {});
     expect(failed.errors).toHaveLength(2);
+    expect(failed.errors.map((entry) => entry.kind)).toEqual(["invalid_json", "invalid_json"]);
     expect(failed).toMatchObject({ rated: 0, fallbacks: 2, updated: 2 });
     expect(invalidClient.requests).toHaveLength(6);
     expect(retrySleeps).toEqual([500, 1000, 500, 1000]);
@@ -615,7 +616,7 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect(failingClient.requests).toHaveLength(2);
     expect(first).toMatchObject({ rated: 0, fallbacks: 1, budgetExhausted: true });
     expect(first.errors).toHaveLength(1);
-    expect(first.errors[0]).toMatchObject({ kind: "budget_exhausted" });
+    expect(first.errors[0]).toMatchObject({ kind: "invalid_json" });
     expect(await budgetCalls(handle, "2026-12-17")).toBe(2);
     expect((await issueRows(handle, repo.id))[0]).toMatchObject({
       rating: 700,
@@ -627,9 +628,11 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     // Same day: budget is still exhausted, batch stops before any provider call.
     const sameDay = await runner.run("rate-ai", {});
     expect(sameDay).toMatchObject({ budgetExhausted: true, rated: 0 });
+    expect(sameDay.errors).toHaveLength(1);
+    expect(sameDay.errors[0]).toMatchObject({ kind: "budget" });
     expect(failingClient.requests).toHaveLength(2);
 
-    // Next UTC day: retry the fallback row with a working provider.
+    // Next UTC day: the full old day does not block the new day's first call.
     clock.now = new Date("2026-12-18T00:00:01Z");
     const goodClient = new ScriptedAiClient(() => okRating(1400, "Next day"));
     const { runner: nextDayRunner } = makeRouteHarness(handle, fake, {
@@ -648,6 +651,14 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
       rating_prompt_version: RATING_PROMPT_VERSION,
       points: 140,
     });
+  });
+
+  it("allows the first call of a new UTC day after the previous day is full", async () => {
+    expect(await consumeAiDailyBudget(handle.pool, "2026-12-20", 1)).toBe(true);
+    expect(await consumeAiDailyBudget(handle.pool, "2026-12-20", 1)).toBe(false);
+    expect(await budgetCalls(handle, "2026-12-20")).toBe(1);
+    expect(await consumeAiDailyBudget(handle.pool, "2026-12-21", 1)).toBe(true);
+    expect(await budgetCalls(handle, "2026-12-21")).toBe(1);
   });
 
   it("supports dry-run and limit without writing issues or revalidating, while counting budget", async () => {
