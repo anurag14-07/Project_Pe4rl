@@ -35,8 +35,6 @@ const baseIssue: IssueData = {
   authorLogin: "octocat",
   githubCreatedAt: "2026-12-01T00:00:00.000Z",
   githubUpdatedAt: "2026-12-02T00:00:00.000Z",
-  difficulty: "medium",
-  difficultySource: "heuristic",
   rating: 1300,
   ratingSource: "ai",
   ratingReasons: ["Has tests", "Touches core"],
@@ -50,7 +48,7 @@ describe("IssueRow", () => {
 
     expect(html).toContain('<details class="rating-disclosure">');
     expect(html).toContain(
-      '<summary class="chip chip-medium rating-chip" aria-describedby="rating-reasons-issue-1">',
+      '<summary class="chip rating-chip" aria-describedby="rating-reasons-issue-1">',
     );
     expect(html).toContain("1300 rating · 130 pts");
     expect(html).toContain('id="rating-reasons-issue-1" class="rating-reasons"');

@@ -1,6 +1,8 @@
+import { loadAiConfig } from "@osquest/config";
 import { createDb } from "@osquest/db";
 import { createGitHubClient } from "@osquest/github";
 import pino from "pino";
+import { createAiRuntime } from "./ai/runtime";
 import { assertDirectDatabaseUrl, createPgBoss, registerBoss, resolveBossIntervals } from "./boss";
 import { checkDatabase } from "./db-check";
 import { DbETagStore } from "./etag-db";
@@ -51,6 +53,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   const intervals = resolveBossIntervals(workerEnv);
   const boss = createPgBoss(workerEnv.DATABASE_URL, intervals);
   const abort = new AbortController();
+  const ai = createAiRuntime(loadAiConfig());
 
   const { runner } = createRuntime({
     pool: handle.pool,
@@ -62,6 +65,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     siteUrl: workerEnv.SITE_URL,
     revalidateSecret: workerEnv.REVALIDATE_SECRET,
     isDev: workerEnv.NODE_ENV !== "production",
+    ai,
   });
 
   await boss.start();

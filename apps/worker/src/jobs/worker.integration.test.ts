@@ -88,8 +88,7 @@ async function appState(handle: DatabaseHandle): Promise<unknown> {
   );
   const issues = await handle.pool.query(
     `SELECT github_id::text AS gid, number, title, state::text AS state, labels, comments_count,
-       difficulty::text AS difficulty, difficulty_source::text AS source, rating,
-       rating_source::text AS rating_source, rating_reasons, points
+       rating, rating_source::text AS rating_source, rating_reasons, points
      FROM issues ORDER BY github_id`,
   );
   const maintainers = await handle.pool.query(
@@ -281,17 +280,18 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
     expect(audits.rows).toHaveLength(1);
   }, 60_000);
 
-  it("sync-issues: complete fetch closes absent, preserves manual difficulty or rating; truncated fetch does not", async () => {
+  it("sync-issues: complete fetch closes absent, preserves manual/ai/calibrated ratings; truncated fetch does not", async () => {
     const seeded = await seedRepo(handle, {});
-    // Existing manual-difficulty issue 9001, legacy stale issue 9002, and manual-rating issue 9006.
+    // Existing manual, stale heuristic, manual-rating, AI and calibrated issues.
     await handle.pool.query(
       `INSERT INTO issues (github_id, node_id, repo_id, number, title, state, labels, comments_count,
-         github_created_at, github_updated_at, difficulty, difficulty_source, rating, rating_source,
-         rating_reasons, points)
+         github_created_at, github_updated_at, rating, rating_source, rating_reasons, points)
        VALUES
-         (9001,'I_manual',$1,101,'Manual issue','open',ARRAY['good first issue'],0,now(),now(),'hard','manual',2000,'manual','["Manual hard rating."]'::jsonb,200),
-         (9002,'I_stale',$1,102,'Stale issue','open',ARRAY[]::text[],0,now(),now(),'easy','heuristic',600,'heuristic','["Heuristic rating."]'::jsonb,60),
-         (9006,'I_rating_manual',$1,106,'Rating manual issue','open',ARRAY[]::text[],0,now(),now(),'medium','heuristic',900,'manual','["Manual rating source."]'::jsonb,90)`,
+         (9001,'I_manual',$1,101,'Manual issue','open',ARRAY['good first issue'],0,now(),now(),2000,'manual','["Manual rating."]'::jsonb,200),
+         (9002,'I_stale',$1,102,'Stale issue','open',ARRAY[]::text[],0,now(),now(),600,'heuristic','["Heuristic rating."]'::jsonb,60),
+         (9006,'I_rating_manual',$1,106,'Rating manual issue','open',ARRAY[]::text[],0,now(),now(),900,'manual','["Manual rating source."]'::jsonb,90),
+         (9007,'I_ai',$1,107,'AI issue','open',ARRAY[]::text[],0,now(),now(),1300,'ai','["AI rating."]'::jsonb,130),
+         (9008,'I_calibrated',$1,108,'Calibrated issue','open',ARRAY[]::text[],0,now(),now(),1100,'calibrated','["Calibrated rating."]'::jsonb,110)`,
       [seeded.id],
     );
 
@@ -323,8 +323,8 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
     );
     expect((inserted.rows[0] as { n: number }).n).toBe(0);
 
-    // Complete fetch: 9001 returned (labels say easy but manual difficulty/2000/200 preserved),
-    // 9006 returned (hard classification ignored because rating_source is manual), 9002 absent -> closed.
+    // Complete fetch: 9001, 9006, 9007 and 9008 returned with conflicting labels,
+    // but manual/AI/calibrated ratings are preserved; 9002 absent -> closed.
     fake.issuePages.set("octocat/hello-world", [
       {
         issues: [
@@ -340,41 +340,63 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
             number: 106,
             labels: ["performance"],
           }),
+          makeIssueFacts({
+            githubId: 9007n,
+            nodeId: "I_ai",
+            number: 107,
+            labels: ["hard"],
+          }),
+          makeIssueFacts({
+            githubId: 9008n,
+            nodeId: "I_calibrated",
+            number: 108,
+            labels: ["good first issue"],
+          }),
         ],
         hasNextPage: false,
         nextCursor: null,
       },
     ]);
     await runner.run("sync-issues", { repoId: seeded.id });
-    const manualRows = await handle.pool.query(
-      `SELECT github_id::text AS gid, difficulty::text AS d, difficulty_source::text AS s,
-         rating, rating_source::text AS rs, rating_reasons, points
-       FROM issues WHERE github_id IN (9001, 9006) ORDER BY github_id`,
+    const preservedRows = await handle.pool.query(
+      `SELECT github_id::text AS gid, rating, rating_source::text AS rs, rating_reasons, points
+       FROM issues WHERE github_id IN (9001, 9006, 9007, 9008) ORDER BY github_id`,
     );
-    expect(manualRows.rows).toEqual([
+    expect(preservedRows.rows).toEqual([
       {
         gid: "9001",
-        d: "hard",
-        s: "manual",
         rating: 2000,
         rs: "manual",
-        rating_reasons: ["Manual hard rating."],
+        rating_reasons: ["Manual rating."],
         points: 200,
       },
       {
         gid: "9006",
-        d: "medium",
-        s: "heuristic",
         rating: 900,
         rs: "manual",
         rating_reasons: ["Manual rating source."],
         points: 90,
+      },
+      {
+        gid: "9007",
+        rating: 1300,
+        rs: "ai",
+        rating_reasons: ["AI rating."],
+        points: 130,
+      },
+      {
+        gid: "9008",
+        rating: 1100,
+        rs: "calibrated",
+        rating_reasons: ["Calibrated rating."],
+        points: 110,
       },
     ]);
     stale = await handle.pool.query(
       "SELECT state::text AS state FROM issues WHERE github_id = 9002",
     );
     expect((stale.rows[0] as { state: string }).state).toBe("closed");
+    expect((await jobRunStats(handle, "rate-ai")).length).toBeGreaterThanOrEqual(1);
 
     // Page failure: nothing written, job_runs stats record truncated.
     fake.issuePages.set("octocat/hello-world", [
@@ -579,7 +601,7 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
       [seeded.id, utcDay(NOW)],
     );
     await handle.pool.query(
-      "INSERT INTO issues (github_id, node_id, repo_id, number, title, state, labels, comments_count, github_created_at, github_updated_at, difficulty, difficulty_source, rating, rating_source, rating_reasons, points) VALUES (9101,'I_gf',$1,1,'gf','open',ARRAY['good first issue'],0,now(),now(),'easy','heuristic',600,'heuristic','[]'::jsonb,60)",
+      "INSERT INTO issues (github_id, node_id, repo_id, number, title, state, labels, comments_count, github_created_at, github_updated_at, rating, rating_source, rating_reasons, points) VALUES (9101,'I_gf',$1,1,'gf','open',ARRAY['good first issue'],0,now(),now(),600,'heuristic','[]'::jsonb,60)",
       [seeded.id],
     );
     const expected = trendingScore({
@@ -597,6 +619,253 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
     const stats = await runner.run("refresh-leaderboards", {});
     expect(stats.itemsProcessed).toBe(2);
     await runner.run("refresh-leaderboards", {});
+  }, 60_000);
+
+  it("sync-issues persists mentioned_files_count and feeds title, body and mention signals into rating", async () => {
+    const seeded = await seedRepo(handle, {});
+    fake.issuePages.set("octocat/hello-world", [
+      {
+        issues: [
+          makeIssueFacts({
+            githubId: 9101n,
+            nodeId: "I_mentions",
+            number: 201,
+            title: "Generic issue",
+            bodyExcerpt: "x".repeat(120),
+            mentionedFilesCount: 3,
+            labels: [],
+          }),
+          makeIssueFacts({
+            githubId: 9102n,
+            nodeId: "I_typo",
+            number: 202,
+            title: "Typo in X",
+            bodyExcerpt: "x".repeat(40),
+            mentionedFilesCount: 0,
+            labels: [],
+          }),
+          makeIssueFacts({
+            githubId: 9103n,
+            nodeId: "I_additive",
+            number: 203,
+            title: "Fix docs",
+            bodyExcerpt: "x".repeat(120),
+            mentionedFilesCount: 2,
+            labels: ["enhancement"],
+          }),
+        ],
+        hasNextPage: false,
+        nextCursor: null,
+      },
+    ]);
+
+    await runner.run("sync-issues", { repoId: seeded.id });
+    const rows = await handle.pool.query(
+      `SELECT github_id::text AS gid, mentioned_files_count AS files,
+              rating, rating_source::text AS rating_source, points
+       FROM issues WHERE repo_id = $1 ORDER BY github_id`,
+      [seeded.id],
+    );
+    expect(rows.rows).toEqual([
+      {
+        gid: "9101",
+        files: 3,
+        rating: 1000,
+        rating_source: "heuristic",
+        points: 100,
+      },
+      {
+        gid: "9102",
+        files: 0,
+        rating: 500,
+        rating_source: "heuristic",
+        points: 50,
+      },
+      {
+        gid: "9103",
+        files: 2,
+        rating: 700,
+        rating_source: "heuristic",
+        points: 70,
+      },
+    ]);
+    const reasons = await handle.pool.query(
+      `SELECT github_id::text AS gid, rating_reasons FROM issues
+       WHERE github_id IN (9101, 9103) ORDER BY github_id`,
+    );
+    const reasonText = (reasons.rows as Array<{ rating_reasons: string[] }>)
+      .map((row) => row.rating_reasons.join(" "))
+      .join(" ");
+    expect(reasonText).toContain("Mentioned files 3");
+    expect(reasonText).toContain("Trivial signal");
+    expect(reasonText).toContain("Feature label signal(s) matched");
+  }, 60_000);
+
+  it("rerate-issues updates only heuristic/label future ratings, keeps manual/ai/calibrated and frozen claims, reruns idempotently", async () => {
+    const seeded = await seedRepo(handle, {});
+    await handle.pool.query(
+      `INSERT INTO issues (
+         github_id, node_id, repo_id, number, title, body_excerpt, mentioned_files_count,
+         state, labels, comments_count, github_created_at, github_updated_at,
+         rating, rating_source, rating_reasons, points
+       ) VALUES
+         (9501,'I_rerate_h',$1,301,'Generic issue',$2,3,'open',ARRAY[]::text[],0,
+          '2026-12-01T00:00:00Z','2026-12-10T00:00:00Z',500,'heuristic','["stale"]'::jsonb,50),
+         (9502,'I_rerate_l',$1,302,'Generic issue',$2,0,'open',ARRAY['good first issue'],0,
+          '2026-12-01T00:00:00Z','2026-12-10T00:00:00Z',500,'label','["stale"]'::jsonb,50),
+         (9503,'I_rerate_manual',$1,303,'Generic issue',$2,3,'open',ARRAY['good first issue'],0,
+          '2026-12-01T00:00:00Z','2026-12-10T00:00:00Z',500,'manual','["manual pinned"]'::jsonb,50),
+         (9504,'I_rerate_ai',$1,304,'Generic issue',$2,0,'open',ARRAY[]::text[],0,
+          '2026-12-01T00:00:00Z','2026-12-10T00:00:00Z',700,'ai','["ai rating"]'::jsonb,70),
+         (9505,'I_rerate_calibrated',$1,305,'Generic issue',$2,0,'open',ARRAY[]::text[],0,
+          '2026-12-01T00:00:00Z','2026-12-10T00:00:00Z',1100,'calibrated','["calibrated"]'::jsonb,110),
+         (9506,'I_rerate_manual_rating',$1,306,'Generic issue',$2,0,'open',ARRAY[]::text[],0,
+          '2026-12-01T00:00:00Z','2026-12-10T00:00:00Z',900,'manual','["manual rating"]'::jsonb,90)`,
+      [seeded.id, "x".repeat(120)],
+    );
+    const user = await handle.pool.query(
+      "INSERT INTO users (github_id, login) VALUES (99501, 'rerate-user') RETURNING id",
+    );
+    const userId = (user.rows[0] as { id: string }).id;
+    await handle.pool.query(
+      `INSERT INTO claims (user_id, issue_id, difficulty_at_claim, rating_at_claim, points_at_claim)
+       SELECT $1, id, 'easy', 500, 50 FROM issues WHERE github_id IN (9501, 9502)`,
+      [userId],
+    );
+
+    const snapshotIssues = async () =>
+      (
+        await handle.pool.query(
+          `SELECT github_id::text AS gid, rating, rating_source::text AS rating_source,
+                  rating_reasons, points
+           FROM issues ORDER BY github_id`,
+        )
+      ).rows;
+    const snapshotClaims = async () =>
+      (
+        await handle.pool.query(
+          `SELECT c.id::text AS id, u.login, c.difficulty_at_claim::text AS difficulty_at_claim,
+                  c.rating_at_claim, c.points_at_claim, c.status::text AS status
+           FROM claims c JOIN users u ON u.id = c.user_id ORDER BY c.id`,
+        )
+      ).rows;
+
+    const claimsBefore = await snapshotClaims();
+    const stats = await runner.run("rerate-issues", { batchSize: 1 });
+    expect(stats).toMatchObject({
+      itemsProcessed: 2,
+      updated: 2,
+      affectedRepos: 1,
+      batches: 2,
+      revalidateBatches: 1,
+    });
+
+    const after = await snapshotIssues();
+    const byId = new Map(
+      (after as Array<Record<string, unknown>>).map((row) => [String(row.gid), row]),
+    );
+    expect(byId.get("9501")).toMatchObject({
+      rating: 1000,
+      rating_source: "heuristic",
+      points: 100,
+    });
+    expect(((byId.get("9501")?.rating_reasons as string[] | undefined) ?? []).join(" ")).toContain(
+      "Mentioned files 3",
+    );
+    expect(byId.get("9502")).toMatchObject({
+      rating: 600,
+      rating_source: "label",
+      points: 60,
+    });
+    expect(byId.get("9503")).toMatchObject({
+      rating: 500,
+      rating_source: "manual",
+      points: 50,
+      rating_reasons: ["manual pinned"],
+    });
+    expect(byId.get("9504")).toMatchObject({
+      rating: 700,
+      rating_source: "ai",
+      rating_reasons: ["ai rating"],
+      points: 70,
+    });
+    expect(byId.get("9505")).toMatchObject({
+      rating: 1100,
+      rating_source: "calibrated",
+      rating_reasons: ["calibrated"],
+      points: 110,
+    });
+    expect(byId.get("9506")).toMatchObject({
+      rating: 900,
+      rating_source: "manual",
+      rating_reasons: ["manual rating"],
+      points: 90,
+    });
+    expect(await snapshotClaims()).toEqual(claimsBefore);
+
+    const revalidateRuns = await handle.pool.query(
+      "SELECT stats FROM job_runs WHERE name = 'revalidate-web' ORDER BY created_at",
+    );
+    const tagCalls = (revalidateRuns.rows as Array<{ stats: { tags?: string[] } }>).map(
+      (row) => row.stats.tags,
+    );
+    expect(tagCalls.flat()).toEqual(["home", "issues", "repo-page", `repo:${seeded.id}`]);
+
+    const issuesAfterFirst = await snapshotIssues();
+    const second = await runner.run("rerate-issues", { batchSize: 1 });
+    expect(second).toMatchObject({ itemsProcessed: 2, updated: 0, affectedRepos: 0 });
+    expect(await snapshotIssues()).toEqual(issuesAfterFirst);
+    expect(await snapshotClaims()).toEqual(claimsBefore);
+  }, 60_000);
+
+  it("rerate-issues chunks affected repo revalidation tags to the payload maximum of 20", async () => {
+    const repos: RepoRow[] = [];
+    for (let index = 0; index < 18; index += 1) {
+      repos.push(
+        await seedRepo(handle, {
+          githubId: BigInt(500 + index),
+          nodeId: `R_chunk_${index}`,
+          owner: "chunk",
+          name: `repo-${index}`,
+        }),
+      );
+    }
+    for (const [index, repo] of repos.entries()) {
+      await handle.pool.query(
+        `INSERT INTO issues (
+           github_id, node_id, repo_id, number, title, body_excerpt, mentioned_files_count,
+           state, labels, comments_count, github_created_at, github_updated_at,
+           rating, rating_source, rating_reasons, points
+         ) VALUES ($1,$2,$3,$4,'Generic issue',$5,3,'open',ARRAY[]::text[],0,
+           '2026-12-01T00:00:00Z','2026-12-10T00:00:00Z',500,'heuristic','[]'::jsonb,50)`,
+        [9600 + index, `I_chunk_${index}`, repo.id, index + 1, "x".repeat(120)],
+      );
+    }
+
+    const stats = await runner.run("rerate-issues", { batchSize: 100 });
+    expect(stats).toMatchObject({
+      itemsProcessed: 18,
+      updated: 18,
+      affectedRepos: 18,
+      revalidateBatches: 2,
+    });
+    const runs = await handle.pool.query(
+      "SELECT stats FROM job_runs WHERE name = 'revalidate-web' ORDER BY created_at",
+    );
+    const tagCalls = (runs.rows as Array<{ stats: { tags?: string[] } }>).map(
+      (row) => row.stats.tags ?? [],
+    );
+    expect(tagCalls.map((tags) => tags.length)).toEqual([20, 1]);
+    const allTags = tagCalls.flat();
+    expect(new Set(allTags).size).toBe(21);
+    expect(allTags).toEqual(
+      expect.arrayContaining([
+        "home",
+        "issues",
+        "repo-page",
+        ...repos.map((repo) => `repo:${repo.id}`),
+      ]),
+    );
   }, 60_000);
 
   it("poison repo fails alone; rate-limited repo in a batch does not block others", async () => {

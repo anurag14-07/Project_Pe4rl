@@ -12,7 +12,7 @@ const QUICK_FILTERS = [
   { href: "/repos?language=Python", label: "Python" },
   { href: "/repos?language=Rust", label: "Rust" },
   { href: "/repos?language=Go", label: "Go" },
-  { href: "/issues?difficulty=easy", label: "Easy issues anywhere" },
+  { href: "/issues?rating=500-700", label: "Starter issues (500–700)" },
 ] as const;
 
 export default async function HomePage() {

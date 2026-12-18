@@ -1,20 +1,14 @@
 import { z } from "zod";
 import { RATING_MAX, RATING_MIN, RATING_STEP } from "./constants";
 
-/** The three derived difficulty tiers used by filters and the UI. */
-export const DIFFICULTY_TIERS = ["easy", "medium", "hard"] as const;
-export type DifficultyTier = (typeof DIFFICULTY_TIERS)[number];
-export const difficultyTierSchema = z.enum(DIFFICULTY_TIERS);
-
 /** How an issue's rating was decided. `calibrated` is reserved for a future outcome-based step. */
 export const RATING_SOURCES = ["heuristic", "label", "manual", "ai", "calibrated"] as const;
 export type RatingSource = (typeof RATING_SOURCES)[number];
 export const ratingSourceSchema = z.enum(RATING_SOURCES);
 
-/** How an issue's tier was decided. Manual overrides always win. */
-export const DIFFICULTY_SOURCES = ["manual", "label", "heuristic"] as const;
-export type DifficultySource = (typeof DIFFICULTY_SOURCES)[number];
-export const difficultySourceSchema = z.enum(DIFFICULTY_SOURCES);
+/** Sources `classifyIssue` can produce; AI ratings are merged by `finalRating`. */
+export const CLASSIFY_RATING_SOURCES = ["manual", "label", "heuristic"] as const;
+export type ClassifySource = (typeof CLASSIFY_RATING_SOURCES)[number];
 
 /** Stable keys for the named user tiers. */
 export const TIER_KEYS = ["novice", "contributor", "adventurer", "veteran", "legend"] as const;
@@ -36,7 +30,7 @@ export type ReversalCause = (typeof REVERSAL_CAUSES)[number];
 export const REVERSIBLE_POINT_REASONS = ["merged_pr", "bonus", "adjustment"] as const;
 export type ReversiblePointReason = (typeof REVERSIBLE_POINT_REASONS)[number];
 
-/** Valid issue rating: 100..3000 in steps of 100. */
+/** Valid issue rating: 500..2500 in steps of 10. */
 export const ratingSchema = z
   .number()
   .int()

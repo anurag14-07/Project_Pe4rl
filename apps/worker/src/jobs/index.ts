@@ -1,8 +1,10 @@
 import type { JobName } from "../payloads";
 import type { JobHandler } from "../runner";
 import { discoverReposHandler } from "./discover-repos";
+import { rateAiHandler } from "./rate-ai";
 import { recomputeTrendingHandler } from "./recompute-trending";
 import { refreshLeaderboardsHandler } from "./refresh-leaderboards";
+import { rerateIssuesHandler } from "./rerate-issues";
 import { revalidateWebHandler } from "./revalidate-web";
 import { scheduleSyncHandler } from "./schedule-sync";
 import { snapshotStarsHandler } from "./snapshot-stars";
@@ -18,4 +20,6 @@ export const JOB_HANDLERS: Readonly<Record<JobName, JobHandler>> = Object.freeze
   "recompute-trending": recomputeTrendingHandler as JobHandler<"recompute-trending">,
   "refresh-leaderboards": refreshLeaderboardsHandler as JobHandler<"refresh-leaderboards">,
   "revalidate-web": revalidateWebHandler as JobHandler<"revalidate-web">,
+  "rerate-issues": rerateIssuesHandler as JobHandler<"rerate-issues">,
+  "rate-ai": rateAiHandler as JobHandler<"rate-ai">,
 });

@@ -67,6 +67,8 @@ database from development; see [docs/ENV.md](docs/ENV.md).
 | `pnpm db:reset:local` | Drops and recreates the local Docker databases `osquest_dev` and `osquest_test`. Refuses to run unless `DATABASE_URL` (and `TEST_DATABASE_URL` when set) point at localhost; never prints a URL. |
 | `pnpm db:explain` | Manual 100k-repo `EXPLAIN (ANALYZE, BUFFERS)` check for the catalog query; runs only on the disposable test database from `TEST_DATABASE_URL`. Never part of `pnpm test`. |
 | `pnpm --filter @osquest/worker dev` | Runs only the worker using `.env` or shell env; does not start Postgres. |
+| `pnpm worker:rerate` | Re-rates heuristic/label issues for future claims (skips manual/AI/calibrated rows, never changes frozen claims) and enqueues `revalidate-web`. |
+| `pnpm worker:rate-ai [--dry-run] [--limit N]` | AI-rates issues in listed repos with optional preview and limit; counts every attempt against the daily DB-backed budget. |
 
 Individual packages also expose `typecheck`, `lint`, and `test` scripts, so
 `pnpm exec turbo run lint --filter=@osquest/config` works too.
@@ -104,7 +106,10 @@ differ by runtime:
 - **Web:** `DATABASE_URL`, `AUTH_SECRET`, `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`,
   `RESEND_API_KEY`, `ADMIN_GITHUB_IDS`, `REVALIDATE_SECRET`, `SITE_URL`; optional `LOG_LEVEL`.
 - **Worker:** `DATABASE_URL`, `GITHUB_TOKENS`, `REVALIDATE_SECRET`, `SITE_URL`; optional
-  `LOG_LEVEL`.
+  `LOG_LEVEL`. Optional AI ratings: set `AI_BASE_URL`, `AI_MODEL` and `AI_API_KEY` together
+  to enable the worker AI rater; optional `AI_DAILY_CALL_BUDGET` (default 500 calls per
+  UTC day). Leaving all three AI variables unset disables AI and keeps heuristic/label
+  ratings.
 
 Startup fails fast with the variable name (never its value) when a required variable is
 missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order, the

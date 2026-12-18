@@ -13,13 +13,18 @@ function toUpsertRow(
   issue: IssueFacts,
 ): IssueUpsertRow {
   const now = ctx.now();
-  const ageDays = Math.max(0, (now.getTime() - issue.githubCreatedAt.getTime()) / (24 * 3600_000));
+  const ageDays = Math.floor(
+    Math.max(0, (now.getTime() - issue.githubCreatedAt.getTime()) / (24 * 3600_000)),
+  );
   const classified = classifyIssue({
+    title: issue.title,
+    body: issue.bodyExcerpt,
     labels: [...issue.labels],
     commentsCount: issue.commentsCount,
     ageDays,
     bodyLength: issue.bodyExcerpt?.length ?? 0,
     repoLanguage,
+    mentionedFilesCount: issue.mentionedFilesCount,
   });
   return {
     githubId: issue.githubId,
@@ -27,13 +32,12 @@ function toUpsertRow(
     number: issue.number,
     title: issue.title,
     bodyExcerpt: issue.bodyExcerpt,
+    mentionedFilesCount: issue.mentionedFilesCount,
     labels: issue.labels,
     commentsCount: issue.commentsCount,
     authorLogin: issue.authorLogin,
     githubCreatedAt: issue.githubCreatedAt,
     githubUpdatedAt: issue.githubUpdatedAt,
-    difficulty: classified.tier,
-    difficultySource: classified.source,
     rating: classified.rating,
     ratingSource: classified.source,
     ratingReasons: classified.reasons,
@@ -109,4 +113,8 @@ export async function syncIssuesHandler(
   ctx.stats.itemsProcessed = rows.length;
   ctx.stats.closed = closed;
   ctx.stats.truncated = false;
+
+  if (row.status === "listed") {
+    await ctx.enqueue("rate-ai", { repoId: row.id }, { singletonKey: `rate-ai:${row.id}` });
+  }
 }

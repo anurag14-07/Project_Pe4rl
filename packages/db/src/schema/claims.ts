@@ -33,7 +33,7 @@ export const claims = pgTable(
     issueId: uuid("issue_id")
       .notNull()
       .references(() => issues.id, { onDelete: "restrict" }),
-    difficultyAtClaim: difficultyEnum("difficulty_at_claim").notNull(),
+    difficultyAtClaim: difficultyEnum("difficulty_at_claim"),
     ratingAtClaim: integer("rating_at_claim").notNull(),
     pointsAtClaim: integer("points_at_claim").notNull(),
     claimedAt: timestamptz("claimed_at"),
@@ -49,7 +49,7 @@ export const claims = pgTable(
     check("claims_points_at_claim_check", sql`${table.pointsAtClaim} >= 0`),
     check(
       "claims_rating_at_claim_check",
-      sql`${table.ratingAtClaim} >= 100 AND ${table.ratingAtClaim} <= 3000 AND ${table.ratingAtClaim} % 100 = 0`,
+      sql`(${table.ratingAtClaim} >= 100 AND ${table.ratingAtClaim} <= 3000 AND ${table.ratingAtClaim} % 100 = 0) OR (${table.ratingAtClaim} >= 500 AND ${table.ratingAtClaim} <= 2500 AND ${table.ratingAtClaim} % 10 = 0)`,
     ),
     check(
       "claims_merged_pr_check",

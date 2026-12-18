@@ -2,17 +2,9 @@ import { and, eq, gte, lt, lte, or, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../client";
 import { issues, repos } from "../schema";
-import {
-  decodeCursor,
-  encodeCursor,
-  InvalidCursorError,
-  parseInput,
-  QueryInputError,
-  UUID_REGEX,
-} from "./cursor";
+import { decodeCursor, encodeCursor, InvalidCursorError, parseInput, UUID_REGEX } from "./cursor";
 import type { Page } from "./repos";
 
-export type Difficulty = "easy" | "medium" | "hard";
 export type IssueState = "open" | "closed";
 export type RatingSource = "heuristic" | "label" | "manual" | "ai" | "calibrated";
 
@@ -34,8 +26,6 @@ export interface IssueListItem {
   readonly authorLogin: string | null;
   readonly githubCreatedAt: Date;
   readonly githubUpdatedAt: Date;
-  readonly difficulty: Difficulty;
-  readonly difficultySource: "heuristic" | "label" | "manual";
   readonly rating: number;
   readonly ratingSource: RatingSource;
   readonly ratingReasons: readonly string[];
@@ -43,27 +33,21 @@ export interface IssueListItem {
   readonly lastSyncedAt: Date | null;
 }
 
-export type IssueSort = "updated" | "newest" | "discussed";
+export type IssueSort = "updated" | "newest" | "discussed" | "rating";
 
-const ratingFilterSchema = z
-  .number()
-  .int()
-  .min(100)
-  .max(3000)
-  .refine((value) => value % 100 === 0, { message: "rating must be a multiple of 100" });
+const ratingFilterSchema = z.number().int().min(500).max(2500);
 
 const listIssuesSchema = z
   .object({
     repoId: z.string().regex(UUID_REGEX).optional(),
     state: z.enum(["open", "closed"]).optional(),
-    difficulty: z.enum(["easy", "medium", "hard"]).optional(),
     language: z.string().trim().min(1).max(100).optional(),
     label: z.string().trim().min(1).max(100).optional(),
     minRating: ratingFilterSchema.optional(),
     maxRating: ratingFilterSchema.optional(),
     minPoints: z.number().int().min(0).max(100_000).optional(),
     maxPoints: z.number().int().min(0).max(100_000).optional(),
-    sort: z.enum(["updated", "newest", "discussed"]).default("updated"),
+    sort: z.enum(["updated", "newest", "discussed", "rating"]).default("updated"),
     includeUnlisted: z.boolean().default(false),
     cursor: z.string().trim().min(1).optional(),
     limit: z.number().int().min(1).max(50).default(20),
@@ -100,11 +84,23 @@ const issueCursorSchema = z
       .regex(/^\d+$/)
       .transform((value) => Number.parseInt(value, 10))
       .optional(),
+    r: z
+      .string()
+      .regex(/^\d+$/)
+      .transform((value) => Number.parseInt(value, 10))
+      .optional(),
     i: z.string().regex(UUID_REGEX),
   })
-  .refine((value) => value.u !== undefined || value.c !== undefined || value.n !== undefined, {
-    message: "cursor is missing its sort key",
-  });
+  .refine(
+    (value) =>
+      value.u !== undefined ||
+      value.c !== undefined ||
+      value.n !== undefined ||
+      value.r !== undefined,
+    {
+      message: "cursor is missing its sort key",
+    },
+  );
 
 export async function listIssues(
   db: Database,
@@ -121,9 +117,6 @@ export async function listIssues(
   }
   if (filters.state !== undefined) {
     conditions.push(eq(issues.state, filters.state));
-  }
-  if (filters.difficulty !== undefined) {
-    conditions.push(eq(issues.difficulty, filters.difficulty));
   }
   if (filters.label !== undefined) {
     conditions.push(sql`${issues.labels} @> ARRAY[${filters.label}]::text[]`);
@@ -180,6 +173,19 @@ export async function listIssues(
         ),
       );
     }
+  } else if (filters.sort === "rating") {
+    // Matches issues_state_rating_id_idx (rating DESC, id DESC).
+    orderBy = [sql`${issues.rating} desc`, sql`${issues.id} desc`];
+    if (filters.cursor !== undefined) {
+      const cursor = decodeCursor(filters.cursor, issueCursorSchema);
+      if (cursor.r === undefined) {
+        throw new InvalidCursorError("Invalid cursor for rating sort");
+      }
+      cursorCondition = or(
+        lt(issues.rating, cursor.r),
+        and(eq(issues.rating, cursor.r), lt(issues.id, cursor.i)),
+      );
+    }
   } else {
     // Default matches issues_github_updated_at_idx (DESC NULLS LAST).
     orderBy = [sql`${issues.githubUpdatedAt} desc nulls last`, sql`${issues.id} desc nulls last`];
@@ -232,8 +238,6 @@ export async function listIssues(
       authorLogin: issue.authorLogin,
       githubCreatedAt: issue.githubCreatedAt,
       githubUpdatedAt: issue.githubUpdatedAt,
-      difficulty: issue.difficulty,
-      difficultySource: issue.difficultySource,
       rating: issue.rating,
       ratingSource: issue.ratingSource,
       ratingReasons: issue.ratingReasons,
@@ -253,6 +257,8 @@ export async function listIssues(
         u: last.issue.githubUpdatedAt.toISOString(),
         i: last.issue.id,
       });
+    } else if (filters.sort === "rating") {
+      nextCursor = encodeCursor({ r: String(last.issue.rating), i: last.issue.id });
     } else {
       nextCursor = encodeCursor({ u: last.issue.githubUpdatedAt.toISOString(), i: last.issue.id });
     }
@@ -260,16 +266,25 @@ export async function listIssues(
   return { items, nextCursor };
 }
 
-const getRepoWithIssuesSchema = z.object({
-  owner: z.string().trim().min(1).max(100),
-  name: z.string().trim().min(1).max(100),
-  state: z.enum(["open", "closed"]).optional(),
-  difficulty: z.enum(["easy", "medium", "hard"]).optional(),
-  label: z.string().trim().min(1).max(100).optional(),
-  sort: z.enum(["updated", "newest", "discussed"]).default("updated"),
-  cursor: z.string().trim().min(1).optional(),
-  limit: z.number().int().min(1).max(50).default(20),
-});
+const getRepoWithIssuesSchema = z
+  .object({
+    owner: z.string().trim().min(1).max(100),
+    name: z.string().trim().min(1).max(100),
+    state: z.enum(["open", "closed"]).optional(),
+    label: z.string().trim().min(1).max(100).optional(),
+    minRating: ratingFilterSchema.optional(),
+    maxRating: ratingFilterSchema.optional(),
+    sort: z.enum(["updated", "newest", "discussed", "rating"]).default("updated"),
+    cursor: z.string().trim().min(1).optional(),
+    limit: z.number().int().min(1).max(50).default(20),
+  })
+  .refine(
+    (value) =>
+      value.minRating === undefined ||
+      value.maxRating === undefined ||
+      value.minRating <= value.maxRating,
+    { message: "minRating must be <= maxRating" },
+  );
 
 export type GetRepoWithIssuesInput = z.input<typeof getRepoWithIssuesSchema>;
 
@@ -332,17 +347,11 @@ export async function getRepoWithIssues(
     limit: filters.limit,
     sort: filters.sort,
     ...(filters.state === undefined ? {} : { state: filters.state }),
-    ...(filters.difficulty === undefined ? {} : { difficulty: filters.difficulty }),
+    ...(filters.minRating === undefined ? {} : { minRating: filters.minRating }),
+    ...(filters.maxRating === undefined ? {} : { maxRating: filters.maxRating }),
     ...(filters.label === undefined ? {} : { label: filters.label }),
     ...(filters.cursor === undefined ? {} : { cursor: filters.cursor }),
   };
   const page = await listIssues(db, issueInput);
   return { repo, issues: page };
-}
-
-export function assertKnownDifficulty(value: string): Difficulty {
-  if (value === "easy" || value === "medium" || value === "hard") {
-    return value;
-  }
-  throw new QueryInputError("Unknown difficulty");
 }

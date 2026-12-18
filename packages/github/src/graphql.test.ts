@@ -253,10 +253,12 @@ describe("issuesPage", () => {
       expect(first?.commentsCount).toBe(3);
       expect(first?.authorLogin).toBe("alice");
       expect(first?.bodyExcerpt).toBe("It would help scripts if the CLI supported `--json`.");
+      expect(first?.mentionedFilesCount).toBe(0);
       const second = result.value.issues[1];
       expect(second?.githubId).toBe(9003n);
       expect(second?.authorLogin).toBeNull();
       expect(second?.bodyExcerpt).toBeNull();
+      expect(second?.mentionedFilesCount).toBe(0);
       expect(second?.labels).toEqual(["documentation"]);
     }
     const body = requestBody(ctx.calls[0]);
@@ -279,12 +281,14 @@ describe("issuesPage", () => {
     if (firstNode === undefined) {
       throw new Error("Fixture missing first issue");
     }
-    firstNode.body = "x".repeat(2_100);
+    firstNode.body = `${"x".repeat(2_100)}\nSee src/after-the-excerpt.ts`;
     const ctx = setup(() => jsonResponse(200, response));
     const result = await ctx.api.issuesPage("octocat", "Hello-World");
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.value.issues[0]?.bodyExcerpt?.length).toBe(2_000);
+      expect(result.value.issues[0]?.bodyExcerpt).not.toContain("after-the-excerpt");
+      expect(result.value.issues[0]?.mentionedFilesCount).toBe(1);
     }
     const body = requestBody(ctx.calls[0]);
     expect(body.variables).toEqual({ owner: "octocat", name: "Hello-World", first: 50 });

@@ -11,7 +11,7 @@ import {
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import { getDb } from "./db";
-import { ISSUES_PAGE_SIZE, type RepoIssuesParams } from "./filters";
+import { ISSUES_PAGE_SIZE, type RepoIssuesParams, ratingRangeBounds } from "./filters";
 import { repoAgeDays } from "./format";
 
 /**
@@ -99,7 +99,8 @@ export const getTrendingRepos = cache(async (limit = 12): Promise<RepoCardData[]
 function repoPageCache(owner: string, name: string) {
   return unstable_cache(
     async (
-      difficulty: string | undefined,
+      minRating: number | undefined,
+      maxRating: number | undefined,
       label: string | undefined,
       sort: string,
       cursor: string | undefined,
@@ -109,10 +110,9 @@ function repoPageCache(owner: string, name: string) {
         name,
         state: "open",
         limit: ISSUES_PAGE_SIZE,
-        sort: sort as "updated" | "newest" | "discussed",
-        ...(difficulty !== undefined
-          ? { difficulty: difficulty as "easy" | "medium" | "hard" }
-          : {}),
+        sort: sort as "updated" | "newest" | "discussed" | "rating",
+        ...(minRating !== undefined ? { minRating } : {}),
+        ...(maxRating !== undefined ? { maxRating } : {}),
         ...(label !== undefined ? { label } : {}),
         ...(cursor !== undefined ? { cursor } : {}),
       });
@@ -166,8 +166,10 @@ export const getRepoPage = cache(
     name: string,
     filters: RepoIssuesParams,
   ): Promise<RepoDetailData | null> => {
+    const bounds = ratingRangeBounds(filters.rating);
     return repoPageCache(owner, name)(
-      filters.difficulty,
+      bounds.minRating,
+      bounds.maxRating,
       filters.label,
       filters.sort,
       filters.cursor,

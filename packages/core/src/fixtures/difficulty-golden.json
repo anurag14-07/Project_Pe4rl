@@ -13,7 +13,6 @@
     },
     "expected": {
       "rating": 600,
-      "tier": "easy",
       "source": "manual",
       "score": 4
     }
@@ -32,9 +31,8 @@
     },
     "expected": {
       "rating": 600,
-      "tier": "easy",
       "source": "manual",
-      "score": 0
+      "score": -1
     }
   },
   {
@@ -50,9 +48,8 @@
     },
     "expected": {
       "rating": 600,
-      "tier": "easy",
       "source": "label",
-      "score": 4
+      "score": 2
     }
   },
   {
@@ -68,7 +65,6 @@
     },
     "expected": {
       "rating": 600,
-      "tier": "easy",
       "source": "label",
       "score": 2
     }
@@ -86,9 +82,8 @@
     },
     "expected": {
       "rating": 600,
-      "tier": "easy",
       "source": "label",
-      "score": 0
+      "score": -1
     }
   },
   {
@@ -103,8 +98,7 @@
       "mentionedFilesCount": 1
     },
     "expected": {
-      "rating": 500,
-      "tier": "easy",
+      "rating": 700,
       "source": "heuristic",
       "score": 0
     }
@@ -121,8 +115,7 @@
       "mentionedFilesCount": 0
     },
     "expected": {
-      "rating": 800,
-      "tier": "easy",
+      "rating": 1000,
       "source": "heuristic",
       "score": 1
     }
@@ -139,10 +132,9 @@
       "mentionedFilesCount": 0
     },
     "expected": {
-      "rating": 800,
-      "tier": "easy",
+      "rating": 500,
       "source": "heuristic",
-      "score": 1
+      "score": -1
     }
   },
   {
@@ -157,8 +149,7 @@
       "mentionedFilesCount": 0
     },
     "expected": {
-      "rating": 800,
-      "tier": "easy",
+      "rating": 1000,
       "source": "heuristic",
       "score": 1
     }
@@ -175,10 +166,9 @@
       "mentionedFilesCount": 4
     },
     "expected": {
-      "rating": 800,
-      "tier": "easy",
+      "rating": 700,
       "source": "heuristic",
-      "score": 1
+      "score": 0
     }
   },
   {
@@ -195,9 +185,8 @@
     },
     "expected": {
       "rating": 1200,
-      "tier": "medium",
       "source": "manual",
-      "score": 0
+      "score": 1
     }
   },
   {
@@ -214,7 +203,6 @@
     },
     "expected": {
       "rating": 1200,
-      "tier": "medium",
       "source": "manual",
       "score": 4
     }
@@ -232,7 +220,6 @@
     },
     "expected": {
       "rating": 1300,
-      "tier": "medium",
       "source": "heuristic",
       "score": 2
     }
@@ -244,13 +231,12 @@
       "labels": ["enhancement"],
       "commentsCount": 10,
       "ageDays": 20,
-      "bodyLength": 99,
+      "bodyLength": 500,
       "repoLanguage": "TypeScript",
       "mentionedFilesCount": 0
     },
     "expected": {
       "rating": 1300,
-      "tier": "medium",
       "source": "heuristic",
       "score": 2
     }
@@ -268,7 +254,6 @@
     },
     "expected": {
       "rating": 1300,
-      "tier": "medium",
       "source": "heuristic",
       "score": 2
     }
@@ -285,10 +270,9 @@
       "mentionedFilesCount": 10
     },
     "expected": {
-      "rating": 1300,
-      "tier": "medium",
+      "rating": 1600,
       "source": "heuristic",
-      "score": 2
+      "score": 3
     }
   },
   {
@@ -304,7 +288,6 @@
     },
     "expected": {
       "rating": 1300,
-      "tier": "medium",
       "source": "heuristic",
       "score": 2
     }
@@ -322,7 +305,6 @@
     },
     "expected": {
       "rating": 1300,
-      "tier": "medium",
       "source": "heuristic",
       "score": 2
     }
@@ -339,10 +321,9 @@
       "mentionedFilesCount": 3
     },
     "expected": {
-      "rating": 1300,
-      "tier": "medium",
+      "rating": 1600,
       "source": "heuristic",
-      "score": 2
+      "score": 3
     }
   },
   {
@@ -358,7 +339,6 @@
     },
     "expected": {
       "rating": 1300,
-      "tier": "medium",
       "source": "heuristic",
       "score": 2
     }
@@ -377,9 +357,8 @@
     },
     "expected": {
       "rating": 2000,
-      "tier": "hard",
       "source": "manual",
-      "score": 0
+      "score": 1
     }
   },
   {
@@ -396,9 +375,8 @@
     },
     "expected": {
       "rating": 2000,
-      "tier": "hard",
       "source": "manual",
-      "score": 1
+      "score": 2
     }
   },
   {
@@ -414,7 +392,6 @@
     },
     "expected": {
       "rating": 2000,
-      "tier": "hard",
       "source": "label",
       "score": 0
     }
@@ -432,7 +409,6 @@
     },
     "expected": {
       "rating": 2000,
-      "tier": "hard",
       "source": "label",
       "score": 1
     }
@@ -450,7 +426,6 @@
     },
     "expected": {
       "rating": 2000,
-      "tier": "hard",
       "source": "label",
       "score": 0
     }
@@ -468,7 +443,6 @@
     },
     "expected": {
       "rating": 2000,
-      "tier": "hard",
       "source": "label",
       "score": 4
     }
@@ -486,7 +460,6 @@
     },
     "expected": {
       "rating": 2000,
-      "tier": "hard",
       "source": "label",
       "score": 2
     }
@@ -503,8 +476,7 @@
       "mentionedFilesCount": 2
     },
     "expected": {
-      "rating": 1800,
-      "tier": "hard",
+      "rating": 1600,
       "source": "heuristic",
       "score": 3
     }
@@ -521,8 +493,7 @@
       "mentionedFilesCount": 3
     },
     "expected": {
-      "rating": 1800,
-      "tier": "hard",
+      "rating": 1600,
       "source": "heuristic",
       "score": 3
     }
@@ -539,8 +510,7 @@
       "mentionedFilesCount": 5
     },
     "expected": {
-      "rating": 2200,
-      "tier": "hard",
+      "rating": 2000,
       "source": "heuristic",
       "score": 4
     }

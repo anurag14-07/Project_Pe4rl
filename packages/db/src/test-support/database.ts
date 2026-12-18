@@ -61,6 +61,7 @@ export function scrubSecrets(text: string): string {
 }
 
 const TEST_TABLES = [
+  "ai_daily_usage",
   "audit_log",
   "http_cache",
   "job_runs",

@@ -43,6 +43,16 @@ export const JOB_SCHEDULES: Readonly<Record<JobName, JobScheduleConfig>> = Objec
     localConcurrency: 2,
     queue: { ...BASE_QUEUE, retryLimit: 2, retryDelay: 10 },
   },
+  // Operator-triggered only (pnpm worker:rerate or worker:run-job); no cron.
+  "rerate-issues": {
+    localConcurrency: 1,
+    queue: { ...BASE_QUEUE, expireInSeconds: 3600 },
+  },
+  // Enqueued by sync-issues per listed repo and runnable via pnpm worker:rate-ai; no cron.
+  "rate-ai": {
+    localConcurrency: 1,
+    queue: { ...BASE_QUEUE, expireInSeconds: 3600 },
+  },
 });
 
 export function deadLetterQueueName(name: JobName): string {

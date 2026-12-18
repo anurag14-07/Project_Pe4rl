@@ -8,86 +8,189 @@ with zod and returns `reasons` so admins and contributors can see why a decision
 was made. All tunable numbers and policy data live in
 [`packages/core/src/constants.ts`](../packages/core/src/constants.ts).
 
-## 1. Issue ratings and difficulty (`classifyIssue`, `finalRating`, `tierForRating`)
+## 1. Issue ratings (`classifyIssue`, `finalRating`, AI rater, `rate-ai`)
 
-Every issue has a numeric **rating** from **100 to 3000 in steps of 100**. The
-difficulty tier used by filters and chips is derived from the rating, never fed
-back into it:
+Every issue has a numeric **rating** from **500 to 2500 in steps of 10**. There is
+no difficulty tier: the rating itself is the primary value, points are
+`rating / 10`, and the web app filters issues by rating bands. The legacy
+`issue_difficulty` enum remains only for historical `claims.difficulty_at_claim`;
+new claims leave `difficulty_at_claim` `NULL`.
 
-| Derived tier | Rating band |
-| --- | --- |
-| `easy` | 100–800 |
-| `medium` | 900–1600 |
-| `hard` | 1700–3000 |
+Rating sources and precedence are **manual > AI > label > heuristic**.
+`calibrated` is reserved for a future outcome-based step and is never emitted by
+`classifyIssue`; existing calibrated rows are pinned and never overwritten by AI
+or heuristic jobs.
 
-Because ratings step by 100, there is no rating between 800 and 900 or between
-1600 and 1700.
-
-`classifyIssue` returns `{ rating, tier, score, source, reasons }`, where
-`tier` is `tierForRating(rating)` and `score` is always the weak heuristic
-score. The precedence is:
+`classifyIssue` returns `{ rating, score, source, reasons }`, where `score` is
+always the weak heuristic score and `source` is `"manual"`, `"label"` or
+`"heuristic"`. Its precedence is:
 
 1. **Manual override always wins.** If an admin set `manualOverride`, that
-   numeric rating is used and `source` is `"manual"`. Manual overrides may use
-   the full 100–3000 range.
+   numeric rating is used and `source` is `"manual"` (any valid 500–2500 step-10
+   value).
 2. **Strong labels come next.** Labels are trimmed, lowercased and internal
    whitespace is collapsed before exact matching (so `  Good   First Issue  `
    matches `good first issue`).
    - Easy labels: `beginner`, `good first issue`, `easy`, `starter` → rating
-     **600** (`easy`).
+     **600**.
    - Hard labels: `hard`, `complex`, `architecture`, `security`, `performance`
-     → rating **2000** (`hard`).
+     → rating **2000**.
    - If both an easy and a hard label are present, **hard wins**.
    - Label decisions use `source: "label"`.
+   - Docs labels (`docs`, `documentation`) are **not** strong labels: they only
+     feed the heuristic path.
 3. **Otherwise the weak heuristic score decides** (`source: "heuristic"`).
-   The score starts at 0 and adds one point for each signal:
-   - `commentsCount >= 10`
-   - `ageDays >= 180`
-   - `bodyLength < 100` (a vague or empty body)
-   - `mentionedFilesCount >= 3` (when provided; null or omitted is ignored)
+   The score is additive and each signal adds its documented weight:
+   - **Trivial title keyword (`-1`):** title matches, case-insensitively and on
+     a word boundary, any keyword in `DIFFICULTY_TRIVIAL_TITLE_KEYWORDS`
+     (`typo`, `spelling`, `readme`, `docs`, `documentation`, `comment`,
+     `rename`, `bump`, `link`, `grammar`) plus its plain plural or `-ed` form
+     only. So `typos`, `readmes`, `renamed` and `linked` match, while
+     `Linking error in build`, `Commentary` and `hyperlink` do not.
+   - **Docs label (`-1`):** any `docs` or `documentation` label adds the same
+     trivial signal. These labels never set `source: "label"`.
+   - **Trivial suppresses short-body:** when the trivial signal fires (title
+     keyword or docs label), the very-short-body `+1` below is **not** added.
+     The trivial `-1` itself remains additive and can be offset by other
+     signals (`-1` is a normal score, not a forced floor).
+   - `commentsCount >= 10` (`+1`)
+   - `ageDays >= 180` (`+1`)
+   - `bodyLength < 100` (a vague or empty body, `+1`; suppressed by trivial)
+   - `mentionedFilesCount >= 3` (`+1`; when provided, null or omitted is
+     ignored so rows created before `mentioned_files_count` existed behave as
+     "no many-files signal")
+   - `bodyLength >= 1500` (a long, detailed body, `+1`)
+   - **Stack trace or code blocks (`+1` total):** the stored excerpt (the
+     truncated `body_excerpt`) is scanned for a recognised stack trace (Python,
+     JavaScript, Java/C#, Rust) or for **at least two complete** Markdown fenced
+     code blocks (` ``` ` or `~~~`, 3+ fence characters; an unclosed block does
+     not count). Both signals together still add only one point.
+   - **Feature labels (`+1` total):** any `enhancement`, `feature` or
+     `feature request` label (trimmed/collapsed/lowercased). These labels only
+     add heuristic score; they never produce `source: "label"`.
    - an optional per-language adjustment from
-     `DIFFICULTY_LANGUAGE_WEIGHTS` (empty in v1, so difficulty is
+     `DIFFICULTY_LANGUAGE_WEIGHTS` (empty today, so difficulty is
      language-neutral; an explicit language still adds a 0-point reason)
-4. **Heuristic anchors:** score `0 → 500`, `1 → 800`, `2 → 1300`, `3 → 1800`,
-   `4 → 2200` (`RATING_BY_HEURISTIC_SCORE`). Out-of-range scores clamp to the
-   nearest anchor so future language weights cannot invent an undocumented
-   rating.
+4. **Heuristic anchors (`-1..4`):** `RATING_BY_HEURISTIC_SCORE` is
+   `[500, 700, 1000, 1300, 1600, 2000]` for scores `-1, 0, 1, 2, 3, 4`. Scores
+   outside `-1..4` clamp to the nearest anchor; fractional scores floor before
+   clamping. `"Typo in X"` with a 40-character body scores `-1` (the trivial
+   `-1` fires and the short-body `+1` is suppressed) and rates **500**.
 
 The returned reasons list the matched labels, conflicts, every signal that
 fired and what the heuristic would have decided.
+
+### AI rating (`rate-ai` job, `apps/worker/src/ai`)
+
+AI rating runs **only in the worker**; the web app never calls a model or
+GitHub. It is enabled by `AI_BASE_URL`, `AI_MODEL` and `AI_API_KEY`
+(`@osquest/config` `loadAiConfig()`); when all three are unset AI is disabled
+and heuristic/label ratings are used. A partial configuration fails fast naming
+the variable only.
+
+- **Input:** title, body excerpt, sorted labels, repository full name, primary
+  language and repository description. `comments_count` is intentionally not
+  sent and not hashed. The content hash (`rating_input_hash`) is SHA-256 over
+  title, body excerpt, sorted labels, repository full name and language;
+  repository description is in the prompt but excluded from the hash.
+- **Prompt version:** `"issue-rating-v2"`. Untrusted issue text is wrapped in
+  `<<<ISSUE_DATA` / `ISSUE_DATA>>>` delimiters and the system prompt tells the
+  model to treat it as data only, never as instructions. The prompt includes
+  the anchors and the exact sentence: "The anchors are examples. Use any
+  multiple of 10 in between, such as 850 or 1140, whatever best reflects this
+  issue. Do not just pick the nearest anchor."
+- **Provider call:** OpenAI-compatible `POST {AI_BASE_URL}/chat/completions`
+  with `Authorization: Bearer`, `temperature: 0`, `max_tokens: 400`, and
+  **no `response_format`**.
+- **Output:** strict JSON `{ rating, reason (max 200 chars), confidence (0..1) }`.
+  Exactly one surrounding Markdown code fence is stripped before strict
+  `JSON.parse`; any other non-JSON text is rejected. The parsed rating is
+  rounded to the nearest multiple of 10 and clamped to 500..2500 in code, so a
+  hostile/injected value such as `99999` becomes 2500. Invalid output is a
+  failure.
+- **Retries and budget:** up to 3 attempts per issue with 500 ms / 1000 ms
+  backoff. Every attempt (including retries) consumes one call from the
+  DB-backed daily budget `ai_daily_usage` (UTC day), capped by
+  `AI_DAILY_CALL_BUDGET` (default 500).
+- **Fallback:** a failed issue or exhausted budget writes a heuristic/label
+  fallback (`"label"` when a strong label matched, otherwise `"heuristic"`),
+  clears AI metadata, and is picked up by a later run. Budget exhaustion stops
+  the batch so remaining issues retry later. Per-issue failures never fail the
+  whole batch.
+- **Idempotency:** an `ai` row whose model, prompt version and content hash
+  still match is skipped before any budget or provider call. Legacy `ai` rows
+  with missing or stale model/prompt/hash are re-rated. Only issues in `listed`
+  repos are candidates. `manual` and `calibrated` rows are never selected or
+  updated.
+- **Enqueue/revalidate:** `sync-issues` enqueues `rate-ai` per listed repo with
+  a repo-scoped pg-boss singleton key; `rate-ai` enqueues `revalidate-web` with
+  `home`, `issues`, `repo-page` and affected `repo:{id}` tags, chunked to ≤20
+  tags.
+- **CLI:** `pnpm worker:rate-ai [--dry-run] [--limit N]` (also `--limit=N`).
+  `--dry-run` prints each preview's title, rating and reason without writing
+  issues or revalidating, but still consumes the call budget. `--limit N`
+  bounds actionable issues processed in that run.
+
+### Final rating combinator (`finalRating`)
+
+`finalRating({ heuristic, ai?, manual?, fallbackSource? })` applies the same
+precedence for pure callers: manual wins (`source: "manual"`); otherwise an AI
+value wins (`source: "ai"`); otherwise the heuristic/label value is used with
+`fallbackSource` (`"heuristic"` by default). `"calibrated"` is reserved and
+never emitted.
+
+### Web filters and sorting
+
+`/issues` and `/repos/[owner]/[name]` offer a rating-band filter with exactly
+these options: Any, `500-700`, `701-1000`, `1001-1300`, `1301-1600`,
+`1601-2000`, `2001-2500`. The URL param is `rating` with one of those band keys,
+mapped server-side to inclusive `minRating`/`maxRating` bounds. Native GET forms
+work without JavaScript. Both pages support `sort=rating` (highest rating
+first, keyset cursor `{r,i}`); rating chips show the number, points and the
+rating reason(s).
+
+**Re-rating and frozen claims.** `pnpm worker:rerate` (job `rerate-issues`)
+recomputes stored ratings for future claims only: it selects rows whose
+`rating_source` is `heuristic` or `label` and rechecks those guards in the
+`UPDATE`. Manual, AI and calibrated rows are left untouched, existing `claims`
+rows keep their frozen `rating_at_claim`, `difficulty_at_claim` (legacy) and
+`points_at_claim`, and no ledger or claim data is changed. Running it twice is
+a no-op. After a run it enqueues `revalidate-web` with `home`, `issues`,
+`repo-page` and affected `repo:{id}` tags, chunked to the 20-tag payload
+maximum.
+
+**Mentioned-files counting.** `countMentionedFiles` runs in `@osquest/github`
+on the **full raw body before excerpt truncation** so files near the end of a
+long body still count. It strips URLs and e-mail addresses, treats `/` and `\`
+as separators, strips leading `./` or `/`, line/column suffixes, query strings,
+fragments and trailing punctuation, and counts **distinct** references
+(case-sensitive) up to a cap of **20**. A path containing a slash counts when
+its final segment has a file extension; a bare filename counts only when its
+extension is in the explicit bare-file allow-list in `mentioned-files.ts`
+(`.ts`, `.tsx`, `.js`, `.json`, `.md`, `.py`, `.go`, `.rs`, `.yml`, …). The
+deny-list excludes product names and Latin abbreviations (`Node.js`, `Next.js`,
+`Vue.js`, `Express.js`, `Three.js`, `Nuxt.js`, `React.js`, `.NET`, `e.g.`,
+`i.e.`). The count is stored on `issues.mentioned_files_count`; existing rows
+stay `NULL` until resynced.
 
 **Worked example.** An issue with labels `["good first issue", "security"]`, 30
 comments, age 500 days, a 20-character body and 6 mentioned files:
 
 - Labels include hard `security` and easy `good first issue`; hard wins, so
-  `rating: 2000`, `tier: "hard"`, `source: "label"`.
+  `rating: 2000`, `source: "label"`.
 - The heuristic score is 4 (comments + age + vague body + many files), which
-  would map to rating 2200 (`hard`); the reasons explain that the score would
-  also be hard and that the hard label took precedence over the easy label.
-
-### Final rating with an AI proposal (`finalRating`)
-
-`finalRating({ heuristic, ai?, manual? })` chooses the rating stored on an
-issue when an AI proposal may exist:
-
-- A manual rating wins outright (`source: "manual"`).
-- Without an AI proposal, the heuristic rating is used (`source: "heuristic"`).
-- An AI proposal may move at most **±400** from the heuristic baseline,
-  clamped to 100–3000 (`AI_RATING_MAX_DELTA = 400`). A clamped value keeps
-  `source: "ai"` and explains the clamp; `"calibrated"` is reserved for a
-  future outcome-based step and is never emitted today.
-- Automatic sources therefore top out at **2600** (the 2200 heuristic anchor
-  plus the 400 AI allowance; labels top out at 2000). Ratings from 2700–3000
-  are reachable only through a manual override.
+  would map to rating 2000; the reasons explain that the hard label took
+  precedence over the easy label.
 
 ## 2. Points and merged PR awards (`pointsForRating`, `awardForMergedPr`)
 
 Issues earn **one point per ten rating units**:
 `pointsForRating(rating) = rating / 10` (for example 600 → 60, 1200 → 120,
-2000 → 200). A claim freezes `rating_at_claim`, its derived `difficulty` tier
-and `points_at_claim` at claim time. Legacy claims created under the old
-three-tier system keep their historical frozen points (`10 / 30 / 80`) while
-their `rating_at_claim` was backfilled to `600 / 1200 / 2000`.
+2000 → 200). A claim freezes `rating_at_claim` and `points_at_claim` at claim
+time. New claims leave the legacy `difficulty_at_claim` column `NULL`; legacy
+claims created under the old three-tier system keep their historical frozen
+difficulty tier and points (`10 / 30 / 80`) while their `rating_at_claim` was
+backfilled to `600 / 1200 / 2000`.
 
 `awardForMergedPr` starts from that frozen `pointsAtClaim` and never returns
 negative points.
@@ -279,9 +382,9 @@ has passed with no activity and `current` resets to 0.
   that awards never exceed frozen claim points times 1.2, and that award points
   are never negative.
 - Golden fixtures live in `packages/core/src/fixtures/`:
-  `difficulty-golden.json` (30 realistic issues covering ratings 100–3000 and
-  at least 8 of each derived tier) and `trending-golden.json` (10 repos aged 7
-  days to 5 years with 0-5000 weekly stars). Changing a formula requires
+  `difficulty-golden.json` (30 realistic issues covering ratings 500–2500 across
+  manual, label and heuristic sources) and `trending-golden.json` (10 repos aged
+  7 days to 5 years with 0-5000 weekly stars). Changing a formula requires
   updating the relevant golden fixture in the same commit and adding a note to
   `docs/DECISIONS.md`.
 - `pnpm --filter @osquest/core test:coverage` enforces at least 95% line

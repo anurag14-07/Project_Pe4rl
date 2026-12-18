@@ -160,7 +160,6 @@ describe("repos and issues constraints", () => {
         state: "open",
         githubCreatedAt: new Date(),
         githubUpdatedAt: new Date(),
-        difficulty: "easy",
         rating: 600,
         points: 60,
       }),
@@ -171,10 +170,19 @@ describe("repos and issues constraints", () => {
     expect(issue.number).toBe(7);
   });
 
+  it("allows nullable mentioned_files_count and rejects negative values", async () => {
+    const repo = await createRepo(handle);
+    const unset = await createIssue(handle, repo.id);
+    expect(unset.mentionedFilesCount).toBeNull();
+    const zero = await createIssue(handle, repo.id, { mentionedFilesCount: 0 });
+    expect(zero.mentionedFilesCount).toBe(0);
+    await expectDbError(createIssue(handle, repo.id, { mentionedFilesCount: -1 }), "23514");
+  });
+
   it("enforces rating range/step, points = rating / 10 and array reasons", async () => {
     const repo = await createRepo(handle);
 
-    for (const rating of [0, 50, 99, 150, 3100, 6000]) {
+    for (const rating of [0, 490, 505, 2510, 2600, 3000]) {
       await expectDbError(createIssue(handle, repo.id, { rating, points: 0 }), "23514");
     }
     await expectDbError(createIssue(handle, repo.id, { rating: 600, points: 50 }), "23514");
@@ -188,27 +196,66 @@ describe("repos and issues constraints", () => {
     );
 
     const min = await createIssue(handle, repo.id, {
-      rating: 100,
-      points: 10,
+      rating: 500,
+      points: 50,
       ratingSource: "manual",
       ratingReasons: ["Manual lowest rating."],
     });
     const max = await createIssue(handle, repo.id, {
-      rating: 3000,
-      points: 300,
+      rating: 2500,
+      points: 250,
       ratingSource: "ai",
+      ratingModel: "test-model",
+      ratingPromptVersion: "test-prompt",
+      ratingInputHash: "a".repeat(64),
       ratingReasons: ["AI clamped to maximum."],
     });
     expect({ rating: min.rating, source: min.ratingSource, points: min.points }).toEqual({
-      rating: 100,
+      rating: 500,
       source: "manual",
-      points: 10,
+      points: 50,
     });
     expect({ rating: max.rating, source: max.ratingSource, reasons: max.ratingReasons }).toEqual({
-      rating: 3000,
+      rating: 2500,
       source: "ai",
       reasons: ["AI clamped to maximum."],
     });
+  });
+
+  it("requires AI rating metadata to be all-present or all-absent", async () => {
+    const repo = await createRepo(handle);
+    const legacyAi = await createIssue(handle, repo.id, {
+      rating: 1140,
+      points: 114,
+      ratingSource: "ai",
+      ratingModel: null,
+      ratingPromptVersion: null,
+      ratingInputHash: null,
+    });
+    expect(legacyAi.ratingSource).toBe("ai");
+
+    await expectDbError(
+      createIssue(handle, repo.id, {
+        rating: 1140,
+        points: 114,
+        ratingSource: "ai",
+        ratingModel: "test-model",
+        ratingPromptVersion: null,
+        ratingInputHash: "hash",
+      }),
+      "23514",
+    );
+    await expectDbError(
+      createIssue(handle, repo.id, {
+        rating: 1140,
+        points: 114,
+        ratingSource: "ai",
+        ratingModel: "test-model",
+        ratingPromptVersion: "v1",
+        ratingInputHash: "",
+      }),
+      "23514",
+    );
   });
 });
 
@@ -271,18 +318,52 @@ describe("claims constraints", () => {
     const repo = await createRepo(handle);
     const issue = await createIssue(handle, repo.id);
     const user = await createUser(handle);
-    for (const ratingAtClaim of [0, 650, 3100]) {
+    for (const ratingAtClaim of [0, 505, 2510, 3100]) {
       await expectDbError(
         handle.db.insert(claims).values({
           userId: user.id,
           issueId: issue.id,
-          difficultyAtClaim: "easy",
+          difficultyAtClaim: null,
           ratingAtClaim,
           pointsAtClaim: 10,
         }),
         "23514",
       );
     }
+  });
+
+  it("accepts both legacy 100-step and new 10-step frozen ratings", async () => {
+    const repo = await createRepo(handle);
+    const issue = await createIssue(handle, repo.id);
+    const legacyUser = await createUser(handle);
+    const newUser = await createUser(handle);
+
+    const legacy = await handle.db
+      .insert(claims)
+      .values({
+        userId: legacyUser.id,
+        issueId: issue.id,
+        difficultyAtClaim: "hard",
+        ratingAtClaim: 1700,
+        pointsAtClaim: 170,
+      })
+      .returning();
+    const modern = await handle.db
+      .insert(claims)
+      .values({
+        userId: newUser.id,
+        issueId: issue.id,
+        difficultyAtClaim: null,
+        ratingAtClaim: 1140,
+        pointsAtClaim: 114,
+      })
+      .returning();
+    expect(legacy[0]?.difficultyAtClaim).toBe("hard");
+    expect(modern[0]).toMatchObject({
+      difficultyAtClaim: null,
+      ratingAtClaim: 1140,
+      pointsAtClaim: 114,
+    });
   });
 
   it("requires a resolved PR node id for merged claims", async () => {

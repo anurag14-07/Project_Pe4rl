@@ -140,6 +140,10 @@ variables that belong to the other runtime, so a runtime only ever receives what
 | `WORKER_ONLY_JOBS` | not read | optional | Comma-separated job names to register in this process (also `--only=a,b` CLI flag). Unknown names fail startup. |
 | `PGBOSS_POLL_INTERVAL_SECONDS` | not read | optional | pg-boss worker polling interval per queue, whole seconds ≥1. Defaults to `5`. |
 | `PGBOSS_MAINTENANCE_INTERVAL_SECONDS` | not read | optional | pg-boss maintenance/supervise/monitor interval, whole seconds ≥1. Defaults to `120`. Longer dev defaults reduce Neon wakeups; see docs/WORKER.md. |
+| `AI_BASE_URL` | not read | optional | OpenAI-compatible API base URL for the worker AI issue rater (e.g. `https://api.example.com/v1`). Must be set together with `AI_MODEL` and `AI_API_KEY`; leaving all three unset disables AI rating and keeps heuristic fallback. |
+| `AI_MODEL` | not read | optional | Model name sent to the OpenAI-compatible endpoint. Co-set with `AI_BASE_URL` and `AI_API_KEY`. |
+| `AI_API_KEY` | not read | optional | Bearer key for the AI endpoint. Never logged or stored in the database. |
+| `AI_DAILY_CALL_BUDGET` | not read | optional | Positive whole number of AI rating calls allowed per UTC day, default `500`. Every attempt, including retries, increments the persistent counter. |
 
 `loadGitHubTokens()` is an optional loader exported by `@osquest/config` for opt-in
 tooling such as `pnpm test:live`. It returns a frozen empty list when `GITHUB_TOKENS` is

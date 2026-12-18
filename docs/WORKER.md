@@ -11,12 +11,14 @@ retry policy live in `apps/worker/src/schedule.ts` and `apps/worker/src/payloads
 | --- | --- | --- | --- | --- |
 | `discover-repos` | Mon 03:00 + manual | `{queries?, maxPagesPerQuery?, perPage?}` | 1 | Search gates: license present, public, not archived/fork/empty, pushed within 12 months, ≥3 open issues. Writes **hidden only**. |
 | `sync-repo` | manual + `schedule-sync` | `{repoId}` | 5 | Facts (ETag), contributors, CODEOWNERS/MAINTAINERS, README summary if empty. Rename by GitHub ID; archived listed → `hidden` + audit; deleted → `removed` only after 2 consecutive `not_found` audits. Enqueues `sync-issues` + `revalidate-web`. |
-| `sync-issues` | enqueued by `sync-repo` | `{repoId, maxPages?, pageSize?}` | 5 | Full paginated fetch (GraphQL, cap 25×50). Only after a **complete** fetch: upsert + close absent. Page-cap/failure → stats `truncated: true`, no writes. Manual difficulty preserved. |
+| `sync-issues` | enqueued by `sync-repo` | `{repoId, maxPages?, pageSize?}` | 5 | Full paginated fetch (GraphQL, cap 25×50). Only after a **complete** fetch: upsert + close absent. Stores `mentioned_files_count` counted before truncation and applies `classifyIssue` on the 500–2500 step-10 scale (title, excerpt, labels, mention count). Page-cap/failure → stats `truncated: true`, no writes. Manual/calibrated/AI ratings preserved. Enqueues `rate-ai` once per listed repo with `singletonKey: rate-ai:{repoId}`. |
+| `rate-ai` | enqueued by `sync-issues` + manual | `{repoId?, limit?, dryRun?}` | 1 | AI issue rating (`issue-rating-v2`) for listed repos only; manual and calibrated rows pinned; current AI rows skipped before any provider call. Every attempt (including retries) counts against the DB-backed UTC-day budget `ai_daily_usage` (`AI_DAILY_CALL_BUDGET`, default 500). Up to 3 attempts (500/1000 ms backoff); failures and budget exhaustion fall back to label/heuristic, clear AI metadata, and leave the issue for a later run. Budget exhaustion stops the batch; per-issue failures never fail the batch. Enqueues `revalidate-web` with `home`, `issues`, `repo-page` + affected `repo:{id}` tags in chunks of ≤20. |
 | `schedule-sync` | every 10 min | `{batchLimit?}` | 1 | Listed: hot 45m / quiet 24h. Hidden: once when first seen, then weekly. Removed never. `singletonKey=sync-repo:{repoId}`. Quota guard below. |
 | `snapshot-stars` | daily 00:10 | `{}` | 1 | One `repo_snapshots` row per listed repo per UTC day; same-day rerun inserts nothing. |
 | `recompute-trending` | every 30 min | `{}` | 1 | 7d gains from snapshots (missing baseline → 0), `@osquest/core` `trendingScore`, bulk update. Enqueues revalidate `home`. |
 | `refresh-leaderboards` | every 5 min | `{}` | 1 | `REFRESH MATERIALIZED VIEW CONCURRENTLY` for both views. |
 | `revalidate-web` | enqueued | `{tags, reason?}` | 2 | `POST {SITE_URL}/api/revalidate`, `Authorization: Bearer REVALIDATE_SECRET`, JSON `{tags}`. Own job: failure never fails a sync. Dev failures log at debug only. |
+| `rerate-issues` | manual only (`pnpm worker:rerate` / `worker:run-job rerate-issues`) | `{batchSize?}` | 1 | Keyset re-rating of `rating_source IN ('heuristic','label')` rows; manual/AI/calibrated rows and frozen claims untouched; idempotent. Enqueues `revalidate-web` with `home`, `issues`, `repo-page` + affected `repo:{id}` tags in chunks of ≤20. |
 
 Every queue has retry with exponential backoff (queue-configured) and a
 dead-letter queue named `{queue}-dead-letter`. Failed jobs also land in
@@ -32,8 +34,20 @@ pnpm worker:run-job sync-repo '{"repoId":"<uuid>"}'
 pnpm worker:add-repo owner/name            # human seed: listed, sets listed_at
 pnpm worker:add-repo owner/name --hidden   # candidate only; never downgrades listed
 pnpm worker:list-candidates [--status=hidden|listed|removed] [--limit=50]
+pnpm worker:rerate                      # recompute heuristic/label ratings for future claims
+pnpm worker:rate-ai [--dry-run] [--limit N]  # AI-rate listed-repo issues (--limit=N also works)
 GET /healthz  # DB check, per-job last success, pg-boss queue depth (WORKER_PORT, default 8081)
 ```
+
+`worker:rate-ai --dry-run` prints each preview's title, rating and reason
+without writing issues or revalidating, but still consumes the daily call
+budget. `--limit N` bounds actionable issues processed in that run. AI is
+optional: when `AI_BASE_URL`, `AI_MODEL` and `AI_API_KEY` are all unset
+(`@osquest/config` `loadAiConfig()`), AI is disabled and label/heuristic
+ratings are used; a partial configuration fails fast naming the variable only.
+The client posts to `{AI_BASE_URL}/chat/completions` (`temperature: 0`,
+`max_tokens: 400`, no `response_format`). See `docs/RULES.md` §1 and
+`docs/ENV.md`.
 
 Ctrl+C / SIGTERM: handlers check the shutdown signal between items, pg-boss
 stops gracefully (30s), then the health server, boss, and DB pool close.
@@ -124,16 +138,29 @@ Per repo, steady state (summary already curated, CODEOWNERS found on 2nd try ave
   `Authorization: Bearer REVALIDATE_SECRET` and JSON `{ "tags": ["repo:{repoId}", "home"] }`.
   The web endpoint does not exist yet; until it does, `revalidate-web` jobs fail
   (logged, retried, then dead-lettered) without affecting syncs.
+- **Re-rating:** `pnpm worker:rerate` updates stored ratings only for future
+  claims. Rows with rating sources `manual`, `ai` and `calibrated` are skipped;
+  `claims` frozen at claim time are never changed. For local dev after a
+  heuristic anchor change, clear `http_cache` rows for the local repos (dev-only)
+  before resyncing so conditional requests do not return 304 and leave
+  `mentioned_files_count` `NULL`. Use `pnpm worker:rate-ai` to fill AI ratings
+  for listed repos (or `sync-issues` enqueues it automatically).
 - **Maintainer parsing:** CODEOWNERS/MAINTAINERS lines keep individual
   `@login` owners only; org/team entries (`@org/team`) and emails are skipped
   (expanding teams needs a members API call — deferred).
 
 ## Tests
 
-`pnpm --filter @osquest/worker test` — unit tests (parsers, pooler guard, due
-tiers) plus integration tests against a real Postgres
-(`TEST_DATABASE_URL` via the `@osquest/db` guard + `openTestDatabase()`, fake
-GitHub client injected, no network). Covered: every job twice-idempotent,
-rename, delete-after-two-404s, archived→hidden, 304, truncated/failed issue
-fetch, rate-limit mid-batch, poison repo, quota guard, adaptive due selection,
-snapshot/trending, and pg-boss retry recovery after a transient failure.
+`pnpm --filter @osquest/worker test` — unit tests (AI client/prompt/rater,
+CLI args, parsers, pooler guard, due tiers) plus integration tests against a
+real Postgres (`TEST_DATABASE_URL` via the `@osquest/db` guard +
+`openTestDatabase()`, fake GitHub client and scripted AI client injected, no
+network). Integration files run sequentially because they share the test
+database. Covered: every job twice-idempotent, rename, delete-after-two-404s,
+archived→hidden, 304, truncated/failed issue fetch, rate-limit mid-batch, poison
+repo, quota guard, adaptive due selection, snapshot/trending, pg-boss retry
+recovery after a transient failure, AI rating provenance/idempotency, stale
+legacy AI re-rating with pinned manual/calibrated rows and unchanged claims,
+prompt-injection clamping, invalid-output retries and fallback, budget
+counting/exhaustion/next-day retry, dry-run/limit, and `sync-issues` enqueueing
+`rate-ai` once per listed repo.

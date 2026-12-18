@@ -22,12 +22,11 @@ function award(overrides: Partial<AwardForMergedPrInput>): AwardForMergedPrInput
 
 describe("pointsForRating", () => {
   const validCases = [
-    { rating: 100, expected: 10 },
     { rating: 500, expected: 50 },
     { rating: 600, expected: 60 },
     { rating: 1200, expected: 120 },
     { rating: 2000, expected: 200 },
-    { rating: 3000, expected: 300 },
+    { rating: 2500, expected: 250 },
   ];
 
   it.each(validCases)("returns $expected points for rating $rating", ({ rating, expected }) => {
@@ -35,9 +34,9 @@ describe("pointsForRating", () => {
   });
 
   it.each([
-    ["below minimum", 0],
-    ["not a step", 650],
-    ["above maximum", 3100],
+    ["below minimum", 400],
+    ["not a step", 655],
+    ["above maximum", 2600],
     ["fractional", 600.5],
     ["null", null],
     ["string", "600"],

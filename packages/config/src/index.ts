@@ -1,3 +1,9 @@
+export {
+  type AiConfig,
+  DEFAULT_AI_DAILY_CALL_BUDGET,
+  loadAiConfig,
+  parseAiConfig,
+} from "./ai-config";
 export { type EnvRuntime, EnvValidationError } from "./env-error";
 export { githubTokensSchema, loadGitHubTokens } from "./github-tokens";
 export {

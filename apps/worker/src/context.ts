@@ -1,6 +1,7 @@
 import type { Database } from "@osquest/db";
 import type { Pool } from "pg";
 import type { Logger } from "pino";
+import type { AiRuntime } from "./ai/runtime";
 import { countingPort, emptyStats, type GitHubPort, type JobStats } from "./github-port";
 import type { JobName, JobPayload } from "./payloads";
 
@@ -37,6 +38,7 @@ export interface RuntimeParts {
   readonly siteUrl: string;
   readonly revalidateSecret: string;
   readonly isDev: boolean;
+  readonly ai: AiRuntime | null;
 }
 
 export interface JobContext extends Omit<RuntimeParts, "github"> {

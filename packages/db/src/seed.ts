@@ -30,10 +30,10 @@ const ISSUE_RATING_FIXTURES: ReadonlyArray<{
   readonly rating: number;
   readonly ratingSource: SeedRatingSource;
 }> = [
-  { rating: 100, ratingSource: "manual" },
-  { rating: 500, ratingSource: "heuristic" },
+  { rating: 500, ratingSource: "manual" },
+  { rating: 520, ratingSource: "heuristic" },
   { rating: 600, ratingSource: "label" },
-  { rating: 800, ratingSource: "ai" },
+  { rating: 740, ratingSource: "ai" },
   { rating: 900, ratingSource: "manual" },
   { rating: 1100, ratingSource: "ai" },
   { rating: 1200, ratingSource: "heuristic" },
@@ -43,22 +43,10 @@ const ISSUE_RATING_FIXTURES: ReadonlyArray<{
   { rating: 1800, ratingSource: "heuristic" },
   { rating: 2000, ratingSource: "label" },
   { rating: 2200, ratingSource: "heuristic" },
-  { rating: 2600, ratingSource: "ai" },
-  { rating: 3000, ratingSource: "manual" },
+  { rating: 2400, ratingSource: "ai" },
+  { rating: 2500, ratingSource: "manual" },
 ];
 const LANGUAGES = ["TypeScript", "Rust", "Python", "Go", "JavaScript"] as const;
-
-function seedTierForRating(rating: number): "easy" | "medium" | "hard" {
-  if (rating <= 800) return "easy";
-  if (rating <= 1600) return "medium";
-  return "hard";
-}
-
-function seedDifficultySourceForRating(source: SeedRatingSource): "heuristic" | "label" | "manual" {
-  if (source === "manual") return "manual";
-  if (source === "label") return "label";
-  return "heuristic";
-}
 const CLAIM_STATUSES = ["active", "merged", "abandoned", "expired", "rejected"] as const;
 const SUBMISSION_STATUSES = ["pending", "approved", "rejected", "auto_rejected"] as const;
 const MAINTAINER_SOURCES = ["contributor", "codeowners", "submitter"] as const;
@@ -145,7 +133,7 @@ async function main(): Promise<void> {
       };
     });
 
-    // Issues: 200 total across the 15 repos, all derived tiers and rating sources.
+    // Issues: 200 total across the 15 repos, covering the rating scale and sources.
     const issueRows = Array.from({ length: 200 }, (_, index) => {
       const n = index + 1;
       const repo = repoRows[index % repoRows.length];
@@ -156,26 +144,27 @@ async function main(): Promise<void> {
       if (fixture === undefined) {
         throw new Error("Seed rating fixture setup failed");
       }
-      const difficulty = seedTierForRating(fixture.rating);
+      const isAi = fixture.ratingSource === "ai";
       return {
         id: seededUuid(`issue:${n}`),
         githubId: BigInt(3_000_000 + n),
         nodeId: `I_seed_${pad(n, 4)}`,
         repoId: repo.id,
         number: Math.floor(index / repoRows.length) + 1,
-        title: `Seed issue ${n}: improve ${difficulty} task`,
+        title: `Seed issue ${n}: task rated ${fixture.rating}`,
         bodyExcerpt: `Short excerpt for seed issue ${n}.`,
         state: index % 5 === 0 ? ("closed" as const) : ("open" as const),
-        labels: [difficulty, index % 2 === 0 ? "good first issue" : "help wanted"],
+        labels: [fixture.rating <= 1000 ? "good first issue" : "help wanted"],
         commentsCount: index % 11,
         authorLogin: `seed-author-${pad((index % 20) + 1)}`,
         githubCreatedAt: new Date(now.getTime() - (index + 1) * DAY_MS),
         githubUpdatedAt: new Date(now.getTime() - (index % 45) * DAY_MS),
-        difficulty,
-        difficultySource: seedDifficultySourceForRating(fixture.ratingSource),
         rating: fixture.rating,
         ratingSource: fixture.ratingSource,
         ratingReasons: [`Seeded rating ${fixture.rating} from ${fixture.ratingSource} fixture.`],
+        ratingModel: isAi ? "seed-model" : null,
+        ratingPromptVersion: isAi ? "seed-prompt" : null,
+        ratingInputHash: isAi ? `seed-hash-${n}` : null,
         points: fixture.rating / 10,
         lastSyncedAt: new Date(now.getTime() - DAY_MS),
       };
@@ -193,7 +182,7 @@ async function main(): Promise<void> {
         id: seededUuid(`claim:${index + 1}`),
         userId: user.id,
         issueId: issue.id,
-        difficultyAtClaim: issue.difficulty,
+        difficultyAtClaim: null,
         ratingAtClaim: issue.rating,
         pointsAtClaim: issue.points,
         claimedAt: new Date(now.getTime() - (120 - (index % 90)) * DAY_MS),
@@ -209,7 +198,7 @@ async function main(): Promise<void> {
         id: seededUuid("claim:active-competitor"),
         userId: secondUser.id,
         issueId: firstIssue.id,
-        difficultyAtClaim: firstIssue.difficulty,
+        difficultyAtClaim: null,
         ratingAtClaim: firstIssue.rating,
         pointsAtClaim: firstIssue.points,
         claimedAt: new Date(now.getTime() - 10 * DAY_MS),

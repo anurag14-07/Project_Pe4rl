@@ -9,6 +9,8 @@ export const JOB_NAMES = [
   "recompute-trending",
   "refresh-leaderboards",
   "revalidate-web",
+  "rerate-issues",
+  "rate-ai",
 ] as const;
 
 export type JobName = (typeof JOB_NAMES)[number];
@@ -50,13 +52,31 @@ export const syncIssuesPayloadSchema = z
   .strict();
 export type SyncIssuesPayload = z.infer<typeof syncIssuesPayloadSchema>;
 
+export const REVALIDATE_WEB_MAX_TAGS = 20;
+
 export const revalidateWebPayloadSchema = z
   .object({
-    tags: z.array(z.string().trim().min(1).max(128)).min(1).max(20),
+    tags: z.array(z.string().trim().min(1).max(128)).min(1).max(REVALIDATE_WEB_MAX_TAGS),
     reason: z.string().trim().min(1).max(64).optional(),
   })
   .strict();
 export type RevalidateWebPayload = z.infer<typeof revalidateWebPayloadSchema>;
+
+export const rerateIssuesPayloadSchema = z
+  .object({
+    batchSize: z.number().int().min(1).max(1000).optional(),
+  })
+  .strict();
+export type RerateIssuesPayload = z.infer<typeof rerateIssuesPayloadSchema>;
+
+export const rateAiPayloadSchema = z
+  .object({
+    repoId: uuidSchema.optional(),
+    limit: z.number().int().min(1).max(10000).optional(),
+    dryRun: z.boolean().optional(),
+  })
+  .strict();
+export type RateAiPayload = z.infer<typeof rateAiPayloadSchema>;
 
 export const jobPayloadSchemas = {
   "discover-repos": discoverReposPayloadSchema,
@@ -67,6 +87,8 @@ export const jobPayloadSchemas = {
   "recompute-trending": emptyPayloadSchema,
   "refresh-leaderboards": emptyPayloadSchema,
   "revalidate-web": revalidateWebPayloadSchema,
+  "rerate-issues": rerateIssuesPayloadSchema,
+  "rate-ai": rateAiPayloadSchema,
 } as const;
 
 export type JobPayload<TName extends JobName = JobName> = z.infer<

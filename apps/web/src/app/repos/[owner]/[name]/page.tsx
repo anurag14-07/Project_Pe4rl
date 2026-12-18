@@ -1,4 +1,4 @@
-import { MIN_REPO_AGE_DAYS, MIN_REPO_STARS } from "@osquest/core";
+import { MIN_REPO_AGE_DAYS, MIN_REPO_STARS, RATING_RANGES } from "@osquest/core";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -186,29 +186,17 @@ export default async function RepoPage({ params, searchParams }: RepoPageProps) 
       <section aria-labelledby="issues-heading">
         <h2 id="issues-heading">Open issues</h2>
         <FilterForm action={`/repos/${repo.owner}/${repo.name}`}>
-          <fieldset className="filter-field">
-            <legend>Difficulty</legend>
-            <label className="filter-check">
-              <input
-                type="radio"
-                name="difficulty"
-                value=""
-                defaultChecked={filters.difficulty === undefined}
-              />{" "}
-              Any
-            </label>
-            {(["easy", "medium", "hard"] as const).map((tier) => (
-              <label key={tier} className="filter-check">
-                <input
-                  type="radio"
-                  name="difficulty"
-                  value={tier}
-                  defaultChecked={filters.difficulty === tier}
-                />{" "}
-                {tier}
-              </label>
-            ))}
-          </fieldset>
+          <label className="filter-field">
+            Rating
+            <select name="rating" defaultValue={filters.rating ?? ""}>
+              <option value="">Any</option>
+              {RATING_RANGES.map((range) => (
+                <option key={range.key} value={range.key}>
+                  {range.label}
+                </option>
+              ))}
+            </select>
+          </label>
           <label className="filter-field">
             Label
             <input
@@ -224,6 +212,7 @@ export default async function RepoPage({ params, searchParams }: RepoPageProps) 
               <option value="updated">Recently updated</option>
               <option value="newest">Newest first</option>
               <option value="discussed">Most discussed</option>
+              <option value="rating">Highest rating</option>
             </select>
           </label>
         </FilterForm>
@@ -247,7 +236,7 @@ export default async function RepoPage({ params, searchParams }: RepoPageProps) 
             <Pagination
               path={`/repos/${repo.owner}/${repo.name}`}
               params={{
-                difficulty: filters.difficulty,
+                rating: filters.rating,
                 label: filters.label,
                 sort: filters.sort === "updated" ? undefined : filters.sort,
               }}

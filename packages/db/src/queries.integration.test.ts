@@ -158,45 +158,44 @@ describe("listIssues and getRepoWithIssues", () => {
   it("filters issues and hides issues from unlisted repos by default", async () => {
     const listed = await createRepo(handle);
     const hidden = await createRepo(handle, { status: "hidden", listedAt: null });
-    const openEasy = await createIssue(handle, listed.id, {
+    const openLow = await createIssue(handle, listed.id, {
       state: "open",
-      difficulty: "easy",
       rating: 600,
       ratingSource: "label",
       ratingReasons: ["Easy label matched."],
       points: 60,
       labels: ["good first issue", "docs"],
     });
-    const closedHard = await createIssue(handle, listed.id, {
+    const closedHigh = await createIssue(handle, listed.id, {
       state: "closed",
-      difficulty: "hard",
       rating: 2000,
       ratingSource: "manual",
-      ratingReasons: ["Manual hard rating."],
+      ratingReasons: ["Manual high rating."],
       points: 200,
       labels: ["bug"],
     });
     const hiddenIssue = await createIssue(handle, hidden.id, { state: "open" });
 
     const all = await listIssues(handle.db);
-    expect(all.items.map((item) => item.id).sort()).toEqual([openEasy.id, closedHard.id].sort());
+    expect(all.items.map((item) => item.id).sort()).toEqual([openLow.id, closedHigh.id].sort());
 
     expect((await listIssues(handle.db, { state: "open" })).items.map((i) => i.id)).toEqual([
-      openEasy.id,
+      openLow.id,
     ]);
-    expect((await listIssues(handle.db, { difficulty: "hard" })).items.map((i) => i.id)).toEqual([
-      closedHard.id,
+    expect((await listIssues(handle.db, { minRating: 701 })).items.map((i) => i.id)).toEqual([
+      closedHigh.id,
     ]);
-    const easy = await listIssues(handle.db, { difficulty: "easy" });
-    expect(easy.items.map((i) => i.id)).toEqual([openEasy.id]);
-    expect(easy.items[0]).toMatchObject({
+    const low = await listIssues(handle.db, { maxRating: 700 });
+    expect(low.items.map((i) => i.id)).toEqual([openLow.id]);
+    expect(low.items[0]).toMatchObject({
       rating: 600,
       ratingSource: "label",
       ratingReasons: ["Easy label matched."],
       points: 60,
     });
+    expect(low.items[0]).not.toHaveProperty("difficulty");
     expect((await listIssues(handle.db, { label: "docs" })).items.map((i) => i.id)).toEqual([
-      openEasy.id,
+      openLow.id,
     ]);
     const unlisted = await listIssues(handle.db, { includeUnlisted: true });
     expect(unlisted.items.map((i) => i.id)).toContain(hiddenIssue.id);
@@ -228,24 +227,22 @@ describe("listIssues and getRepoWithIssues", () => {
     expect(seen).toEqual(expected);
   });
 
-  it("filters issues by language, rating, and legacy points and sorts by newest and most discussed", async () => {
+  it("filters issues by language, rating, and legacy points and sorts by newest, discussed and rating", async () => {
     const repo = await createRepo(handle, { primaryLanguage: "Rust" });
     const quiet = await createIssue(handle, repo.id, {
-      rating: 100,
+      rating: 500,
       ratingSource: "manual",
       ratingReasons: ["Lowest manual rating."],
-      points: 10,
-      difficulty: "easy",
+      points: 50,
       commentsCount: 0,
       githubCreatedAt: new Date("2026-01-01T00:00:00Z"),
       githubUpdatedAt: new Date("2026-06-01T00:00:00Z"),
     });
     const loud = await createIssue(handle, repo.id, {
-      rating: 800,
+      rating: 1200,
       ratingSource: "heuristic",
       ratingReasons: ["Heuristic anchor."],
-      points: 80,
-      difficulty: "easy",
+      points: 120,
       commentsCount: 42,
       githubCreatedAt: new Date("2026-05-01T00:00:00Z"),
       githubUpdatedAt: new Date("2026-01-01T00:00:00Z"),
@@ -259,20 +256,26 @@ describe("listIssues and getRepoWithIssues", () => {
     expect((await listIssues(handle.db, { maxRating: 500 })).items.map((i) => i.id)).toEqual([
       quiet.id,
     ]);
-    expect((await listIssues(handle.db, { minRating: 100, maxRating: 800 })).items).toHaveLength(2);
-    expect((await listIssues(handle.db, { minRating: 900 })).items).toHaveLength(0);
-    // Legacy points-range filters remain supported for compatibility.
-    expect((await listIssues(handle.db, { minPoints: 50 })).items.map((i) => i.id)).toEqual([
+    expect((await listIssues(handle.db, { minRating: 500, maxRating: 2500 })).items).toHaveLength(
+      2,
+    );
+    // Non-step bounds are accepted by the query layer (web bands use 701, 1001, ...).
+    expect((await listIssues(handle.db, { minRating: 701, maxRating: 1000 })).items).toEqual([]);
+    expect((await listIssues(handle.db, { minRating: 900 })).items.map((i) => i.id)).toEqual([
       loud.id,
     ]);
-    expect((await listIssues(handle.db, { maxPoints: 20 })).items.map((i) => i.id)).toEqual([
+    // Legacy points-range filters remain supported for compatibility.
+    expect((await listIssues(handle.db, { minPoints: 100 })).items.map((i) => i.id)).toEqual([
+      loud.id,
+    ]);
+    expect((await listIssues(handle.db, { maxPoints: 60 })).items.map((i) => i.id)).toEqual([
       quiet.id,
     ]);
     for (const badInput of [
-      { minRating: 650 },
-      { maxRating: 3100 },
-      { minRating: 50 },
-      { minRating: 800, maxRating: 600 },
+      { minRating: 450 },
+      { maxRating: 2510 },
+      { minRating: 100 },
+      { minRating: 1200, maxRating: 600 },
     ]) {
       await expect(listIssues(handle.db, badInput)).rejects.toThrow();
     }
@@ -288,17 +291,60 @@ describe("listIssues and getRepoWithIssues", () => {
       cursor: discussedFirst.nextCursor ?? undefined,
     });
     expect(discussedSecond.items.map((i) => i.id)).toEqual([quiet.id]);
+
+    const ratingFirst = await listIssues(handle.db, { sort: "rating", limit: 1 });
+    expect(ratingFirst.items.map((i) => i.id)).toEqual([loud.id]);
+    const ratingSecond = await listIssues(handle.db, {
+      sort: "rating",
+      limit: 1,
+      cursor: ratingFirst.nextCursor ?? undefined,
+    });
+    expect(ratingSecond.items.map((i) => i.id)).toEqual([quiet.id]);
+  });
+
+  it("paginates rating sort stably across tied ratings", async () => {
+    const repo = await createRepo(handle);
+    const tied = [];
+    for (let index = 0; index < 4; index += 1) {
+      tied.push(await createIssue(handle, repo.id, { rating: 1300, points: 130 }));
+    }
+    const top = await createIssue(handle, repo.id, { rating: 2000, points: 200 });
+    const tiedExpected = tied.map((issue) => issue.id).sort(uuidDescCompare);
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await listIssues(handle.db, {
+        sort: "rating",
+        repoId: repo.id,
+        limit: 2,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      seen.push(...page.items.map((item) => item.id));
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+    expect(seen).toEqual([top.id, ...tiedExpected]);
   });
 
   it("loads a repo with its issues case-insensitively and returns null when missing", async () => {
     const repo = await createRepo(handle, { owner: "Acme", name: "Widget" });
-    const issue = await createIssue(handle, repo.id);
+    const low = await createIssue(handle, repo.id, { rating: 600, points: 60 });
+    const high = await createIssue(handle, repo.id, { rating: 1800, points: 180 });
 
     const found = await getRepoWithIssues(handle.db, { owner: "acme", name: "widget" });
     expect(found?.repo.id).toBe(repo.id);
-    expect(found?.issues.items.map((i) => i.id)).toEqual([issue.id]);
+    expect(found?.issues.items.map((i) => i.id).sort()).toEqual([low.id, high.id].sort());
     expect(found?.repo.beginnerIssueCount).toBe(0);
     expect(found?.repo.maintainers).toEqual([]);
+
+    const filtered = await getRepoWithIssues(handle.db, {
+      owner: "acme",
+      name: "widget",
+      minRating: 701,
+      maxRating: 2000,
+      sort: "rating",
+    });
+    expect(filtered?.issues.items.map((i) => i.id)).toEqual([high.id]);
 
     expect(await getRepoWithIssues(handle.db, { owner: "nobody", name: "nothing" })).toBeNull();
   });

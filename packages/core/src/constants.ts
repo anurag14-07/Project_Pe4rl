@@ -27,44 +27,55 @@ export const MS_PER_WEEK = DAYS_PER_WEEK * MS_PER_DAY;
 export const UTC_WEEK_EPOCH_OFFSET_DAYS = 3;
 
 // ---------------------------------------------------------------------------
-// Issue rating and difficulty classification
+// Issue rating classification
 // ---------------------------------------------------------------------------
 
 /** Lowest valid issue rating. Ratings are always multiples of RATING_STEP. */
-export const RATING_MIN = 100;
+export const RATING_MIN = 500;
 /** Highest valid issue rating. */
-export const RATING_MAX = 3000;
-/** Ratings move in steps of 100 so points are always whole numbers. */
-export const RATING_STEP = 100;
+export const RATING_MAX = 2500;
+/** Ratings move in steps of 10 so points are always whole numbers. */
+export const RATING_STEP = 10;
 
 /**
- * Difficulty tiers are derived from rating bands. The step of 100 means there
- * is no rating between 800 and 900 or between 1600 and 1700.
+ * Rating-range filter options: keys are URL values, bounds are inclusive
+ * rating integers (a max of 700 with a min of 701 leaves no gap because
+ * ratings are multiples of 10).
  */
-export const RATING_BANDS: Readonly<
-  Record<"easy" | "medium" | "hard", Readonly<{ min: number; max: number }>>
-> = Object.freeze({
-  easy: Object.freeze({ min: RATING_MIN, max: 800 }),
-  medium: Object.freeze({ min: 900, max: 1600 }),
-  hard: Object.freeze({ min: 1700, max: RATING_MAX }),
-});
+export const RATING_RANGES = [
+  { key: "500-700", label: "500-700", min: RATING_MIN, max: 700 },
+  { key: "701-1000", label: "701-1000", min: 701, max: 1000 },
+  { key: "1001-1300", label: "1001-1300", min: 1001, max: 1300 },
+  { key: "1301-1600", label: "1301-1600", min: 1301, max: 1600 },
+  { key: "1601-2000", label: "1601-2000", min: 1601, max: 2000 },
+  { key: "2001-2500", label: "2001-2500", min: 2001, max: RATING_MAX },
+] as const;
+export type RatingRangeKey = (typeof RATING_RANGES)[number]["key"];
+
+/** Maximum length of the AI rater's reason sentence, stored in rating_reasons. */
+export const AI_RATING_REASON_MAX_LENGTH = 200;
 
 /**
- * Heuristic score anchors. The current signals produce integer scores 0-4;
- * out-of-range scores clamp to the nearest anchor so future language weights
- * cannot invent an undocumented rating.
+ * Heuristic score bounds. The anchor table below has one entry for every
+ * integer score from -1 through 4; out-of-range scores clamp to the nearest
+ * anchor so extra signals cannot invent an undocumented rating.
+ */
+export const HEURISTIC_SCORE_MIN = -1;
+export const HEURISTIC_SCORE_MAX = 4;
+
+/**
+ * Heuristic score anchors indexed from HEURISTIC_SCORE_MIN. Score -1 is the
+ * trivial bottom level (500), score 0 is the neutral baseline (700), and
+ * score 4 is the highest score the heuristic may award (2000).
  */
 export const RATING_BY_HEURISTIC_SCORE: readonly number[] = Object.freeze([
-  500, 800, 1300, 1800, 2200,
+  500, 700, 1000, 1300, 1600, 2000,
 ]);
 
 /** Strong easy labels set this rating. */
 export const EASY_LABEL_RATING = 600;
 /** Strong hard labels set this rating and win when easy labels are also present. */
 export const HARD_LABEL_RATING = 2000;
-
-/** An AI rating may move at most this far from the heuristic baseline. */
-export const AI_RATING_MAX_DELTA = 400;
 
 /**
  * Strong label signals, stored as lowercase display names. Labels are trimmed,
@@ -75,6 +86,43 @@ export const DIFFICULTY_LABEL_SIGNALS: Readonly<Record<"easy" | "hard", readonly
   easy: ["beginner", "good first issue", "easy", "starter"],
   hard: ["hard", "complex", "architecture", "security", "performance"],
 };
+
+/**
+ * Docs labels only influence the heuristic path. A strong easy or hard label
+ * still decides the rating using the unchanged precedence rules.
+ */
+export const DIFFICULTY_DOCS_LABELS: readonly string[] = Object.freeze(["docs", "documentation"]);
+
+/** Enhancement-style labels add one heuristic point; they never set source "label". */
+export const DIFFICULTY_FEATURE_LABELS: readonly string[] = Object.freeze([
+  "enhancement",
+  "feature",
+  "feature request",
+]);
+
+/**
+ * Title terms that signal a trivial change. Each term matches at a word
+ * boundary, case-insensitively, plus its plain plural and -ed forms only
+ * (for example link, links, linked, but never linking or hyperlink).
+ */
+export const DIFFICULTY_TRIVIAL_TITLE_KEYWORDS: readonly string[] = Object.freeze([
+  "typo",
+  "spelling",
+  "readme",
+  "docs",
+  "documentation",
+  "comment",
+  "rename",
+  "bump",
+  "link",
+  "grammar",
+]);
+
+/** Additive score for a trivial title keyword or docs label. */
+export const DIFFICULTY_TRIVIAL_WEIGHT = -1;
+
+/** Additive score for each enhancement/feature label family hit (one point total). */
+export const DIFFICULTY_FEATURE_LABEL_WEIGHT = 1;
 
 /** At or above this many comments an issue is treated as more complex. */
 export const DIFFICULTY_COMMENTS_THRESHOLD = 10;
@@ -88,8 +136,22 @@ export const DIFFICULTY_AGE_WEIGHT = 1;
 
 /** Bodies shorter than this many characters are considered vague. */
 export const DIFFICULTY_VAGUE_BODY_MAX_LENGTH = 100;
-/** Score added for a vague (short) body. */
+/** Score added for a vague (short) body. Suppressed when the trivial signal fires. */
 export const DIFFICULTY_VAGUE_BODY_WEIGHT = 1;
+
+/** At or above this length an issue body is considered detailed. */
+export const DIFFICULTY_LONG_BODY_MIN_LENGTH = 1500;
+/** Score added when the body reaches the detailed length threshold. */
+export const DIFFICULTY_LONG_BODY_WEIGHT = 1;
+
+/** At least this many complete fenced code blocks signal a more involved issue. */
+export const DIFFICULTY_CODE_BLOCK_MIN_COUNT = 2;
+/** Minimum marker length for a Markdown code fence (``` or ~~~). */
+export const DIFFICULTY_CODE_FENCE_MIN_LENGTH = 3;
+/** Stack-trace frame lines needed before a body counts as a stack trace. */
+export const DIFFICULTY_STACK_TRACE_MIN_FRAMES = 2;
+/** Score added for a stack trace or enough complete fenced code blocks. */
+export const DIFFICULTY_TRACE_OR_CODE_WEIGHT = 1;
 
 /** At or above this many mentioned files the scope is considered broad. */
 export const DIFFICULTY_MANY_FILES_THRESHOLD = 3;

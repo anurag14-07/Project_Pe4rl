@@ -138,17 +138,19 @@ erDiagram
         int number
         text title
         text body_excerpt
+        int mentioned_files_count
         issue_state state
         text_array labels
         int comments_count
         citext author_login
         timestamptz github_created_at
         timestamptz github_updated_at
-        issue_difficulty difficulty
-        difficulty_source difficulty_source
         int rating
         issue_rating_source rating_source
         jsonb rating_reasons
+        text rating_model
+        text rating_prompt_version
+        text rating_input_hash
         int points
         timestamptz last_synced_at
         timestamptz created_at
@@ -159,12 +161,19 @@ erDiagram
         uuid id PK
         uuid user_id FK
         uuid issue_id FK
-        issue_difficulty difficulty_at_claim
+        issue_difficulty difficulty_at_claim "nullable (legacy only)"
         int rating_at_claim
         int points_at_claim
         timestamptz claimed_at
         claim_status status
         text resolved_pr_node_id
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    ai_daily_usage {
+        date day PK
+        int calls
         timestamptz created_at
         timestamptz updated_at
     }
@@ -263,10 +272,11 @@ Materialized views (not shown as entities; derived read models over `point_event
   have `updated_at`; the `set_updated_at()` trigger (migration 0001) overwrites it on
   every UPDATE for: `users`, `accounts`, `sessions`, `repos`, `repo_maintainers`,
   `repo_snapshots`, `issues`, `claims`, `submissions`, `decorations`, `job_runs`,
-  `http_cache`. `verification_tokens`, `point_events`, `user_decorations` and
-  `audit_log` are insert-only/immutable and have no `updated_at`.
+  `http_cache`, `ai_daily_usage`. `verification_tokens`, `point_events`,
+  `user_decorations` and `audit_log` are insert-only/immutable and have no
+  `updated_at`.
 - Enums: `user_role`, `maintainer_source`, `repo_status`, `issue_state`,
-  `issue_difficulty` (derived tier: `easy | medium | hard`), `difficulty_source`,
+  `issue_difficulty` (legacy claims only: `easy | medium | hard`),
   `issue_rating_source` (`heuristic | label | manual | ai | calibrated`; `calibrated`
   reserved), `claim_status`, `point_reason`,
   `submission_status`, `decoration_rarity` (`common | rare | epic | legendary`),
@@ -317,18 +327,18 @@ Materialized views (not shown as entities; derived read models over `point_event
 - `github_id` and `node_id` unique globally; `(repo_id, number)` unique so an issue number
   is unique only within its repository.
 - Checks: `number > 0`, `comments_count >= 0`, `points >= 0`.
-- `rating` is an integer from `100` to `3000` in steps of `100`
+- `rating` is an integer from `500` to `2500` in steps of `10`
   (`issues_rating_range_check`); `rating_source` defaults to `heuristic`;
   `rating_reasons` is a JSONB array (`issues_rating_reasons_array_check`,
   default `'[]'`).
 - `points` is derived from the rating: `issues_points_rating_check` enforces
-  `points = rating / 10` (integer division; accurate because ratings step by 100).
-- `difficulty` and `difficulty_source` remain stored for filters and legacy
-  compatibility; `difficulty` is derived from the rating band in core
-  (`easy` 100–800, `medium` 900–1600, `hard` 1700–3000).
+  `points = rating / 10` (integer division; accurate because ratings step by 10).
+- AI provenance columns `rating_model`, `rating_prompt_version` and
+  `rating_input_hash` are either all `NULL` or all non-`NULL` with a non-empty
+  hash (`issues_rating_ai_metadata_check`). `mentioned_files_count` is nullable
+  (`NULL OR >= 0`), counted from the full raw body before truncation.
 - `github_created_at` and `github_updated_at` are required (freshness/ordering),
-  `state`, `difficulty`, `difficulty_source` and `rating_source` are enums,
-  `labels` defaults to `'{}'`.
+  `state` and `rating_source` are enums, `labels` defaults to `'{}'`.
 - `repo_id` cascades: deleting a repo removes its issues.
 
 ### `claims`
@@ -338,12 +348,14 @@ Materialized views (not shown as entities; derived read models over `point_event
 - **No** partial unique index for "one active claim per issue": several users may hold
   active claims on the same issue; the first merged PR closing the issue wins in
   application logic. See `docs/DECISIONS.md`.
-- `difficulty_at_claim`, `rating_at_claim` and `points_at_claim` are not references —
-  they are frozen copies taken at claim time, so later label/rating or points-policy
-  changes never alter an existing claim (AGENTS.md rule 3). `points_at_claim >= 0`
-  and `rating_at_claim` is 100–3000 in steps of 100
-  (`claims_rating_at_claim_check`). Legacy rows backfilled from the three-tier system
-  keep their historical frozen points (10/30/80) with `rating_at_claim` 600/1200/2000.
+- `difficulty_at_claim` (legacy, nullable for new claims), `rating_at_claim` and
+  `points_at_claim` are not references — they are frozen copies taken at claim
+  time, so later label/rating or points-policy changes never alter an existing
+  claim (AGENTS.md rule 3). `points_at_claim >= 0` and
+  `claims_rating_at_claim_check` accepts legacy ratings (100–3000 in steps of
+  100) or new ratings (500–2500 in steps of 10). Legacy rows backfilled from the
+  three-tier system keep their historical frozen points (10/30/80),
+  `difficulty_at_claim` and `rating_at_claim` 600/1200/2000.
 - Check `status <> 'merged' OR resolved_pr_node_id IS NOT NULL`: a merged claim must name
   the PR that resolved it.
 - Foreign keys `user_id` / `issue_id` use `ON DELETE RESTRICT` so a user or issue with
@@ -399,6 +411,8 @@ Materialized views (not shown as entities; derived read models over `point_event
   running job has none.
 - `http_cache`: `cache_key` PK; check that at least one validator (`etag`,
   `last_modified`, `body_hash`) is present.
+- `ai_daily_usage`: UTC-day PK `day`, non-negative `calls` integer counter
+  (`ai_daily_usage_calls_check`), `updated_at` maintained by `set_updated_at()`.
 - `audit_log`: immutable log (`id`, nullable `actor_id` with `ON DELETE SET NULL`,
   `action`, `target`, `meta`, `created_at`); index on `created_at DESC` for recent-first
   review pages.
@@ -414,8 +428,8 @@ Materialized views (not shown as entities; derived read models over `point_event
 | `repos_search_vector_gin_idx` | GIN `(search_vector)` | `listRepos({ search })` (`search_vector @@ websearch_to_tsquery('english', $1)`). |
 | `issues_github_updated_at_idx` | `(github_updated_at DESC NULLS LAST, id DESC NULLS LAST)` | `listIssues` default ordering `ORDER BY github_updated_at DESC NULLS LAST, id DESC NULLS LAST` and keyset cursor predicate. |
 | `issues_repo_state_idx` | `(repo_id, state)` | Repo detail issue lists filtered by repo (and optionally state). |
-| `issues_state_difficulty_idx` | `(state, difficulty)` | Open/easy-style issue filters across repos (derived difficulty tiers retained for filtering). |
 | `issues_state_rating_idx` | `(state, rating)` | Open/rating-range issue filters (`minRating`/`maxRating`) across repos. |
+| `issues_state_rating_id_idx` | `(state, rating, id)` | `sort=rating` keyset pagination (rating DESC, id DESC) across repos. |
 | `issues_labels_gin_idx` | GIN `(labels)` | `listIssues({ label })` (`labels @> ARRAY[$1]`). |
 | `claims_user_status_idx` | `(user_id, status)` | A user's active/merged claims (profile, claim checks). |
 | `claims_issue_id_idx` | `(issue_id)` | Claims for an issue (verification/winner resolution). |
@@ -431,7 +445,8 @@ Materialized views (not shown as entities; derived read models over `point_event
 | `audit_log_created_at_idx` | `(created_at DESC NULLS LAST)` | Recent audit pages. |
 
 Keyset pagination: cursor payloads embed the last row's sort key. Catalog cursors are
-`(trending_score, id)`, issue cursors `(github_updated_at, id)`, and leaderboard cursors
+`(trending_score, id)`, issue cursors `(github_updated_at, id)` or `(rating, id)` for
+`sort=rating`, and leaderboard cursors
 `(total_points, user_id ascending tiebreak)`. The `id` / `user_id` tiebreaker makes order
 total and prevents skipped or duplicated rows when scores/timestamps tie or when new rows
 arrive mid-pagination (covered by integration tests). Cursor values are base64url JSON

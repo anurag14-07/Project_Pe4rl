@@ -15,6 +15,8 @@
     "worker:run-job": "pnpm --filter @osquest/worker worker:run-job",
     "worker:add-repo": "pnpm --filter @osquest/worker worker:add-repo",
     "worker:list-candidates": "pnpm --filter @osquest/worker worker:list-candidates",
+    "worker:rerate": "pnpm --filter @osquest/worker worker:rerate",
+    "worker:rate-ai": "pnpm --filter @osquest/worker worker:rate-ai",
     "db:generate": "pnpm --filter @osquest/db db:generate",
     "db:migrate": "pnpm --filter @osquest/db db:migrate",
     "db:seed": "pnpm --filter @osquest/db db:seed:dev",

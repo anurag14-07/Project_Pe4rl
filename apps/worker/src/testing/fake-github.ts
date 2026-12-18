@@ -68,6 +68,7 @@ export function makeIssueFacts(overrides: Partial<IssueFacts> = {}): IssueFacts 
     number: 101,
     title: "Fake issue",
     bodyExcerpt: "x".repeat(120),
+    mentionedFilesCount: 0,
     state: "open",
     labels: ["good first issue"],
     commentsCount: 0,

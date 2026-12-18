@@ -1,7 +1,9 @@
+import { loadAiConfig } from "@osquest/config";
 import { workerEnv } from "@osquest/config/worker";
 import { createDb, type DatabaseHandle } from "@osquest/db";
 import { createGitHubClient } from "@osquest/github";
 import pino from "pino";
+import { createAiRuntime } from "../ai/runtime";
 import { DbETagStore } from "../etag-db";
 import { type GitHubPort, RealGitHubAdapter } from "../github-port";
 import type { JobRunner } from "../runner";
@@ -37,6 +39,7 @@ export function createCliRuntime(githubOverride?: GitHubPort): CliRuntime {
     siteUrl: workerEnv.SITE_URL,
     revalidateSecret: workerEnv.REVALIDATE_SECRET,
     isDev: workerEnv.NODE_ENV !== "production",
+    ai: createAiRuntime(loadAiConfig()),
   });
   return {
     handle,

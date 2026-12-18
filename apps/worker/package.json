@@ -12,7 +12,9 @@
     "test": "vitest run",
     "worker:run-job": "tsx src/cli/run-job.ts",
     "worker:add-repo": "tsx src/cli/add-repo.ts",
-    "worker:list-candidates": "tsx src/cli/list-candidates.ts"
+    "worker:list-candidates": "tsx src/cli/list-candidates.ts",
+    "worker:rerate": "tsx src/cli/rerate.ts",
+    "worker:rate-ai": "tsx src/cli/rate-ai.ts"
   },
   "dependencies": {
     "@osquest/config": "workspace:*",

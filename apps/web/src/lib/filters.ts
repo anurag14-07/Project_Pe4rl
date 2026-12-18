@@ -1,4 +1,4 @@
-import { RATING_MAX, RATING_MIN, RATING_STEP } from "@osquest/core";
+import { RATING_RANGES, type RatingRangeKey } from "@osquest/core";
 import { z } from "zod";
 
 export const REPOS_PAGE_SIZE = 24;
@@ -26,19 +26,15 @@ const optionalText = (max: number) => z.string().trim().min(1).max(max).optional
 const optionalInt = (min: number, max: number) =>
   z.coerce.number().int().min(min).max(max).optional().catch(undefined);
 
-const optionalRating = () =>
-  z.coerce
-    .number()
-    .int()
-    .min(RATING_MIN)
-    .max(RATING_MAX)
-    .refine((value) => value % RATING_STEP === 0, {
-      message: `Rating must be a multiple of ${RATING_STEP}`,
-    })
-    .optional()
-    .catch(undefined);
-
 const optionalCursor = z.string().trim().min(1).max(4096).optional().catch(undefined);
+
+const RATING_RANGE_KEYS = RATING_RANGES.map((range) => range.key) as [
+  RatingRangeKey,
+  ...RatingRangeKey[],
+];
+const ratingRangeSchema = z.enum(RATING_RANGE_KEYS);
+
+const sortSchema = z.enum(["updated", "newest", "discussed", "rating"]);
 
 export const repoCatalogParamsSchema = z.object({
   q: optionalText(200),
@@ -57,41 +53,40 @@ export const repoCatalogParamsSchema = z.object({
 });
 export type RepoCatalogParams = z.infer<typeof repoCatalogParamsSchema>;
 
-export const issuesExplorerParamsSchema = z
-  .object({
-    difficulty: z.enum(["easy", "medium", "hard"]).optional().catch(undefined),
-    language: optionalText(100),
-    label: optionalText(100),
-    minRating: optionalRating(),
-    maxRating: optionalRating(),
-    cursor: optionalCursor,
-  })
-  .refine(
-    (value) =>
-      value.minRating === undefined ||
-      value.maxRating === undefined ||
-      value.minRating <= value.maxRating,
-    { message: "minRating must be <= maxRating" },
-  );
+export const issuesExplorerParamsSchema = z.object({
+  rating: ratingRangeSchema.optional().catch(undefined),
+  language: optionalText(100),
+  label: optionalText(100),
+  sort: sortSchema.catch("updated").default("updated"),
+  cursor: optionalCursor,
+});
 export type IssuesExplorerParams = z.infer<typeof issuesExplorerParamsSchema>;
 
 export const repoIssuesParamsSchema = z.object({
-  difficulty: z.enum(["easy", "medium", "hard"]).optional().catch(undefined),
+  rating: ratingRangeSchema.optional().catch(undefined),
   label: optionalText(100),
-  sort: z.enum(["updated", "newest", "discussed"]).catch("updated").default("updated"),
+  sort: sortSchema.catch("updated").default("updated"),
   cursor: optionalCursor,
 });
 export type RepoIssuesParams = z.infer<typeof repoIssuesParamsSchema>;
+
+/** Maps a URL rating-band key to the inclusive DB bounds; empty when no band is selected. */
+export function ratingRangeBounds(key: RatingRangeKey | undefined): {
+  readonly minRating?: number;
+  readonly maxRating?: number;
+} {
+  if (key === undefined) return {};
+  const range = RATING_RANGES.find((candidate) => candidate.key === key);
+  if (range === undefined) return {};
+  return { minRating: range.min, maxRating: range.max };
+}
 
 export function parseRepoCatalogParams(input: SearchParamsInput): RepoCatalogParams {
   return repoCatalogParamsSchema.parse(recordOf(input));
 }
 
 export function parseIssuesExplorerParams(input: SearchParamsInput): IssuesExplorerParams {
-  const parsed = issuesExplorerParamsSchema.safeParse(recordOf(input));
-  if (parsed.success) return parsed.data;
-  // e.g. minRating > maxRating: drop the filters rather than failing the page.
-  return { difficulty: undefined, language: undefined, label: undefined, cursor: undefined };
+  return issuesExplorerParamsSchema.parse(recordOf(input));
 }
 
 export function parseRepoIssuesParams(input: SearchParamsInput): RepoIssuesParams {

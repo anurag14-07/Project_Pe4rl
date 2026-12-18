@@ -1,0 +1,2 @@
+ALTER TABLE "issues" ADD COLUMN "mentioned_files_count" integer;--> statement-breakpoint
+ALTER TABLE "issues" ADD CONSTRAINT "issues_mentioned_files_count_check" CHECK ("issues"."mentioned_files_count" IS NULL OR "issues"."mentioned_files_count" >= 0);

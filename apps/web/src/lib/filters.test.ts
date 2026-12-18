@@ -4,6 +4,7 @@ import {
   parseIssuesExplorerParams,
   parseRepoCatalogParams,
   parseRepoIssuesParams,
+  ratingRangeBounds,
 } from "./filters";
 
 describe("repo catalog params", () => {
@@ -30,35 +31,55 @@ describe("repo catalog params", () => {
   });
 });
 
+describe("rating band ranges", () => {
+  it("maps each URL band to inclusive min/max bounds", () => {
+    expect(ratingRangeBounds("500-700")).toEqual({ minRating: 500, maxRating: 700 });
+    expect(ratingRangeBounds("701-1000")).toEqual({ minRating: 701, maxRating: 1000 });
+    expect(ratingRangeBounds("1001-1300")).toEqual({ minRating: 1001, maxRating: 1300 });
+    expect(ratingRangeBounds("1301-1600")).toEqual({ minRating: 1301, maxRating: 1600 });
+    expect(ratingRangeBounds("1601-2000")).toEqual({ minRating: 1601, maxRating: 2000 });
+    expect(ratingRangeBounds("2001-2500")).toEqual({ minRating: 2001, maxRating: 2500 });
+    expect(ratingRangeBounds(undefined)).toEqual({});
+  });
+});
+
 describe("issues explorer params", () => {
-  it("parses difficulty and rating filters", () => {
+  it("parses rating band, language, label and sort", () => {
     expect(
-      parseIssuesExplorerParams({ difficulty: "easy", minRating: "100", maxRating: "800" }),
-    ).toMatchObject({ difficulty: "easy", minRating: 100, maxRating: 800 });
+      parseIssuesExplorerParams({
+        rating: "1001-1300",
+        language: "TypeScript",
+        label: "bug",
+        sort: "rating",
+      }),
+    ).toMatchObject({
+      rating: "1001-1300",
+      language: "TypeScript",
+      label: "bug",
+      sort: "rating",
+    });
   });
 
-  it("parses rating ranges, validates bounds/step, and drops inverted ranges", () => {
-    expect(parseIssuesExplorerParams({ minRating: "100", maxRating: "3000" })).toMatchObject({
-      minRating: 100,
-      maxRating: 3000,
-    });
-    expect(parseIssuesExplorerParams({ minRating: "650" })).toMatchObject({
-      minRating: undefined,
-    });
-    expect(parseIssuesExplorerParams({ minRating: "50", maxRating: "3100" })).toMatchObject({
-      minRating: undefined,
-      maxRating: undefined,
-    });
-    const inverted = parseIssuesExplorerParams({ minRating: "800", maxRating: "100" });
-    expect(inverted.minRating).toBeUndefined();
-    expect(inverted.maxRating).toBeUndefined();
+  it("drops invalid legacy difficulty and rating values and defaults sort", () => {
+    const params = parseIssuesExplorerParams({ difficulty: "easy", rating: "easy", sort: "bogus" });
+    expect(params.rating).toBeUndefined();
+    expect(params.sort).toBe("updated");
+    expect("difficulty" in params).toBe(false);
   });
 });
 
 describe("repo issues params", () => {
-  it("defaults sort to updated", () => {
-    expect(parseRepoIssuesParams({ difficulty: "easy" }).sort).toBe("updated");
+  it("parses rating band and defaults sort to updated", () => {
+    expect(parseRepoIssuesParams({ rating: "500-700" })).toMatchObject({
+      rating: "500-700",
+      sort: "updated",
+    });
     expect(parseRepoIssuesParams({ sort: "discussed" }).sort).toBe("discussed");
+    expect(parseRepoIssuesParams({ sort: "rating" }).sort).toBe("rating");
+    expect(parseRepoIssuesParams({ rating: "easy", sort: "nope" })).toMatchObject({
+      rating: undefined,
+      sort: "updated",
+    });
   });
 });
 

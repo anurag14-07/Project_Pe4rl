@@ -37,6 +37,8 @@ export interface IssueFacts {
   readonly number: number;
   readonly title: string;
   readonly bodyExcerpt: string | null;
+  /** Distinct path-like references counted from the full body before truncation. */
+  readonly mentionedFilesCount: number;
   readonly state: "open" | "closed";
   readonly labels: readonly string[];
   readonly commentsCount: number;

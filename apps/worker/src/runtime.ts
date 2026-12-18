@@ -2,6 +2,7 @@ import type { Database } from "@osquest/db";
 import type { Pool } from "pg";
 import type { PgBoss } from "pg-boss";
 import type { Logger } from "pino";
+import type { AiRuntime } from "./ai/runtime";
 import type { RuntimeParts } from "./context";
 import type { GitHubPort } from "./github-port";
 import { JOB_HANDLERS } from "./jobs/index";
@@ -20,6 +21,7 @@ export interface RuntimeOptions {
   readonly siteUrl: string;
   readonly revalidateSecret: string;
   readonly isDev: boolean;
+  readonly ai?: AiRuntime | null;
 }
 
 function deferredSingletonKey(name: JobName, data: unknown): string {
@@ -50,6 +52,7 @@ export function createRuntime(options: RuntimeOptions): {
     siteUrl: options.siteUrl,
     revalidateSecret: options.revalidateSecret,
     isDev: options.isDev,
+    ai: options.ai ?? null,
     enqueue: async (name, data, enqueueOptions) => {
       if (boss !== null) {
         return boss.send(name, data, {

@@ -5,5 +5,7 @@ export default defineConfig({
     name: "@osquest/worker",
     environment: "node",
     include: ["src/**/*.test.ts"],
+    // Integration tests share one test database; run files one at a time.
+    fileParallelism: false,
   },
 });

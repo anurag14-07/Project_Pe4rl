@@ -310,6 +310,7 @@ describe("listOpenIssues", () => {
       expect(result.value[0]?.labels).toEqual(["good first issue", "enhancement"]);
       expect(result.value[1]?.authorLogin).toBeNull();
       expect(result.value[1]?.bodyExcerpt).toBeNull();
+      expect(result.value[1]?.mentionedFilesCount).toBe(0);
       expect(result.value[0]?.githubId).toBe(9001n);
     }
     expect(ctx.calls).toHaveLength(3);
@@ -339,7 +340,7 @@ describe("listOpenIssues", () => {
     expect(ctx.calls).toHaveLength(0);
   });
 
-  it("truncates long issue bodies to the excerpt limit", () => {
+  it("truncates long issue bodies to the excerpt limit after counting mentioned files", () => {
     expect(truncateBody(null)).toBeNull();
     const long = "x".repeat(2_100);
     expect(truncateBody(long)?.length).toBe(2_000);
@@ -348,7 +349,7 @@ describe("listOpenIssues", () => {
       node_id: "I_1",
       number: 1,
       title: "Title",
-      body: long,
+      body: `${long}\nSee src/after-the-excerpt.ts`,
       state: "open",
       labels: [],
       comments: 0,
@@ -357,6 +358,8 @@ describe("listOpenIssues", () => {
       updated_at: new Date(0),
     });
     expect(issue.bodyExcerpt?.length).toBe(2_000);
+    expect(issue.bodyExcerpt).not.toContain("after-the-excerpt");
+    expect(issue.mentionedFilesCount).toBe(1);
   });
 });
 

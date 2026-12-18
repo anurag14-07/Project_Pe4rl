@@ -287,23 +287,23 @@ export interface IssueUpsertRow {
   readonly number: number;
   readonly title: string;
   readonly bodyExcerpt: string | null;
+  readonly mentionedFilesCount: number;
   readonly labels: readonly string[];
   readonly commentsCount: number;
   readonly authorLogin: string | null;
   readonly githubCreatedAt: Date;
   readonly githubUpdatedAt: Date;
-  readonly difficulty: "easy" | "medium" | "hard";
-  readonly difficultySource: "heuristic" | "label" | "manual";
   readonly rating: number;
-  readonly ratingSource: "heuristic" | "label" | "manual" | "ai" | "calibrated";
+  readonly ratingSource: "heuristic" | "label" | "manual";
   readonly ratingReasons: readonly string[];
   readonly points: number;
 }
 
 /**
  * Upserts issues and (only when `complete`) closes open rows absent from the
- * fetched set. Manual difficulty or manual rating preserves the stored rating,
- * derived difficulty, source, reasons and points on conflict.
+ * fetched set. Manual, calibrated and AI ratings preserve the stored rating,
+ * source, reasons, AI metadata and points on conflict; only heuristic/label
+ * rows are refreshed from the fresh classification.
  */
 export async function upsertIssuesAndClose(
   pool: Pool,
@@ -318,28 +318,26 @@ export async function upsertIssuesAndClose(
     for (const row of rows) {
       await client.query(
         `INSERT INTO issues (
-           github_id, node_id, repo_id, number, title, body_excerpt, state, labels,
-           comments_count, author_login, github_created_at, github_updated_at,
-           difficulty, difficulty_source, rating, rating_source, rating_reasons,
-           points, last_synced_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,'open',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17,$18)
+           github_id, node_id, repo_id, number, title, body_excerpt, mentioned_files_count,
+           state, labels, comments_count, author_login, github_created_at, github_updated_at,
+           rating, rating_source, rating_reasons, points, last_synced_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,'open',$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17)
          ON CONFLICT (github_id) DO UPDATE SET
            node_id = EXCLUDED.node_id,
            repo_id = EXCLUDED.repo_id,
            number = EXCLUDED.number,
            title = EXCLUDED.title,
            body_excerpt = EXCLUDED.body_excerpt,
+           mentioned_files_count = EXCLUDED.mentioned_files_count,
            state = 'open',
            labels = EXCLUDED.labels,
            comments_count = EXCLUDED.comments_count,
            author_login = EXCLUDED.author_login,
            github_updated_at = EXCLUDED.github_updated_at,
-           difficulty = CASE WHEN issues.difficulty_source = 'manual' OR issues.rating_source = 'manual' THEN issues.difficulty ELSE EXCLUDED.difficulty END,
-           difficulty_source = CASE WHEN issues.difficulty_source = 'manual' OR issues.rating_source = 'manual' THEN issues.difficulty_source ELSE EXCLUDED.difficulty_source END,
-           rating = CASE WHEN issues.difficulty_source = 'manual' OR issues.rating_source = 'manual' THEN issues.rating ELSE EXCLUDED.rating END,
-           rating_source = CASE WHEN issues.difficulty_source = 'manual' OR issues.rating_source = 'manual' THEN issues.rating_source ELSE EXCLUDED.rating_source END,
-           rating_reasons = CASE WHEN issues.difficulty_source = 'manual' OR issues.rating_source = 'manual' THEN issues.rating_reasons ELSE EXCLUDED.rating_reasons END,
-           points = CASE WHEN issues.difficulty_source = 'manual' OR issues.rating_source = 'manual' THEN issues.points ELSE EXCLUDED.points END,
+           rating = CASE WHEN issues.rating_source IN ('manual', 'calibrated', 'ai') THEN issues.rating ELSE EXCLUDED.rating END,
+           rating_source = CASE WHEN issues.rating_source IN ('manual', 'calibrated', 'ai') THEN issues.rating_source ELSE EXCLUDED.rating_source END,
+           rating_reasons = CASE WHEN issues.rating_source IN ('manual', 'calibrated', 'ai') THEN issues.rating_reasons ELSE EXCLUDED.rating_reasons END,
+           points = CASE WHEN issues.rating_source IN ('manual', 'calibrated', 'ai') THEN issues.points ELSE EXCLUDED.points END,
            last_synced_at = EXCLUDED.last_synced_at`,
         [
           row.githubId.toString(),
@@ -348,13 +346,12 @@ export async function upsertIssuesAndClose(
           row.number,
           row.title,
           row.bodyExcerpt,
+          row.mentionedFilesCount,
           [...row.labels],
           row.commentsCount,
           row.authorLogin,
           row.githubCreatedAt,
           row.githubUpdatedAt,
-          row.difficulty,
-          row.difficultySource,
           row.rating,
           row.ratingSource,
           JSON.stringify(row.ratingReasons),
@@ -529,9 +526,12 @@ export async function finishJobRun(
   );
 }
 
-export async function lastSuccessfulRuns(
-  pool: Pool,
-): Promise<Array<{ readonly name: string; readonly finishedAt: Date | null }>> {
+export interface LastSuccessfulRun {
+  readonly name: string;
+  readonly finishedAt: Date | null;
+}
+
+export async function lastSuccessfulRuns(pool: Pool): Promise<LastSuccessfulRun[]> {
   const result = await pool.query(
     `SELECT name, MAX(finished_at) AS finished_at FROM job_runs
      WHERE status = 'succeeded' GROUP BY name ORDER BY name`,
@@ -540,4 +540,306 @@ export async function lastSuccessfulRuns(
     name: row.name,
     finishedAt: row.finished_at,
   }));
+}
+
+const rerateCandidateRowSchema = z.object({
+  id: z.string().uuid(),
+  repo_id: z.string().uuid(),
+  title: z.string(),
+  body_excerpt: z.string().nullable(),
+  mentioned_files_count: z.number().int().nullable(),
+  labels: z.array(z.string()),
+  comments_count: z.number().int(),
+  github_created_at: z.date(),
+  repo_language: z.string().nullable(),
+});
+
+export interface RerateCandidate {
+  readonly id: string;
+  readonly repoId: string;
+  readonly title: string;
+  readonly bodyExcerpt: string | null;
+  readonly mentionedFilesCount: number | null;
+  readonly labels: readonly string[];
+  readonly commentsCount: number;
+  readonly githubCreatedAt: Date;
+  readonly repoLanguage: string | null;
+}
+
+/**
+ * Keyset batch of heuristic/label-rated issues. Rows with ai/calibrated/manual
+ * rating sources are never selected.
+ */
+export async function listRerateBatch(
+  pool: Pool,
+  afterId: string | null,
+  limit: number,
+): Promise<RerateCandidate[]> {
+  const result = await pool.query(
+    `SELECT i.id, i.repo_id, i.title, i.body_excerpt, i.mentioned_files_count, i.labels,
+            i.comments_count, i.github_created_at, r.primary_language AS repo_language
+     FROM issues i
+     JOIN repos r ON r.id = i.repo_id
+     WHERE ($1::uuid IS NULL OR i.id > $1::uuid)
+       AND i.rating_source IN ('heuristic', 'label')
+     ORDER BY i.id ASC
+     LIMIT $2`,
+    [afterId, limit],
+  );
+  return (result.rows as unknown[]).map((row) => {
+    const parsed = rerateCandidateRowSchema.parse(row);
+    return {
+      id: parsed.id,
+      repoId: parsed.repo_id,
+      title: parsed.title,
+      bodyExcerpt: parsed.body_excerpt,
+      mentionedFilesCount: parsed.mentioned_files_count,
+      labels: parsed.labels,
+      commentsCount: parsed.comments_count,
+      githubCreatedAt: parsed.github_created_at,
+      repoLanguage: parsed.repo_language,
+    };
+  });
+}
+
+export interface RerateUpdate {
+  readonly id: string;
+  readonly rating: number;
+  readonly ratingSource: "heuristic" | "label";
+  readonly ratingReasons: readonly string[];
+  readonly points: number;
+}
+
+/**
+ * Applies a re-rating only if the row is still heuristic/label and only when a
+ * field actually changes. Returns true when the row was updated. Never touches
+ * claims.
+ */
+export async function updateReratedIssue(pool: Pool, update: RerateUpdate): Promise<boolean> {
+  const result = await pool.query(
+    `UPDATE issues
+     SET rating = $2,
+         rating_source = $3::issue_rating_source,
+         rating_reasons = $4::jsonb,
+         points = $5
+     WHERE id = $1
+       AND rating_source IN ('heuristic', 'label')
+       AND (rating IS DISTINCT FROM $2
+            OR rating_source IS DISTINCT FROM $3::issue_rating_source
+            OR rating_reasons IS DISTINCT FROM $4::jsonb
+            OR points IS DISTINCT FROM $5)`,
+    [
+      update.id,
+      update.rating,
+      update.ratingSource,
+      JSON.stringify(update.ratingReasons),
+      update.points,
+    ],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
+const aiRateCandidateRowSchema = z.object({
+  id: z.string().uuid(),
+  repo_id: z.string().uuid(),
+  title: z.string(),
+  body_excerpt: z.string().nullable(),
+  labels: z.array(z.string()),
+  comments_count: z.number().int(),
+  mentioned_files_count: z.number().int().nullable(),
+  github_created_at: z.date(),
+  rating_source: z.enum(["heuristic", "label", "ai"]),
+  rating_model: z.string().nullable(),
+  rating_prompt_version: z.string().nullable(),
+  rating_input_hash: z.string().nullable(),
+  repo_full_name: z.string(),
+  repo_language: z.string().nullable(),
+  repo_description: z.string().nullable(),
+});
+
+export interface AiRateCandidate {
+  readonly id: string;
+  readonly repoId: string;
+  readonly title: string;
+  readonly bodyExcerpt: string | null;
+  readonly labels: readonly string[];
+  readonly commentsCount: number;
+  readonly mentionedFilesCount: number | null;
+  readonly githubCreatedAt: Date;
+  readonly ratingSource: "heuristic" | "label" | "ai";
+  readonly ratingModel: string | null;
+  readonly ratingPromptVersion: string | null;
+  readonly ratingInputHash: string | null;
+  readonly repoFullName: string;
+  readonly repoLanguage: string | null;
+  readonly repoDescription: string | null;
+}
+
+/**
+ * Keyset batch of issues that may be AI-rated: only issues of listed repos and
+ * never manual or calibrated ratings. Matching AI rows are filtered by the
+ * caller using the input hash/model/prompt version.
+ */
+export async function listAiRateCandidates(
+  pool: Pool,
+  afterId: string | null,
+  repoId: string | null,
+  limit: number,
+): Promise<AiRateCandidate[]> {
+  const result = await pool.query(
+    `SELECT i.id, i.repo_id, i.title, i.body_excerpt, i.labels, i.comments_count,
+            i.mentioned_files_count, i.github_created_at,
+            i.rating_source::text AS rating_source, i.rating_model,
+            i.rating_prompt_version, i.rating_input_hash,
+            r.full_name AS repo_full_name, r.primary_language AS repo_language,
+            r.description AS repo_description
+     FROM issues i
+     JOIN repos r ON r.id = i.repo_id
+     WHERE r.status = 'listed'
+       AND i.rating_source IN ('heuristic', 'label', 'ai')
+       AND ($1::uuid IS NULL OR i.id > $1::uuid)
+       AND ($2::uuid IS NULL OR i.repo_id = $2::uuid)
+     ORDER BY i.id ASC
+     LIMIT $3`,
+    [afterId, repoId, limit],
+  );
+  return (result.rows as unknown[]).map((row) => {
+    const parsed = aiRateCandidateRowSchema.parse(row);
+    return {
+      id: parsed.id,
+      repoId: parsed.repo_id,
+      title: parsed.title,
+      bodyExcerpt: parsed.body_excerpt,
+      labels: parsed.labels,
+      commentsCount: parsed.comments_count,
+      mentionedFilesCount: parsed.mentioned_files_count,
+      githubCreatedAt: parsed.github_created_at,
+      ratingSource: parsed.rating_source,
+      ratingModel: parsed.rating_model,
+      ratingPromptVersion: parsed.rating_prompt_version,
+      ratingInputHash: parsed.rating_input_hash,
+      repoFullName: parsed.repo_full_name,
+      repoLanguage: parsed.repo_language,
+      repoDescription: parsed.repo_description,
+    };
+  });
+}
+
+/**
+ * Atomically consumes one AI call from the UTC day's budget. Returns false
+ * when the day's limit is already reached. Every attempt counts.
+ */
+export async function consumeAiDailyBudget(
+  pool: Pool,
+  day: string,
+  limit: number,
+): Promise<boolean> {
+  const result = await pool.query(
+    `INSERT INTO ai_daily_usage (day, calls) VALUES ($1::date, 1)
+     ON CONFLICT (day) DO UPDATE SET calls = ai_daily_usage.calls + 1
+     WHERE ai_daily_usage.calls < $2
+     RETURNING calls`,
+    [day, limit],
+  );
+  return result.rows.length > 0;
+}
+
+export interface AiRatedUpdate {
+  readonly id: string;
+  readonly rating: number;
+  readonly reason: string;
+  readonly ratingModel: string;
+  readonly ratingPromptVersion: string;
+  readonly ratingInputHash: string;
+  readonly points: number;
+}
+
+/**
+ * Stores an AI rating with its reason and provenance metadata. Guarded so
+ * manual/calibrated ratings are never overwritten and only listed repos are
+ * rated; returns true only when something changed.
+ */
+export async function updateAiRatedIssue(pool: Pool, update: AiRatedUpdate): Promise<boolean> {
+  const result = await pool.query(
+    `UPDATE issues i
+     SET rating = $2::integer,
+         rating_source = 'ai'::issue_rating_source,
+         rating_reasons = $3::jsonb,
+         rating_model = $4::text,
+         rating_prompt_version = $5::text,
+         rating_input_hash = $6::text,
+         points = $7::integer
+     FROM repos r
+     WHERE i.id = $1::uuid
+       AND r.id = i.repo_id
+       AND r.status = 'listed'
+       AND i.rating_source NOT IN ('manual', 'calibrated')
+       AND (i.rating IS DISTINCT FROM $2::integer
+            OR i.rating_source <> 'ai'::issue_rating_source
+            OR i.rating_reasons IS DISTINCT FROM $3::jsonb
+            OR i.rating_model IS DISTINCT FROM $4::text
+            OR i.rating_prompt_version IS DISTINCT FROM $5::text
+            OR i.rating_input_hash IS DISTINCT FROM $6::text
+            OR i.points IS DISTINCT FROM $7::integer)`,
+    [
+      update.id,
+      update.rating,
+      JSON.stringify([update.reason]),
+      update.ratingModel,
+      update.ratingPromptVersion,
+      update.ratingInputHash,
+      update.points,
+    ],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
+export interface FallbackRatingUpdate {
+  readonly id: string;
+  readonly rating: number;
+  readonly ratingSource: "label" | "heuristic";
+  readonly ratingReasons: readonly string[];
+  readonly points: number;
+}
+
+/**
+ * Applies a heuristic/label fallback and clears AI provenance. Used when AI
+ * rating fails or the daily budget is exhausted so the issue stays usable and
+ * gets picked up for another AI attempt later. Never touches manual/calibrated
+ * rows or rows outside listed repos.
+ */
+export async function updateFallbackRating(
+  pool: Pool,
+  update: FallbackRatingUpdate,
+): Promise<boolean> {
+  const result = await pool.query(
+    `UPDATE issues i
+     SET rating = $2::integer,
+         rating_source = $3::issue_rating_source,
+         rating_reasons = $4::jsonb,
+         rating_model = NULL,
+         rating_prompt_version = NULL,
+         rating_input_hash = NULL,
+         points = $5::integer
+     FROM repos r
+     WHERE i.id = $1::uuid
+       AND r.id = i.repo_id
+       AND r.status = 'listed'
+       AND i.rating_source NOT IN ('manual', 'calibrated')
+       AND (i.rating IS DISTINCT FROM $2::integer
+            OR i.rating_source IS DISTINCT FROM $3::issue_rating_source
+            OR i.rating_reasons IS DISTINCT FROM $4::jsonb
+            OR i.rating_model IS NOT NULL
+            OR i.rating_prompt_version IS NOT NULL
+            OR i.rating_input_hash IS NOT NULL
+            OR i.points IS DISTINCT FROM $5::integer)`,
+    [
+      update.id,
+      update.rating,
+      update.ratingSource,
+      JSON.stringify(update.ratingReasons),
+      update.points,
+    ],
+  );
+  return (result.rowCount ?? 0) > 0;
 }

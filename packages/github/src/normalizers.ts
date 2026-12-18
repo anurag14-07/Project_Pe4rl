@@ -1,3 +1,4 @@
+import { countMentionedFiles } from "./mentioned-files";
 import type {
   GqlIssue,
   GqlMergedPr,
@@ -63,12 +64,14 @@ function labelName(label: string | { readonly name: string }): string {
 }
 
 export function normalizeRestIssue(raw: RestIssue): IssueFacts {
+  const mentionedFilesCount = countMentionedFiles(raw.body);
   return {
     githubId: raw.id,
     nodeId: raw.node_id,
     number: raw.number,
     title: raw.title,
     bodyExcerpt: truncateBody(raw.body),
+    mentionedFilesCount,
     state: raw.state,
     labels: raw.labels.map(labelName),
     commentsCount: raw.comments,
@@ -123,12 +126,14 @@ export function normalizeGraphqlLanguages(raw: GqlRepoOverviewRepository): RepoL
 }
 
 export function normalizeGraphqlIssue(raw: GqlIssue): IssueFacts {
+  const mentionedFilesCount = countMentionedFiles(raw.body);
   return {
     githubId: raw.fullDatabaseId,
     nodeId: raw.id,
     number: raw.number,
     title: raw.title,
     bodyExcerpt: truncateBody(raw.body),
+    mentionedFilesCount,
     state: raw.state === "OPEN" ? "open" : "closed",
     labels: raw.labels.nodes
       .filter((node): node is NonNullable<typeof node> => node !== null)

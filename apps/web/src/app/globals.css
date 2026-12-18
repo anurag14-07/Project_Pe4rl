@@ -1,7 +1,7 @@
 /*
  * OSQuest visual direction (Part 06):
  * Dark by default, light via toggle or system preference. Calm surfaces, one
- * emerald accent; saturated colour is reserved for difficulty/points chips.
+ * emerald accent; saturated colour is reserved for rating and points chips.
  * System sans for prose; monospace only for labels, numbers and code.
  * No gradients, no stock-template chrome.
  */
@@ -17,12 +17,6 @@
   --accent: #3ecf8e;
   --accent-fg: #06130c;
   --focus: #3ecf8e;
-  --chip-easy-bg: #123528;
-  --chip-easy-fg: #6fe3ae;
-  --chip-medium-bg: #3a2f10;
-  --chip-medium-fg: #f2c94c;
-  --chip-hard-bg: #3d1a22;
-  --chip-hard-fg: #ff8fa3;
 }
 
 :root[data-theme="light"] {
@@ -36,12 +30,6 @@
   --accent: #0b7a55;
   --accent-fg: #ffffff;
   --focus: #0b7a55;
-  --chip-easy-bg: #dcf3e7;
-  --chip-easy-fg: #075c3d;
-  --chip-medium-bg: #fdf0cd;
-  --chip-medium-fg: #7a5b00;
-  --chip-hard-bg: #fde3e8;
-  --chip-hard-fg: #9c1f36;
 }
 
 @media (prefers-color-scheme: light) {
@@ -56,12 +44,6 @@
     --accent: #0b7a55;
     --accent-fg: #ffffff;
     --focus: #0b7a55;
-    --chip-easy-bg: #dcf3e7;
-    --chip-easy-fg: #075c3d;
-    --chip-medium-bg: #fdf0cd;
-    --chip-medium-fg: #7a5b00;
-    --chip-hard-bg: #fde3e8;
-    --chip-hard-fg: #9c1f36;
   }
 }
 
@@ -329,24 +311,6 @@ h2 {
   color: var(--fg);
 }
 
-.chip-easy {
-  background: var(--chip-easy-bg);
-  color: var(--chip-easy-fg);
-  border-color: transparent;
-}
-
-.chip-medium {
-  background: var(--chip-medium-bg);
-  color: var(--chip-medium-fg);
-  border-color: transparent;
-}
-
-.chip-hard {
-  background: var(--chip-hard-bg);
-  color: var(--chip-hard-fg);
-  border-color: transparent;
-}
-
 .chip-label {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-weight: 500;
@@ -611,7 +575,7 @@ h2 {
 }
 
 .notice-points {
-  border-left-color: var(--chip-hard-fg);
+  border-left-color: #d97706;
 }
 
 .empty-state {

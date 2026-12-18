@@ -1,5 +1,15 @@
 import { sql } from "drizzle-orm";
-import { check, index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import {
+  check,
+  date,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { jobStatusEnum } from "./enums";
 import { users } from "./users";
 
@@ -48,6 +58,17 @@ export const httpCache = pgTable(
       sql`${table.etag} IS NOT NULL OR ${table.lastModified} IS NOT NULL OR ${table.bodyHash} IS NOT NULL`,
     ),
   ],
+);
+
+export const aiDailyUsage = pgTable(
+  "ai_daily_usage",
+  {
+    day: date("day", { mode: "string" }).primaryKey(),
+    calls: integer("calls").notNull().default(0),
+    createdAt: timestamptz("created_at"),
+    updatedAt: timestamptz("updated_at"),
+  },
+  (table) => [check("ai_daily_usage_calls_check", sql`${table.calls} >= 0`)],
 );
 
 export const auditLog = pgTable(

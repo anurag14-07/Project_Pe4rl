@@ -38,10 +38,7 @@ export function IssueRow({ issue, showRepo = false, pointsEligible = true }: Iss
         <ul className="labels" aria-label="Labels">
           <li className="rating-chip-item">
             <details className="rating-disclosure">
-              <summary
-                className={`chip chip-${issue.difficulty} rating-chip`}
-                aria-describedby={reasonsId}
-              >
+              <summary className="chip rating-chip" aria-describedby={reasonsId}>
                 {issue.rating} rating · {issue.points} pts
                 <span className="rating-chip-hint" aria-hidden="true">
                   {" "}

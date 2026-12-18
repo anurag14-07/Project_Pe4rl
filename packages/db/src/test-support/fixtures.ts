@@ -64,8 +64,6 @@ export async function createIssue(
       state: "open",
       githubCreatedAt: now,
       githubUpdatedAt: now,
-      difficulty: "medium",
-      difficultySource: "heuristic",
       rating: 1200,
       ratingSource: "heuristic",
       ratingReasons: ["Fixture heuristic rating."],
