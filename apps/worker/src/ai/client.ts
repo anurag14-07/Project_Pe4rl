@@ -4,6 +4,12 @@ import type { ChatMessage } from "./prompt";
 export const AI_REQUEST_TIMEOUT_MS = 30_000;
 export const AI_TEMPERATURE = 0;
 export const AI_MAX_OUTPUT_TOKENS = 400;
+export const AI_ERROR_BODY_MAX_CHARS = 300;
+
+/** Keeps provider error diagnostics short and safe to print in dry-run output. */
+export function truncateAiResponseBody(body: string): string {
+  return body.slice(0, AI_ERROR_BODY_MAX_CHARS);
+}
 
 export interface AiCompletionRequest {
   readonly model: string;
@@ -21,6 +27,8 @@ export type AiCompletionResult =
       readonly kind: AiCompletionErrorKind;
       readonly message: string;
       readonly status?: number;
+      /** Provider response body for HTTP failures, truncated for dry-run diagnostics. */
+      readonly responseBody?: string;
     };
 
 /** Minimal provider boundary; tests inject a fake implementation. */
@@ -91,11 +99,21 @@ export function createOpenAiCompatibleClient(
         }
 
         if (!response.ok) {
+          let responseBody: string | undefined;
+          try {
+            const text = await response.text();
+            if (text.length > 0) {
+              responseBody = truncateAiResponseBody(text);
+            }
+          } catch {
+            responseBody = undefined;
+          }
           return {
             ok: false,
             kind: "http",
             message: `AI provider returned HTTP ${response.status}`,
             status: response.status,
+            ...(responseBody !== undefined ? { responseBody } : {}),
           };
         }
 

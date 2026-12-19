@@ -39,6 +39,8 @@ export interface AiRateFailure {
   readonly attempts: number;
   /** True when a retry was blocked by the daily budget so the job stops the batch. */
   readonly budgetBlocked?: boolean;
+  /** Provider response body for HTTP failures; printed only by --dry-run. */
+  readonly responseBody?: string;
 }
 
 function failureCategory(completion: AiCompletionResult): AiRateErrorCategory {
@@ -57,6 +59,25 @@ function failureCategory(completion: AiCompletionResult): AiRateErrorCategory {
   }
 }
 
+/**
+ * Only transient failures consume another attempt: network errors, timeouts,
+ * 429 and 5xx. Configuration/auth 4xx responses and invalid output fail fast.
+ */
+export function isRetryableAiFailure(completion: AiCompletionResult): boolean {
+  if (completion.ok) return false;
+  switch (completion.kind) {
+    case "network":
+    case "timeout":
+      return true;
+    case "http": {
+      const status = completion.status;
+      return typeof status === "number" && (status === 429 || (status >= 500 && status <= 599));
+    }
+    default:
+      return false;
+  }
+}
+
 export type AiRateResult = AiRateSuccess | AiRateFailure;
 
 export interface RateIssueWithAiDeps {
@@ -69,7 +90,8 @@ export interface RateIssueWithAiDeps {
 
 /**
  * Rates one issue with up to three attempts. Each attempt consumes budget
- * before the provider call (retries count too). Invalid output is a failure.
+ * before the provider call (retries count too). Only network, timeout, 429
+ * and 5xx failures are retried; invalid output and other 4xx fail immediately.
  * Non-aborted outcomes return a typed result; only programmer errors throw.
  */
 export async function rateIssueWithAi(
@@ -137,15 +159,21 @@ export async function rateIssueWithAi(
           message: "AI output was not valid rating JSON",
           attempts,
         };
+        break;
       }
-    } else {
-      lastFailure = {
-        ok: false,
-        kind: "provider_error",
-        category: failureCategory(completion),
-        message: completion.message,
-        attempts,
-      };
+    }
+
+    lastFailure = {
+      ok: false,
+      kind: "provider_error",
+      category: failureCategory(completion),
+      message: completion.message,
+      attempts,
+      ...(completion.responseBody !== undefined ? { responseBody: completion.responseBody } : {}),
+    };
+
+    if (!isRetryableAiFailure(completion)) {
+      break;
     }
 
     if (attempt < AI_RATE_MAX_ATTEMPTS - 1) {
