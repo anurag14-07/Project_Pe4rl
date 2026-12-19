@@ -186,6 +186,35 @@ export const TESTS_MULTIPLIER_NUMERATOR = 6;
 /** Integer denominator for the 1.2x tests-touched multiplier (6/5 = 1.2). */
 export const TESTS_MULTIPLIER_DENOMINATOR = 5;
 
+// ---------------------------------------------------------------------------
+// Submissions and manual difficulty hints
+// ---------------------------------------------------------------------------
+
+/** Minimum pitch length (characters) explaining why a repository should be listed. */
+export const SUBMISSION_PITCH_MIN_LENGTH = 50;
+/** Maximum pitch length (characters); keeps curator email and review page compact. */
+export const SUBMISSION_PITCH_MAX_LENGTH = 1500;
+/** Maximum pending submissions one user may hold at once. */
+export const MAX_PENDING_SUBMISSIONS_PER_USER = 3;
+/** Maximum submissions one user may create per rolling 24 hours. */
+export const MAX_DAILY_SUBMISSIONS_PER_USER = 10;
+/** A repo must have at least this many open issues to pass auto-gates. */
+export const MIN_SUBMISSION_OPEN_ISSUES = 3;
+/** A repo must have been pushed to within this many days to pass auto-gates. */
+export const SUBMISSION_PUSH_WINDOW_DAYS = 365;
+/** Push recency window converted to milliseconds for epoch comparisons. */
+export const SUBMISSION_PUSH_WINDOW_MS = SUBMISSION_PUSH_WINDOW_DAYS * MS_PER_DAY;
+/** Maximum characters of README text stored on a submission fact snapshot. */
+export const SUBMISSION_README_EXCERPT_MAX_LENGTH = 2000;
+
+/**
+ * Optional manual difficulty tweak picked by the curator on approval, applied
+ * by the worker to the first issues synced for that repository. Kept as a
+ * small fixed table so the UI, review persistence and sync-issues agree.
+ */
+export const MANUAL_DIFFICULTY_RATINGS: Readonly<Record<"easy" | "medium" | "hard", number>> =
+  Object.freeze({ easy: 600, medium: 1000, hard: 2000 });
+
 /** Repositories younger than this many days cannot award points. */
 export const MIN_REPO_AGE_DAYS = 14;
 /** Repositories with fewer than this many stars cannot award points. */
