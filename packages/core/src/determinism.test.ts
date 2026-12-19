@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
   awardForMergedPr,
+  claimRatingGate,
   classifyIssue,
   computeStreak,
   detectReciprocalPairs,
   isBurstFarming,
+  milestoneFor,
+  nextMilestone,
   pointsForRating,
   reverseAward,
   trendingScore,
-  userTier,
 } from "./index";
 
 const NOW = 1_700_000_000_000;
@@ -73,8 +75,22 @@ describe("determinism", () => {
         }),
     },
     {
-      name: "userTier",
-      run: () => userTier(250),
+      name: "milestoneFor",
+      run: () => milestoneFor(250),
+    },
+    {
+      name: "nextMilestone",
+      run: () => nextMilestone(250),
+    },
+    {
+      name: "claimRatingGate",
+      run: () =>
+        claimRatingGate({
+          ratingSource: "heuristic",
+          aiRatingEnabled: true,
+          firstSyncedAtMs: NOW,
+          nowMs: NOW + 1_000,
+        }),
     },
     {
       name: "detectReciprocalPairs",

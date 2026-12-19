@@ -10,16 +10,12 @@ export const ratingSourceSchema = z.enum(RATING_SOURCES);
 export const CLASSIFY_RATING_SOURCES = ["manual", "label", "heuristic"] as const;
 export type ClassifySource = (typeof CLASSIFY_RATING_SOURCES)[number];
 
-/** Stable keys for the named user tiers. */
-export const TIER_KEYS = ["novice", "contributor", "adventurer", "veteran", "legend"] as const;
-export type TierKey = (typeof TIER_KEYS)[number];
-
-/** Shape of a tier entry in constants.ts and of the tier returned by userTier. */
-export interface TierDefinition {
-  key: TierKey;
-  name: string;
-  minPoints: number;
-  colorToken: string;
+/** Shape of a milestone entry in the ordered milestone ladder. */
+export interface MilestoneDefinition {
+  readonly points: number;
+  readonly name: string;
+  readonly caption: string;
+  readonly rewardNote: string | null;
 }
 
 /** Causes that can justify reversing a previous award. */

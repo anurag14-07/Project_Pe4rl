@@ -1,4 +1,4 @@
-import type { TierDefinition } from "./types";
+import type { MilestoneDefinition } from "./types";
 
 /**
  * All tunable numbers and policy data for the rule engine live here with a
@@ -242,20 +242,86 @@ export const TRENDING_ROUNDING_BASE = 10;
 export const TRENDING_ROUNDING_FACTOR = TRENDING_ROUNDING_BASE ** TRENDING_SCORE_DECIMALS;
 
 // ---------------------------------------------------------------------------
-// User tiers
+// Claims and milestones
 // ---------------------------------------------------------------------------
 
-/** Rank thresholds, display names and color tokens, ordered from lowest to highest. */
-export const USER_TIERS = [
-  { key: "novice", name: "Novice", minPoints: 0, colorToken: "tier-novice" },
-  { key: "contributor", name: "Contributor", minPoints: 200, colorToken: "tier-contributor" },
-  { key: "adventurer", name: "Adventurer", minPoints: 800, colorToken: "tier-adventurer" },
-  { key: "veteran", name: "Veteran", minPoints: 2400, colorToken: "tier-veteran" },
-  { key: "legend", name: "Legend", minPoints: 6000, colorToken: "tier-legend" },
-] as const satisfies readonly TierDefinition[];
+/** A user may hold at most this many active claims at once. */
+export const MAX_ACTIVE_CLAIMS_PER_USER = 5;
 
-/** Progress ratio shown for users already in the highest tier. */
-export const USER_TIER_TOP_PROGRESS_RATIO = 1;
+/**
+ * A fresh issue whose rating is still provisional (heuristic/label while AI
+ * rating is enabled) becomes claimable once this many hours have passed since
+ * it was first synced, so an AI outage cannot freeze all claims forever.
+ */
+export const PROVISIONAL_GRACE_HOURS = 24;
+
+/** Provisional grace period converted to milliseconds for epoch comparisons. */
+export const PROVISIONAL_GRACE_MS = PROVISIONAL_GRACE_HOURS * MS_PER_HOUR;
+
+/**
+ * AI ratings with confidence strictly below this threshold are stored with
+ * `rating_state = 'manual_review'` instead of `'rated'`; they are hidden from
+ * public pages and cannot be claimed until an admin/rater resolves them.
+ */
+export const AI_RATING_MANUAL_REVIEW_CONFIDENCE = 0.35;
+
+/** Ordered milestone ladder; thresholds are inclusive minimum points. */
+export const MILESTONES = [
+  {
+    points: 50,
+    name: "Awakened",
+    caption: "Your first spark. The orb is alive.",
+    rewardNote: null,
+  },
+  {
+    points: 200,
+    name: "Kindled",
+    caption: "Real code in real projects. Keep going.",
+    rewardNote: null,
+  },
+  {
+    points: 500,
+    name: "Blazing",
+    caption: "Maintainers are starting to notice you.",
+    rewardNote: null,
+  },
+  {
+    points: 1000,
+    name: "Radiant",
+    caption: "Something is on its way to you.",
+    rewardNote: null,
+  },
+  {
+    points: 2000,
+    name: "Brilliant",
+    caption: "Something interesting is waiting for you.",
+    rewardNote: null,
+  },
+  {
+    points: 4000,
+    name: "Luminary",
+    caption: "You're lighting the way for others.",
+    rewardNote: null,
+  },
+  {
+    points: 7500,
+    name: "Starforged",
+    caption: "A name worth remembering. The hall of fame is calling.",
+    rewardNote: null,
+  },
+  {
+    points: 12000,
+    name: "Celestial",
+    caption: "Few get this far.",
+    rewardNote: null,
+  },
+  {
+    points: 20000,
+    name: "Legend",
+    caption: "The orb burns like a star.",
+    rewardNote: null,
+  },
+] as const satisfies readonly MilestoneDefinition[];
 
 // ---------------------------------------------------------------------------
 // Anti-abuse detection
