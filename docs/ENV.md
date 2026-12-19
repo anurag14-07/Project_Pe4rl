@@ -130,8 +130,10 @@ variables that belong to the other runtime, so a runtime only ever receives what
 | `AUTH_SECRET` | required | not read | At least 32 characters. Generate with `openssl rand -base64 32`. Used by Auth.js database sessions (`/api/auth/[...nextauth]`, `/login` contributor sign-in and `/admin` GitHub login). |
 | `AUTH_GITHUB_ID` | required | not read | GitHub OAuth app client ID for Auth.js sign-in (`read:user` scope, `/login` and `/admin`). Never sent to the browser bundle. |
 | `AUTH_GITHUB_SECRET` | required | not read | GitHub OAuth app client secret for Auth.js sign-in. OAuth access/refresh/ID tokens are dropped by the adapter and never stored. |
-| `RESEND_API_KEY` | required | not read yet | Resend API key for transactional email. The worker does not load it until worker-side notifications need email. |
-| `ADMIN_GITHUB_IDS` | required | not read | Comma-separated numeric GitHub user IDs, at least one, trimmed and deduplicated. Kept as strings (never JS numbers) because GitHub IDs are bigint. Enforced server-side on `/admin` and `/api/admin/review`: `getAdminActor` loads the fresh DB user, bootstraps the `admin` role for non-banned allow-listed users, and requires both `admin` role and allow-list membership (banned users are always rejected). |
+| `RESEND_API_KEY` | required | optional | Resend API key for transactional email. The web runtime validates it as required config but never sends email; the worker's `send-emails` job uses it to deliver queued `email_deliveries` rows and leaves them queued when unset. Never logged. |
+| `EMAIL_FROM` | not read | optional | Sender used by the worker's Resend requests (e.g. `OSQuest <onboarding@resend.dev>` or a verified-domain sender), trimmed, 3–320 chars; defaults to `OSQuest <onboarding@resend.dev>`. |
+| `CURATOR_EMAIL` | not read | optional | Valid email address that receives new-submission `curator_pending` notifications; when unset, passing submissions still become `checked` but no curator email row is queued. |
+| `ADMIN_GITHUB_IDS` | required | not read | Comma-separated numeric GitHub user IDs, at least one, trimmed and deduplicated. Kept as strings (never JS numbers) because GitHub IDs are bigint. Enforced server-side on `/admin`, `/api/admin/review`, `/admin/system` and `/api/admin/system`: `getAdminActor` loads the fresh DB user, bootstraps the `admin` role for non-banned allow-listed users, and requires both `admin` role and allow-list membership (banned users are always rejected). Submission review pages/APIs additionally accept a stored non-banned `reviewer` (`getReviewerActor`), never a banned account. |
 | `REVALIDATE_SECRET` | required | required | At least 32 characters. Shared by the web revalidation endpoint and the worker that calls it. |
 | `SITE_URL` | required | required | `http://` or `https://` URL. Trailing slashes are stripped. Local default: `http://localhost:3000`. |
 | `LOG_LEVEL` | optional | optional | `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `silent`. Defaults to `info`. |
@@ -158,10 +160,11 @@ without echoing them.
   server and persists only database sessions/accounts (no OAuth tokens). `getAuth()`
   initializes lazily on first request, so importing route modules during build/test does
   not validate web env or open a database connection early.
-- `apps/worker` has no auth, admin or email responsibilities, so it does not receive
-  those secrets. If a later part needs one (for example worker-sent notification emails),
-  update the worker schema, `.env.example`, and this document in the same commit.
-- Web-only variables are absent from the worker config and vice versa. A missing variable
+- `apps/worker` has no auth or admin secrets, so it does not receive those values.
+  Part 08 added optional worker email delivery config (`RESEND_API_KEY`, `EMAIL_FROM`,
+  `CURATOR_EMAIL`) so queued submission notifications can be sent; the worker never
+  renders templates or reads the admin allow-list. Web-only variables are absent from
+  the worker config and vice versa. A missing variable
   for the other runtime is never an error.
 
 ## Usage

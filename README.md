@@ -111,10 +111,12 @@ differ by runtime:
   `RESEND_API_KEY`, `ADMIN_GITHUB_IDS`, `REVALIDATE_SECRET`, `SITE_URL`; optional `LOG_LEVEL`,
   `AI_RATING_ENABLED` (default `false`; must match whether the worker AI rater is configured).
 - **Worker:** `DATABASE_URL`, `GITHUB_TOKENS`, `REVALIDATE_SECRET`, `SITE_URL`; optional
-  `LOG_LEVEL`. Optional AI ratings: set `AI_BASE_URL`, `AI_MODEL` and `AI_API_KEY` together
-  to enable the worker AI rater; optional `AI_DAILY_CALL_BUDGET` (default 500 calls per
-  UTC day). Leaving all three AI variables unset disables AI and keeps heuristic/label
-  ratings.
+  `LOG_LEVEL`. Email delivery: optional `RESEND_API_KEY`, `EMAIL_FROM` (default
+  `OSQuest <onboarding@resend.dev>`) and `CURATOR_EMAIL` for submission notifications;
+  without `RESEND_API_KEY` queued emails stay pending. Optional AI ratings: set
+  `AI_BASE_URL`, `AI_MODEL` and `AI_API_KEY` together to enable the worker AI rater;
+  optional `AI_DAILY_CALL_BUDGET` (default 500 calls per UTC day). Leaving all three AI
+  variables unset disables AI and keeps heuristic/label ratings.
 
 Startup fails fast with the variable name (never its value) when a required variable is
 missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order, the
@@ -162,9 +164,20 @@ missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order,
   `ON CONFLICT DO NOTHING`, anti-abuse flags), `detect-reversals` (daily, 60-day recheck,
   negative `revert` ledger rows) and `expire-claims` (hourly). Rules, transitions and race
   analysis are in [docs/CLAIM_FLOW.md](docs/CLAIM_FLOW.md).
-- Not built yet: public leaderboards/milestones UI, submissions review, seasons, account
-  deletion UI (design documented in `docs/CLAIM_FLOW.md`), and the GITFORGE visual redesign
-  (existing dark emerald styling stays until that work starts).
+- Part 08 (submissions and admin review) is wired: logged-in users submit strict
+  `https://github.com/owner/repo` URLs with a 50–1500 char pitch at `/submit`, track
+  outcomes at `/my/submissions`, and reviewers/admins work the queue at
+  `/admin/submissions`; admins get job/failure/abuse and role management at
+  `/admin/system`. Migration `0007_lethal_sage.sql` adds submission check state, fact/gate
+  snapshots, curated summary/manual difficulty fields and the idempotent
+  `email_deliveries` outbox. The worker's `check-submissions` job is the only GitHub fact
+  fetch and auto-gates (license, not archived/fork, pushed within 12 months, ≥3 open
+  issues, README) before human review; `send-emails` delivers notifications through
+  Resend with stable idempotency keys and retries. Approvals are POST-only same-origin
+  JSON mutations, audit-logged and idempotent.
+- Not built yet: public leaderboards/milestones UI, seasons, account deletion UI (design
+  documented in `docs/CLAIM_FLOW.md`), and the GITFORGE visual redesign (existing dark
+  emerald styling stays until that work starts).
 - No UI library or Radix is used: a single hand-written CSS-variables stylesheet plus
   native form controls keeps the public site's JS tiny. Tailwind, if introduced by the
   GITFORGE redesign, needs approval and a documented decision.

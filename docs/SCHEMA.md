@@ -41,6 +41,17 @@ Source of truth: `packages/db/src/schema/*.ts` (Drizzle ORM). Migrations live in
   was hand-edited only to remove a spurious drop/re-add of the unchanged
   `repos_review_metadata_check`.
 
+- `0007_lethal_sage.sql` — adds enums `submission_check_state` and
+  `email_delivery_status`, extends `submissions` with
+  `submitter_declared_maintainer`, `check_state` (default `queued`), `facts`/`gates`
+  JSONB (object/array CHECKs), `checked_at`, `check_error`, `curated_summary`,
+  `difficulty_hint` and `difficulty_hint_issue_count` (`NULL OR > 0`), and creates
+  `email_deliveries` (unique `key`, retry/due indexes, FK to `submissions` cascade,
+  status/attempts/sent-at checks, `set_updated_at()` trigger). Adds indexes
+  `submissions_submitted_by_created_at_idx` and partial `submissions_check_queued_idx`.
+  No backfill needed: existing submissions become `queued` checks with empty
+  facts/gates; new columns are nullable/defaulted.
+
 The typed query helpers in `packages/db/src/queries/` are the supported read/write API
 for other packages (`listRepos`, `listIssues`, `getRepoWithIssues`, `getLeaderboard`,
 `getUserTotals`, `refreshLeaderboards`, the admin review helpers `listReviewQueue`,
@@ -49,7 +60,13 @@ for other packages (`listRepos`, `listIssues`, `getRepoWithIssues`, `getLeaderbo
 `listUserClaims`, and the worker verification helpers `listVerificationUsers`,
 `listActiveClaimsForUser`, `markUserClaimsChecked`, `awardMergedClaim`, `rejectClaim`,
 `expireStaleClaims`, `listReversalCandidates`, `reverseAwardForClaim`,
-`listMergeEventsForAbuse` and `recordAbuseFlag`). All inputs are validated with zod at the boundary and all
+`listMergeEventsForAbuse` and `recordAbuseFlag`, plus Part 08 helpers
+(`createSubmission`, `listUserSubmissions`, `listSubmissionQueue`, `getSubmissionCounts`,
+`getSubmissionForReview`, `claimSubmissionChecks`, `completeSubmissionCheck`,
+`failSubmissionCheck`, `approveSubmission`, `rejectSubmission`,
+`listDueEmailDeliveries`, `markEmailDeliverySent`, `markEmailDeliveryFailed`,
+`listLatestJobRuns`, `listFailedJobRuns`, `listAbuseFlaggedUsers`, `banUser`,
+`unbanUser`, `setUserRole`)). All inputs are validated with zod at the boundary and all
 pagination is keyset (cursor) based. Public repo/issue queries only return
 `review_state = 'approved' AND status = 'listed'` repos and publicly eligible issues
 (`rating_state = 'rated'`, or `pending`/`rating_failed` strictly older than the 24h
@@ -263,11 +280,39 @@ erDiagram
         citext name
         text pitch
         bool submitter_is_owner
+        bool submitter_declared_maintainer
         submission_status status
+        submission_check_state check_state
+        jsonb facts
+        jsonb gates
+        timestamptz checked_at
+        text check_error
         text reject_reason
+        text curated_summary
+        issue_difficulty difficulty_hint
+        int difficulty_hint_issue_count "nullable, > 0"
         uuid reviewed_by FK
         timestamptz created_at
         timestamptz reviewed_at
+        timestamptz updated_at
+    }
+
+    email_deliveries {
+        uuid id PK
+        text key UK
+        text kind
+        uuid submission_id FK
+        text recipient
+        text subject
+        text html
+        text text
+        email_delivery_status status
+        int attempts
+        timestamptz next_attempt_at
+        text provider_id
+        text last_error
+        timestamptz sent_at
+        timestamptz created_at
         timestamptz updated_at
     }
 
@@ -523,6 +568,25 @@ Materialized views (not shown as entities; derived read models over `point_event
 - Check `reject_reason IS NULL OR status IN ('rejected', 'auto_rejected')`: rejection
   reasons only exist on rejected states.
 - `submitted_by` and `reviewed_by` reference `users` with `ON DELETE RESTRICT`.
+- `check_state` defaults to `queued`; `facts` is always a JSON object and `gates` always
+  a JSON array; `difficulty_hint_issue_count` is `NULL OR > 0`.
+- `status='pending'` rows are created only after duplicate/pending-cap(3)/daily-cap(10)
+  checks inside the transaction locking the submitting user; partial unique
+  `submissions_pending_repo_url_key` and `submissions_submitted_by_created_at_idx` serve
+  these checks. Approval requires `check_state='checked'` (enforced by the query helper
+  under row lock); auto-rejection stores the failing gate messages in `reject_reason`.
+
+### `email_deliveries` (transactional email outbox)
+
+- `key` is unique and non-empty (`submission:<submission_id>:<event>` where event is
+  `curator_pending | approved | rejected | auto_rejected`); recipient non-empty.
+- `status` enum `pending | sent | failed`; `attempts >= 0`; CHECK enforces
+  `(status='sent' AND sent_at IS NOT NULL) OR (status<>'sent' AND sent_at IS NULL)`.
+- `submission_id` references `submissions` `ON DELETE CASCADE`; partial index
+  `email_deliveries_pending_retry_idx` serves due retry selection, and
+  `email_deliveries_submission_id_idx` serves per-submission lookups.
+- Rows store already-rendered `subject`/`html`/`text`; the worker only transports them
+  through Resend with `Idempotency-Key = key` and never re-renders.
 
 ### `decorations`, `user_decorations`
 
@@ -581,6 +645,11 @@ Materialized views (not shown as entities; derived read models over `point_event
 | `leaderboard_monthly` unique index | unique btree `(user_id, month)` | Required for concurrent refresh and month lookups in `getLeaderboard(period=monthly)`. |
 | `submissions_pending_repo_url_key` | unique partial `(lower(repo_url)) WHERE status='pending'` | Blocks duplicate pending submissions case-insensitively. |
 | `submissions_status_created_at_idx` | `(status, created_at)` | Pending/review queue ordered by age. |
+| `submissions_submitted_by_created_at_idx` | `(submitted_by, created_at DESC, id DESC)` | User's "My submissions" keyset list and rolling-24h daily cap check. |
+| `submissions_check_queued_idx` | partial `(created_at, id) WHERE check_state='queued'` | Worker `claimSubmissionChecks` oldest-first queued checks. |
+| `email_deliveries_key_key` | unique btree `(key)` | Idempotent outbox insert (`ON CONFLICT DO NOTHING`) and Resend `Idempotency-Key`. |
+| `email_deliveries_pending_retry_idx` | partial `(next_attempt_at, created_at) WHERE status IN ('pending','failed')` | `listDueEmailDeliveries` due retry scan. |
+| `email_deliveries_submission_id_idx` | `(submission_id)` | Per-submission delivery lookup. |
 | `accounts_user_id_idx`, `sessions_user_id_idx` | btree `(user_id)` | Auth.js lookups/cleanup by user. |
 | `job_runs_name_started_at_idx` | `(name, started_at DESC NULLS LAST)` | Latest job run per job name. |
 | `audit_log_created_at_idx` | `(created_at DESC NULLS LAST)` | Recent audit pages. |
@@ -706,6 +775,12 @@ leaderboard queries read the materialized views with their unique indexes.
   approved, `hidden` → pending) and existing issues defaulted to `rated`, upgrading
   0005 → 0006 preserving existing claims/users while adding the new columns/checks/indexes
   and enforcing the abuse paired-null/non-empty and PR number/status-reason checks,
+  upgrading 0006 → 0007 preserving existing submissions/rows while adding check state,
+  facts/gates JSON checks, email outbox key/status checks and indexes; Part 08 submission
+  integration coverage (`submissions.integration.test.ts`) checks duplicate/pending/daily
+  limits, enqueue/complete/fail checks, approval gating on `checked`, idempotent
+  approve/reject with single audit/outbox/ingestion rows, email retry/sent transitions,
+  admin system role/ban idempotency and abuse/job-run listings,
   unique/check/partial-index constraint violations (including review/approval checks,
   outbox reason check and cascade, rating-state and discovery-evidence shape), `accounts`
   token columns absent and no token values stored, review queue keyset ordering and audit

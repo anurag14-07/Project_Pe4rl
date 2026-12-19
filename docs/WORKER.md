@@ -24,6 +24,8 @@ schemas, and retry policy live in `apps/worker/src/schedule.ts` and
 | `verify-claims` | every 10 min (`normal`) + every 2 min (`fast-lane`) | `{}` / `{fastLane?: boolean, limit?: 1..500}` | 1 | Non-banned users with active claims selected oldest `claims_checked_at` first (`NULLS FIRST`, userId tiebreak, default limit 100); `fastLane` restricts to users with an active claim created in the last 24h. Fetches the user's PUBLIC merged PRs via worker tokens (`userMergedPullRequests(login, {mergedSince: earliest active claimed_at, maxPages: 5})`), qualifies each active claim with core `selectQualifyingMergedPr`, rejects a qualifying PR with no `mergedBy` (`merged_by_unknown`, audited), otherwise calls `awardMergedClaim` (frozen `points_at_claim`, core `awardForMergedPr`, ledger `ON CONFLICT DO NOTHING` + claim `merged` or core-block `rejected` + audit). After any award for a user, runs 90-day anti-abuse hooks (`detectReciprocalPairs` → `reciprocal_merges`, `isBurstFarming` → `burst_farming`; flags only, never auto-ban). Records per-user errors in `stats.errors` and always advances `claims_checked_at` in `finally`; bubbles rate limits. Stats: `usersChecked`, `claimsChecked`, `awarded`, `rejected`, `alreadyAwarded`, `abuseFlagged`, `fastLane`. |
 | `detect-reversals` | daily 04:00 | `{limit?: 1..500}` | 1 | Keyset-paginates merged claims updated within the last 60 days without a `revert` ledger row (`listReversalCandidates`, `(updated_at DESC, id DESC)`, default 100). Candidate checks in order: closing issue `open` → cause `reopened`; else PR not merged or not closed → `force_closed`; else timeline scan for a merged revert PR (`detectRevertPullRequest`) → `reverted` (truncated scans are counted and left unchanged). Writes one negative `revert` row via `reverseAwardForClaim` (core `reverseAward`, `ON CONFLICT DO NOTHING`, audit `claim.award_reversed`, claim stays `merged`). Per-item errors continue; rate limits bubble. Stats: `candidates`, `pages`, `reversed`, `alreadyReversed`, `unchanged`, `truncated`. |
 | `expire-claims` | hourly (`0 * * * *`) | `{}` | 1 | Single conditional UPDATE: active claims with `claimed_at <= now - 30 days` move to `expired` with `status_reason = 'stale_no_linked_pr'`; reruns update zero rows. Stats: `itemsProcessed`, `expiredCount`, `claimIds`. |
+| `check-submissions` | every minute (`* * * * *`) | `{limit?: 1..100}` | 1 | Claims queued or stale (`checking` older than 10 min) pending submissions oldest first with `FOR UPDATE SKIP LOCKED` (default 25). For each, fetches repository facts + README excerpt once (ETag 304 reuses stored repo facts), evaluates pure `@osquest/core` `evaluateSubmissionGates` (license, not archived, not fork, pushed within 365 days, ≥3 open issues, README present), stores normalized facts/gates and marks `checked` (queues curator email when `CURATOR_EMAIL` is set) or `auto_rejected` with the combined specific reason (queues submitter email). Per-item failures call `failSubmissionCheck` (`check_state='failed'`, `check_error`, audit) and continue; rate limits bubble. Stats: `claimed`, `checked`, `autoRejected`, `emailsQueued`, `failed`. |
+| `send-emails` | every minute (`* * * * *`) | `{limit?: 1..200}` | 1 | Drains due `email_deliveries` rows (`pending`/`failed`, `next_attempt_at <= now`, `attempts < 5`, default 25) via Resend REST `POST https://api.resend.com/emails` with `Idempotency-Key` equal to the unique delivery key (`submission:<id>:<event>`). Success stores provider id + `sent_at`; failure stores the error and schedules exponential retry (60s × 2^attempts, capped 3600s). Without `RESEND_API_KEY` it leaves rows queued and records `skippedNoConfig`; never logs secrets. Stats: `due`, `sent`, `failedAttempts`, `alreadySent`, `skippedNoConfig`. |
 
 Every queue has retry with exponential backoff (queue-configured) and a
 dead-letter queue named `{queue}-dead-letter`. Failed jobs also land in
@@ -86,6 +88,23 @@ stops gracefully (30s), then the health server, boss, and DB pool close.
   by `discover-repos`, `sync-repo` or `worker:add-repo`.
 - **Poison isolation:** sync jobs are per-repo; batch jobs catch per item and
   record `stats.errors`, continuing with the rest.
+- **Submission checks and email outbox (Part 08):** web `POST /api/submissions`
+  only inserts a `pending` row with `check_state='queued'`; it never calls GitHub and
+  never sends email. `check-submissions` is the single GitHub fact fetch per
+  submission and is idempotent: only `queued` (or stale `checking`) rows are
+  claimed, one transaction stores facts/gates plus status/audit/outbox via
+  `completeSubmissionCheck`, and reruns skip completed rows. `email_deliveries.key`
+  is unique (`submission:<id>:<event>`) and approval/rejection/auto-rejection queue
+  with `ON CONFLICT DO NOTHING`, so worker retries and duplicate curator actions
+  never duplicate notifications. `send-emails` passes the same key as Resend's
+  `Idempotency-Key` and retries up to 5 attempts with capped exponential backoff.
+  Without `RESEND_API_KEY` rows stay queued; no email is ever the source of truth.
+- **Manual difficulty hint:** curator approval may store
+  `manualDifficulty` (`easy|medium|hard`) and `manualDifficultyIssueCount` (1..500,
+  default 3) in `repos.discovery_evidence`. `sync-issues` applies the matching
+  `MANUAL_DIFFICULTY_RATINGS` (600/1000/2000) to the lowest-numbered first N issues
+  as `rating_source='manual'` even when AI is enabled; other issues follow the
+  normal AI/heuristic flow.
 - **Claim verification, awarding and reversals (Part 07):** `verify-claims`,
   `detect-reversals` and `expire-claims` are idempotent by database constraints:
   `startClaim` freezes rating/points in one transaction; `awardMergedClaim` locks the
@@ -229,4 +248,8 @@ fast-lane selection, burst-farming and reciprocal-pair flags without banning,
 `detect-reversals` idempotent negative rows for reverted PRs, reopened issues and
 force-closed PRs with per-item error isolation, `expire-claims` boundary/idempotency,
 per-user failure continuation, and rate-limit signal bubbling; `src/schedule.test.ts`
-covers multi-schedule registration and payload validation.
+covers multi-schedule registration and payload validation. Part 08 coverage
+(`src/jobs/submissions.integration.test.ts`): `check-submissions` stores facts/gates,
+auto-rejects with specific reasons, skips already-completed rows and isolates per-item
+errors; `send-emails` posts Resend requests with stable `Idempotency-Key`, retries with
+backoff, marks sent once, and leaves rows queued without `RESEND_API_KEY`.

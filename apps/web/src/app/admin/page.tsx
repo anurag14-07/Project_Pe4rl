@@ -11,6 +11,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { z } from "zod";
+import { AdminNav } from "@/components/AdminNav";
 import { AdminReviewActions } from "@/components/AdminReviewActions";
 import { Pagination } from "@/components/Pagination";
 import { getAdminActor } from "@/lib/admin-auth";
@@ -349,6 +350,8 @@ export default async function AdminPage({
           </button>
         </form>
       </div>
+
+      <AdminNav current="review" isAdmin />
 
       <p className="lede">
         Approve candidates to list and ingest them, dismiss submissions with a reason, or defer for

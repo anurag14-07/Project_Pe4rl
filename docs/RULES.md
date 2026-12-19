@@ -509,6 +509,51 @@ has passed with no activity and `current` resets to 0.
   resolved; ineligible issues never leak through list, repo-detail, filter or
   claim paths.
 
+## 9. Repository submissions, auto-gates and manual difficulty hints
+
+- **Submission intake.** `parseSubmissionRepoUrl` accepts only canonical
+  `https://github.com/{owner}/{name}` (optional trailing slash), rejects query/fragment,
+  credentials, ports, `www.`, extra paths and `.git` suffixes, and lowercases owner/name
+  into the normalized URL. `submissionPitchSchema` trims and requires 50–1500 characters.
+  Login is required: `createSubmission` locks the submitting user row and allows at most
+  3 pending submissions and 10 submissions per rolling 24 hours, plus one pending row per
+  case-insensitive repo URL. Accepted submissions start `pending` with
+  `check_state='queued'`; the web route never calls GitHub or sends email.
+- **Worker fact snapshot and gates (`check-submissions`).** The worker fetches repository
+  facts and the README excerpt once, validates them with `submissionRepoFactsSchema`, and
+  stores the normalized snapshot. `evaluateSubmissionGates({ facts, nowMs })` returns one
+  result per gate with a specific message and combines failures into `rejectReason`:
+  - `license`: non-empty detected license on the default branch;
+  - `not_archived`: repository is not archived;
+  - `not_fork`: repository is not a fork;
+  - `recent_push`: last push is within `SUBMISSION_PUSH_WINDOW_DAYS` (365 days) of `nowMs`;
+  - `open_issues`: at least `MIN_SUBMISSION_OPEN_ISSUES` (3);
+  - `readme`: README present with a non-empty excerpt
+    (`SUBMISSION_README_EXCERPT_MAX_LENGTH` 2000 chars).
+  Any failed gate auto-rejects before human review and stores the combined reason; all
+  passing stores `check_state='checked'` and queues curator notification.
+- **Curator decisions.** Approval is refused unless `check_state='checked'`, creates or
+  updates the repo as `review_state='approved'` + `status='listed'` (refusing
+  removed/dismissed rows), upserts high-priority `repo_ingestion_queue`, writes audit rows
+  and queues submitter email in one transaction. Rejection requires a non-empty reason
+  (max 1000 chars). Repeating approve/reject returns `already` without duplicate rows or
+  emails. `/admin/submissions` and the detail route accept a non-banned stored `reviewer`
+  or allow-listed stored `admin`; `/admin/system` and ban/unban/role changes remain
+  allow-listed-admin-only, never target self, and are audit-logged/idempotent.
+- **Manual difficulty hint.** `manualDifficultySchema` is `easy|medium|hard`;
+  `ratingForManualDifficulty` maps via `MANUAL_DIFFICULTY_RATINGS` to 600/1000/2000 (the
+  existing 500–2500 step-10 scale) and `manualDifficultyReasons` explains the override.
+  Approval may store `manualDifficulty` + `manualDifficultyIssueCount` (1..500, default 3)
+  in `repos.discovery_evidence`; `sync-issues` applies the manual rating to the lowest
+  numbered first N issues even with AI enabled. `manual > AI > label > heuristic`
+  precedence still applies; frozen claim values never change.
+- **Email is notification only (`email_deliveries`).** Curator-pending, approved,
+  rejected and auto-rejected events store pre-rendered HTML/text under a unique
+  `submission:<id>:<event>` key. Templates escape every dynamic value and never include
+  approve/reject links. The worker's `send-emails` posts to Resend with
+  `Idempotency-Key` equal to that key, retries up to 5 attempts with 60s-based
+  exponential backoff capped at 3600s, and leaves rows queued when unconfigured.
+
 ## Testing and change rules
 
 - Every public function has zod-validated input, JSDoc with an example,

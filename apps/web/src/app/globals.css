@@ -995,6 +995,167 @@ h2 {
   color: var(--danger);
 }
 
+.claim-status-chip[data-submission-status="approved"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.claim-status-chip[data-submission-status="rejected"],
+.claim-status-chip[data-submission-status="auto_rejected"] {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.admin-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.9rem 0 0;
+}
+
+.admin-subnav a {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.3rem 0.7rem;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 0.85rem;
+  background: var(--surface);
+}
+
+.admin-subnav a[aria-current="page"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.admin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+.admin-tab-count {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  margin-left: 0.2rem;
+}
+
+.btn-small {
+  padding: 0.3rem 0.65rem;
+  font-size: 0.82rem;
+}
+
+.form-field-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.85rem;
+}
+
+.submit-page {
+  max-width: 46rem;
+}
+
+.submit-guidelines {
+  margin: 1.25rem 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem 1.1rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.submit-guidelines h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.submit-guidelines ul {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+}
+
+.submit-form {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 1rem;
+}
+
+.submit-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+  margin: 0.25rem 0;
+}
+
+.admin-card-title-link {
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.admin-card-title-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.submission-summary {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.submission-pitch {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.92rem;
+}
+
+.submission-facts {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.gate-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.gate-list li[data-passed="false"] {
+  color: var(--danger);
+}
+
+.admin-forms-decision {
+  align-items: start;
+}
+
+.admin-inline-action {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.admin-role-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.admin-role-form {
+  margin-top: 0.75rem;
+}
+
 .claim-chips,
 .claim-meta {
   margin: 0;
