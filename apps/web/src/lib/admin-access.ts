@@ -43,6 +43,55 @@ export function evaluateAdminAccess({
   };
 }
 
+export interface ReviewerActor {
+  readonly id: string;
+  readonly githubId: string;
+  readonly login: string;
+  readonly role: "admin" | "reviewer";
+}
+
+export type ReviewerActorResult =
+  | { readonly kind: "reviewer"; readonly actor: ReviewerActor }
+  | { readonly kind: "unauthenticated" }
+  | { readonly kind: "forbidden" };
+
+/**
+ * Submission-review authorization policy. A stored `admin` must still be in
+ * `ADMIN_GITHUB_IDS` (same rule as `/admin`), while a stored `reviewer` may
+ * approve or reject submissions without being an allow-listed admin. Banned
+ * users and everyone else are forbidden. Never ban or change roles from here.
+ */
+export function evaluateReviewerAccess({
+  user,
+  adminGithubIds,
+}: EvaluateAdminAccessInput): ReviewerActorResult {
+  if (user === null) return { kind: "unauthenticated" };
+  if (user.bannedAt !== null) return { kind: "forbidden" };
+  if (user.role === "reviewer") {
+    return {
+      kind: "reviewer",
+      actor: {
+        id: user.id,
+        githubId: user.githubId,
+        login: user.login,
+        role: "reviewer",
+      },
+    };
+  }
+  if (user.role === "admin" && adminGithubIds.includes(user.githubId)) {
+    return {
+      kind: "reviewer",
+      actor: {
+        id: user.id,
+        githubId: user.githubId,
+        login: user.login,
+        role: "admin",
+      },
+    };
+  }
+  return { kind: "forbidden" };
+}
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
