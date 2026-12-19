@@ -91,7 +91,7 @@ async function main(): Promise<void> {
       throw new Error("Seed user setup failed");
     }
 
-    // Repos: 15 total (12 listed, 2 hidden, 1 removed).
+    // Repos: 15 total (12 listed/approved, 2 hidden/pending candidates, 1 removed/approved).
     const repoRows = Array.from({ length: 15 }, (_, index) => {
       const n = index + 1;
       const owner = `seed-org-${(index % 5) + 1}`;
@@ -102,6 +102,7 @@ async function main(): Promise<void> {
           : index === 14
             ? ("removed" as const)
             : ("listed" as const);
+      const reviewState = status === "hidden" ? ("pending" as const) : ("approved" as const);
       const language = LANGUAGES[index % LANGUAGES.length] ?? "TypeScript";
       const stars = 120 + index * 37;
       return {
@@ -125,6 +126,19 @@ async function main(): Promise<void> {
         isArchived: false,
         isFork: index % 7 === 0,
         status,
+        reviewState,
+        approvedBy: reviewState === "approved" ? admin.id : null,
+        approvedAt:
+          reviewState === "approved" ? new Date(now.getTime() - (220 - index) * DAY_MS) : null,
+        reviewedBy: reviewState === "approved" ? admin.id : null,
+        reviewedAt:
+          reviewState === "approved" ? new Date(now.getTime() - (220 - index) * DAY_MS) : null,
+        reviewReason: reviewState === "approved" ? "Seed catalog approval." : null,
+        discoveryEvidence:
+          reviewState === "pending"
+            ? { source: "seed", query: "topic:good-first-issue stars:>=5" }
+            : { source: "seed" },
+        qualityGateStatus: "pass" as const,
         listedAt: status === "listed" ? new Date(now.getTime() - (200 - index) * DAY_MS) : null,
         lastSyncedAt: new Date(now.getTime() - DAY_MS),
         syncEtag: `"seed-etag-${n}"`,
@@ -161,6 +175,7 @@ async function main(): Promise<void> {
         githubUpdatedAt: new Date(now.getTime() - (index % 45) * DAY_MS),
         rating: fixture.rating,
         ratingSource: fixture.ratingSource,
+        ratingState: "rated" as const,
         ratingReasons: [`Seeded rating ${fixture.rating} from ${fixture.ratingSource} fixture.`],
         ratingModel: isAi ? "seed-model" : null,
         ratingPromptVersion: isAi ? "seed-prompt" : null,
