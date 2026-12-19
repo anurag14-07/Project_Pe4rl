@@ -31,7 +31,10 @@ export async function discoverReposHandler(
   const maxPages = payload.maxPagesPerQuery ?? 2;
   const perPage = payload.perPage ?? 100;
   const now = ctx.now();
-  const deduped = new Map<string, RepoFacts>();
+  const deduped = new Map<
+    string,
+    { readonly facts: RepoFacts; readonly evidence: Record<string, unknown> }
+  >();
 
   for (const query of queries) {
     if (ctx.signal.aborted) break;
@@ -51,7 +54,19 @@ export async function discoverReposHandler(
         throw error;
       }
       for (const item of result.items) {
-        deduped.set(item.githubId.toString(), item);
+        const key = item.githubId.toString();
+        if (!deduped.has(key)) {
+          deduped.set(key, {
+            facts: item,
+            evidence: {
+              source: "search",
+              query,
+              page,
+              perPage,
+              foundAt: now.toISOString(),
+            },
+          });
+        }
       }
       if (result.items.length < perPage) {
         break;
@@ -61,17 +76,27 @@ export async function discoverReposHandler(
 
   ctx.stats.candidatesFound = deduped.size;
   let rejected = 0;
-  for (const facts of deduped.values()) {
+  let insertedCount = 0;
+  for (const { facts, evidence } of deduped.values()) {
     if (ctx.signal.aborted) break;
-    if (!passesQualityGates(facts, now)) {
+    const passes = passesQualityGates(facts, now);
+    if (!passes) {
       rejected += 1;
-      continue;
     }
-    const { inserted } = await upsertRepoFacts(ctx.pool, facts, { insertStatus: "hidden" });
+    // Every discovered candidate is recorded as pending+hidden with its
+    // evidence and gate result for human review; existing dismissed/removed
+    // rows are never resurrected by the upsert.
+    const { inserted } = await upsertRepoFacts(ctx.pool, facts, {
+      insertStatus: "hidden",
+      discoveryEvidence: evidence,
+      qualityGateStatus: passes ? "pass" : "fail",
+      now,
+    });
     ctx.stats.itemsProcessed += 1;
     if (inserted) {
-      ctx.stats.inserted = ((ctx.stats.inserted as number | undefined) ?? 0) + 1;
+      insertedCount += 1;
     }
   }
   ctx.stats.rejected = rejected;
+  ctx.stats.inserted = insertedCount;
 }
