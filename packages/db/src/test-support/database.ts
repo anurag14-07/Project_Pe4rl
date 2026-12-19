@@ -72,6 +72,7 @@ const TEST_TABLES = [
   "submissions",
   "repo_snapshots",
   "repo_maintainers",
+  "repo_ingestion_queue",
   "issues",
   "repos",
   "verification_tokens",

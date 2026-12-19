@@ -1,7 +1,16 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { DatabaseHandle } from "./client";
-import { accounts, claims, issues, pointEvents, repos, submissions, users } from "./schema";
+import {
+  accounts,
+  claims,
+  issues,
+  pointEvents,
+  repoIngestionQueue,
+  repos,
+  submissions,
+  users,
+} from "./schema";
 import { errorCode, openTestDatabase, resetTestData } from "./test-support/database";
 import { createIssue, createRepo, createUser } from "./test-support/fixtures";
 
@@ -256,6 +265,198 @@ describe("repos and issues constraints", () => {
       }),
       "23514",
     );
+  });
+});
+
+describe("repository review, rating-state and ingestion-outbox constraints", () => {
+  const baseRepo = {
+    githubId: 11_000n,
+    nodeId: "R_review",
+    owner: "review-org",
+    name: "review-repo",
+    fullName: "review-org/review-repo",
+    listedAt: new Date(),
+  };
+
+  it("defaults review_state to pending, rating_state to rated and quality gate to unknown", async () => {
+    const [repo] = await handle.db
+      .insert(repos)
+      .values({
+        githubId: 11_100n,
+        nodeId: "R_defaults",
+        owner: "defaults-org",
+        name: "defaults-repo",
+        fullName: "defaults-org/defaults-repo",
+      })
+      .returning();
+    if (repo === undefined) throw new Error("repo insert returned no row");
+    expect(repo.reviewState).toBe("pending");
+    expect(repo.qualityGateStatus).toBe("unknown");
+    expect(repo.discoveryEvidence).toEqual({});
+    expect(repo.approvedAt).toBeNull();
+
+    const [issue] = await handle.db
+      .insert(issues)
+      .values({
+        githubId: 11_101n,
+        nodeId: "I_defaults",
+        repoId: repo.id,
+        number: 1,
+        title: "Default rating state",
+        state: "open",
+        githubCreatedAt: new Date(),
+        githubUpdatedAt: new Date(),
+        rating: 600,
+        points: 60,
+      })
+      .returning();
+    expect(issue?.ratingState).toBe("rated");
+  });
+
+  it("requires listed repos to be approved and approval metadata to agree with review_state", async () => {
+    await expectDbError(
+      handle.db.insert(repos).values({
+        ...baseRepo,
+        status: "listed",
+        reviewState: "pending",
+        approvedAt: null,
+      }),
+      "23514",
+    );
+    await expectDbError(
+      handle.db.insert(repos).values({
+        ...baseRepo,
+        githubId: 11_001n,
+        nodeId: "R_review_1",
+        status: "hidden",
+        reviewState: "approved",
+        approvedAt: null,
+      }),
+      "23514",
+    );
+    await expectDbError(
+      handle.db.insert(repos).values({
+        ...baseRepo,
+        githubId: 11_002n,
+        nodeId: "R_review_2",
+        status: "hidden",
+        reviewState: "pending",
+        approvedAt: new Date(),
+      }),
+      "23514",
+    );
+    await expectDbError(
+      handle.db.insert(repos).values({
+        ...baseRepo,
+        githubId: 11_003n,
+        nodeId: "R_review_3",
+        status: "hidden",
+        reviewState: "pending",
+        approvedBy: (await createUser(handle)).id,
+        approvedAt: null,
+      }),
+      "23514",
+    );
+
+    const approved = await createRepo(handle, {
+      status: "listed",
+      reviewState: "approved",
+      approvedAt: new Date(),
+    });
+    expect(approved.reviewState).toBe("approved");
+  });
+
+  it("enforces dismissed reasons, review metadata and discovery evidence shape", async () => {
+    await expectDbError(
+      handle.db.insert(repos).values({
+        ...baseRepo,
+        githubId: 11_010n,
+        nodeId: "R_dismiss_1",
+        status: "hidden",
+        reviewState: "dismissed",
+        approvedAt: null,
+        reviewReason: null,
+      }),
+      "23514",
+    );
+    await expectDbError(
+      handle.db.insert(repos).values({
+        ...baseRepo,
+        githubId: 11_011n,
+        nodeId: "R_dismiss_2",
+        status: "hidden",
+        reviewState: "dismissed",
+        approvedAt: null,
+        reviewReason: "   ",
+      }),
+      "23514",
+    );
+    const reviewer = await createUser(handle, { role: "admin" });
+    await expectDbError(
+      handle.db.insert(repos).values({
+        ...baseRepo,
+        githubId: 11_012n,
+        nodeId: "R_reviewed_by",
+        status: "hidden",
+        reviewState: "pending",
+        reviewedBy: reviewer.id,
+        reviewedAt: null,
+      }),
+      "23514",
+    );
+    await expectDbError(
+      handle.db.insert(repos).values({
+        ...baseRepo,
+        githubId: 11_013n,
+        nodeId: "R_evidence",
+        status: "hidden",
+        reviewState: "pending",
+        discoveryEvidence: [] as unknown as Record<string, unknown>,
+      }),
+      "23514",
+    );
+
+    const dismissed = await createRepo(handle, {
+      status: "hidden",
+      listedAt: null,
+      reviewState: "dismissed",
+      approvedAt: null,
+      reviewReason: "Does not meet quality gates.",
+      qualityGateStatus: "fail",
+      discoveryEvidence: { source: "search", query: "stars:>=5" },
+    });
+    expect(dismissed.reviewState).toBe("dismissed");
+    expect(dismissed.qualityGateStatus).toBe("fail");
+  });
+
+  it("accepts one outbox row per repo, rejects blank reasons and cascades with the repo", async () => {
+    const repo = await createRepo(handle);
+    await handle.db.insert(repoIngestionQueue).values({
+      repoId: repo.id,
+      reason: "admin_approved",
+      requestedAt: new Date(),
+    });
+    await expectDbError(
+      handle.db.insert(repoIngestionQueue).values({
+        repoId: repo.id,
+        reason: "admin_override",
+      }),
+      "23505",
+    );
+    const second = await createRepo(handle);
+    await expectDbError(
+      handle.db.insert(repoIngestionQueue).values({
+        repoId: second.id,
+        reason: "   ",
+      }),
+      "23514",
+    );
+    await handle.db.delete(repos).where(eq(repos.id, repo.id));
+    const remaining = await handle.db
+      .select()
+      .from(repoIngestionQueue)
+      .where(eq(repoIngestionQueue.repoId, repo.id));
+    expect(remaining).toEqual([]);
   });
 });
 

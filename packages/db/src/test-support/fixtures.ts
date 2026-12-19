@@ -36,6 +36,8 @@ export async function createRepo(
       name,
       fullName: `${owner}/${name}`,
       status: "listed",
+      reviewState: "approved",
+      approvedAt: new Date(),
       listedAt: new Date(),
       ...overrides,
     })
@@ -66,6 +68,7 @@ export async function createIssue(
       githubUpdatedAt: now,
       rating: 1200,
       ratingSource: "heuristic",
+      ratingState: "rated",
       ratingReasons: ["Fixture heuristic rating."],
       points: 120,
       ...overrides,

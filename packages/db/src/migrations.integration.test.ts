@@ -481,4 +481,164 @@ describe("migrations", () => {
       }
     }
   });
+
+  it("backfills repo approval and rating state when upgrading from 0004", async () => {
+    const client = new Client({ connectionString: resolveSafeTestDatabaseUrl() });
+    await client.connect();
+    try {
+      await resetToEmptySchema(client);
+
+      const journalRaw = await readFile(join(migrationsFolder, "meta", "_journal.json"), "utf8");
+      const journal = JSON.parse(journalRaw) as {
+        entries: Array<{ idx: number; when: number; tag: string }>;
+      };
+      const priorEntries = journal.entries.filter((entry) => entry.idx <= 4);
+      for (const entry of priorEntries) {
+        const sql = await readFile(join(migrationsFolder, `${entry.tag}.sql`), "utf8");
+        await client.query(sql);
+      }
+      const lastPrior = priorEntries.at(-1);
+      if (lastPrior === undefined) throw new Error("Missing prior migration entries");
+      await client.query("CREATE SCHEMA drizzle");
+      await client.query(
+        `CREATE TABLE drizzle.__drizzle_migrations (
+           id SERIAL PRIMARY KEY,
+           hash text NOT NULL,
+           created_at bigint
+         )`,
+      );
+      await client.query(
+        "INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ($1, $2)",
+        ["prior-schema-0004-test", lastPrior.when],
+      );
+
+      const listedAt = new Date("2026-02-01T00:00:00.000Z");
+      const removedListedAt = new Date("2026-03-01T00:00:00.000Z");
+      await client.query(
+        `INSERT INTO repos (github_id, node_id, owner, name, full_name, status, listed_at)
+         VALUES
+           (950001, 'R_old_listed', 'old-org', 'old-listed', 'old-org/old-listed', 'listed', $1),
+           (950002, 'R_old_hidden', 'old-org', 'old-hidden', 'old-org/old-hidden', 'hidden', NULL),
+           (950003, 'R_old_removed', 'old-org', 'old-removed', 'old-org/old-removed', 'removed', $2)`,
+        [listedAt, removedListedAt],
+      );
+      const listedId = (
+        await client.query<{ id: string }>("SELECT id FROM repos WHERE github_id = 950001")
+      ).rows[0]?.id;
+      if (listedId === undefined) throw new Error("Listed fixture repo missing");
+      await client.query(
+        `INSERT INTO issues (
+           github_id, node_id, repo_id, number, title, state,
+           github_created_at, github_updated_at, rating, rating_source, points
+         ) VALUES (950011, 'I_old_issue', $1, 1, 'Legacy issue', 'open',
+           now(), now(), 600, 'heuristic', 60)`,
+        [listedId],
+      );
+
+      await migrate(drizzle(client), { migrationsFolder });
+
+      const upgraded = await client.query<{
+        github_id: string;
+        status: string;
+        review_state: string;
+        approved_at: Date | null;
+        approved_by: string | null;
+        reviewed_by: string | null;
+        quality_gate_status: string;
+        discovery_evidence: Record<string, unknown>;
+      }>(
+        `SELECT github_id::text AS github_id, status::text AS status,
+           review_state::text AS review_state, approved_at, approved_by,
+           reviewed_by, quality_gate_status::text AS quality_gate_status,
+           discovery_evidence
+         FROM repos ORDER BY github_id`,
+      );
+      expect(
+        upgraded.rows.map((row) => ({
+          gid: row.github_id,
+          status: row.status,
+          reviewState: row.review_state,
+          approvedAt: row.approved_at?.toISOString() ?? null,
+          approvedBy: row.approved_by,
+          reviewedBy: row.reviewed_by,
+          qualityGate: row.quality_gate_status,
+          evidence: row.discovery_evidence,
+        })),
+      ).toEqual([
+        {
+          gid: "950001",
+          status: "listed",
+          reviewState: "approved",
+          approvedAt: listedAt.toISOString(),
+          approvedBy: null,
+          reviewedBy: null,
+          qualityGate: "unknown",
+          evidence: {},
+        },
+        {
+          gid: "950002",
+          status: "hidden",
+          reviewState: "pending",
+          approvedAt: null,
+          approvedBy: null,
+          reviewedBy: null,
+          qualityGate: "unknown",
+          evidence: {},
+        },
+        {
+          gid: "950003",
+          status: "removed",
+          reviewState: "approved",
+          approvedAt: removedListedAt.toISOString(),
+          approvedBy: null,
+          reviewedBy: null,
+          qualityGate: "unknown",
+          evidence: {},
+        },
+      ]);
+
+      const issueState = await client.query<{ rating_state: string }>(
+        "SELECT rating_state::text AS rating_state FROM issues WHERE github_id = 950011",
+      );
+      expect(issueState.rows).toEqual([{ rating_state: "rated" }]);
+
+      const indexes = await client.query<{ indexname: string }>(
+        `SELECT indexname FROM pg_indexes WHERE schemaname = 'public'
+           AND indexname IN (
+             'repo_ingestion_queue_pending_idx',
+             'issues_rating_state_idx',
+             'repos_review_status_trending_idx',
+             'repos_review_state_pushed_idx'
+           ) ORDER BY indexname`,
+      );
+      expect(indexes.rows.map((row) => row.indexname)).toEqual([
+        "issues_rating_state_idx",
+        "repo_ingestion_queue_pending_idx",
+        "repos_review_state_pushed_idx",
+        "repos_review_status_trending_idx",
+      ]);
+
+      const queueTable = await client.query(
+        "SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'repo_ingestion_queue'",
+      );
+      expect(queueTable.rows).toHaveLength(1);
+
+      let violation: unknown;
+      try {
+        await client.query(
+          "UPDATE repos SET review_state = 'pending', approved_at = NULL WHERE github_id = 950001",
+        );
+      } catch (error) {
+        violation = error;
+      }
+      expect(errorCode(violation)).toBe("23514");
+    } finally {
+      try {
+        await resetToEmptySchema(client);
+        await migrate(drizzle(client), { migrationsFolder });
+      } finally {
+        await client.end();
+      }
+    }
+  });
 });
