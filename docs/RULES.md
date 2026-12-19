@@ -120,18 +120,27 @@ the variable only.
   the UTC budget day reset in UTC and machine local time.
 - **Fallback:** a failed issue or exhausted budget writes a heuristic/label
   fallback (`"label"` when a strong label matched, otherwise `"heuristic"`),
-  clears AI metadata, and is picked up by a later run. Budget exhaustion stops
-  the batch so remaining issues retry later. Per-issue failures never fail the
-  whole batch.
+  clears AI metadata, sets `rating_state = 'rating_failed'`, and is picked up by
+  a later run. Budget exhaustion stops the batch so remaining issues retry later.
+  Per-issue failures never fail the whole batch.
+- **Rating state:** `issues.rating_state` is `pending`, `rated`, `rating_failed`
+  or `manual_review`. New rows inserted by `sync-issues` start `pending` when
+  the worker AI rater is configured and `rated` when AI is disabled. A
+  successful AI call stores `rated` unless `confidence` is strictly below
+  `AI_RATING_MANUAL_REVIEW_CONFIDENCE` (0.35), which stores `manual_review`.
+  Existing `manual`, `calibrated` and `ai` rows keep their stored rating, source
+  and `rating_state` on resync; refreshed heuristic/label rows reset to `rated`
+  when AI is disabled and preserve their existing `rating_state` when AI is
+  enabled.
 - **Idempotency:** an `ai` row whose model, prompt version and content hash
   still match is skipped before any budget or provider call. Legacy `ai` rows
-  with missing or stale model/prompt/hash are re-rated. Only issues in `listed`
-  repos are candidates. `manual` and `calibrated` rows are never selected or
-  updated.
-- **Enqueue/revalidate:** `sync-issues` enqueues `rate-ai` per listed repo with
-  a repo-scoped pg-boss singleton key; `rate-ai` enqueues `revalidate-web` with
-  `home`, `issues`, `repo-page` and affected `repo:{id}` tags, chunked to ≤20
-  tags.
+  with missing or stale model/prompt/hash are re-rated. Only issues in
+  approved+listed repos are candidates. `manual` and `calibrated` rows are
+  never selected or updated.
+- **Enqueue/revalidate:** `sync-issues` enqueues `rate-ai` once per
+  approved+listed repo with a repo-scoped pg-boss singleton key; `rate-ai`
+  enqueues `revalidate-web` with `home`, `issues`, `repo-page` and affected
+  `repo:{id}` tags, chunked to ≤20 tags.
 - **CLI:** `pnpm worker:rate-ai [--dry-run] [--limit N]` (also `--limit=N`).
   `--dry-run` prints each preview's title, rating and reason without writing
   issues or revalidating, but still consumes the call budget. `--limit N`
@@ -295,31 +304,79 @@ issues, age 30 days:
 - Decay `= (30 / 30 + 2) ^ 0.5 = sqrt(3) ≈ 1.73205`.
 - Score `= round4(3.77276 * 1.1 / 1.73205) = 2.396`.
 
-## 5. User tiers (`userTier`)
+## 5. Milestones (`milestoneFor`, `nextMilestone`) and claim gating (`claimRatingGate`)
 
-Tiers are data in `USER_TIERS`, ordered by threshold:
+### Milestones
 
-| Tier | Minimum points | Color token |
-| --- | --- | --- |
-| Novice | 0 | `tier-novice` |
-| Contributor | 200 | `tier-contributor` |
-| Adventurer | 800 | `tier-adventurer` |
-| Veteran | 2400 | `tier-veteran` |
-| Legend | 6000 | `tier-legend` |
+Milestones are an ordered ladder in `MILESTONES`
+(`packages/core/src/constants.ts`), lowest threshold first:
 
-- Negative totals are treated as 0 for the tier and progress (and reported as
-  0 in `totalPoints`), with a reason noting the clamp.
-- A user at exactly a threshold is in that tier.
-- Progress for a non-top tier reports points earned since the current tier's
-  minimum, the tier's span to the next threshold, points remaining to the next
-  tier, and `ratio = pointsIntoCurrentTier / tierSpanPoints` (0 to 1).
-- At Legend there is no next tier; `nextTier`, `tierSpanPoints` and
-  `pointsToNextTier` are `null`, and `ratio` is `1`.
+| Points | Name |
+| --- | --- |
+| 50 | Awakened |
+| 200 | Kindled |
+| 500 | Blazing |
+| 1000 | Radiant |
+| 2000 | Brilliant |
+| 4000 | Luminary |
+| 7500 | Starforged |
+| 12000 | Celestial |
+| 20000 | Legend |
 
-**Worked example.** A user with 250 points is Contributor (200+ points). They
-have 50 points into the tier, the Contributor-to-Adventurer span is 600, they
-need 550 more points for Adventurer, and their progress ratio is
-`50 / 600 ≈ 0.0833`.
+Each entry has `points`, `name`, `caption` and a nullable `rewardNote`;
+changing thresholds, names or captions is a constants-only edit. Both helpers
+are pure functions of the number passed in and validate integer input with zod
+(fractional, `NaN`, infinite and non-numeric input throws).
+
+- `milestoneFor(points)` returns the highest milestone whose threshold is at or
+  below the total. Negative totals and totals below 50 return `null`.
+- `nextMilestone(points)` returns the lowest milestone whose threshold is
+  strictly above the total. At or above 20000 it returns `null`.
+
+**Worked example.** `milestoneFor(250)` is Kindled (200); `nextMilestone(250)`
+is Blazing (500). `milestoneFor(20_000)` is Legend and `nextMilestone(20_000)`
+is `null`.
+
+Milestones are currently computed in `@osquest/core` only: there is no
+`milestones` table or UI yet. The earlier `userTier`/`tiers.ts` API and
+`USER_TIERS` constant were removed (see `docs/DECISIONS.md`).
+
+### Claim rating gate
+
+`claimRatingGate({ ratingSource, aiRatingEnabled, firstSyncedAtMs, nowMs, ratingState? })`
+decides whether an issue's current rating is final enough to accept a claim.
+It is pure and takes time as epoch milliseconds. When supplied, `ratingState`
+is checked before the source rules:
+
+- `manual_review` is rejected immediately
+  (`{ allowed: false, ratingInProgress: false }`) and is never unlocked by the
+  grace period.
+- `pending` and `rating_failed` are provisional regardless of
+  `aiRatingEnabled`: rejected with `ratingInProgress: true` until the issue was
+  first synced strictly more than `PROVISIONAL_GRACE_HOURS` (24) ago, then
+  allowed.
+- `rated` (or omitted `ratingState`) falls through to the rating-source rules:
+  - If `aiRatingEnabled` is `false`, every rating source is claimable
+    (heuristic/label ratings are the configured fallback).
+  - With `aiRatingEnabled` `true`, only final sources (`ai`, `manual`) are
+    claimable immediately: `{ allowed: true, ratingInProgress: false }`.
+  - Any other source (provisional `heuristic`/`label`) is
+    `{ allowed: false, ratingInProgress: true }` while the issue was first synced
+    less than `PROVISIONAL_GRACE_HOURS` (24) ago.
+  - After the 24-hour grace period (`nowMs - firstSyncedAtMs > 86_400_000`) the
+    provisional rating becomes claimable even with AI enabled, so an AI outage
+    cannot freeze claims forever.
+
+`MAX_ACTIVE_CLAIMS_PER_USER` is **5** and `PROVISIONAL_GRACE_HOURS` is **24**;
+both live in `packages/core/src/constants.ts`. The web flag `AI_RATING_ENABLED`
+(`@osquest/config` `webEnv`, default `false`) tells the claim path whether the
+worker's AI rater is configured; the public claim endpoint
+(`/api/claims/start`) still returns 501, so the flag does not drive claims yet.
+Claim persistence (`startClaim`, `abandonClaim` in `@osquest/db`) enforces the
+active-claim limit inside a transaction that locks the user row first, requires
+the repo to be approved+listed, passes `issues.rating_state` into
+`claimRatingGate`, and allows several users to hold active claims on the same
+issue.
 
 ## 6. Anti-abuse detection (`detectReciprocalPairs`, `isBurstFarming`)
 
@@ -379,6 +436,38 @@ the current week is inactive but last week was active, so the streak is still
 alive: `current: 2`, `best: 2`, and the reasons note that the current week is
 being treated as in progress. If the following week is also empty, a full week
 has passed with no activity and `current` resets to 0.
+
+## 8. Repository review, publication and rating-state eligibility
+
+- **Review state is separate from publication status.** A repo has
+  `review_state` (`pending | approved | dismissed`) and `status`
+  (`hidden | listed | removed`). Public pages and claim lookups expose only
+  repos with `review_state = 'approved' AND status = 'listed'`; every public
+  repo/issue query in `@osquest/db` enforces both conditions.
+- **Discovery and review.** `discover-repos` records every candidate as
+  `pending` + `hidden` with `discovery_evidence` and `quality_gate_status`
+  (`pass | fail | unknown`), including candidates that fail the search quality
+  gates, so a human can review them. Dismissed repos never resurface from
+  discovery or manual `worker:add-repo`. Approval records `approved_by` /
+  `approved_at`, lists the repo and upserts a durable outbox row in
+  `repo_ingestion_queue` (`admin_approved` or `admin_override`) that
+  `schedule-sync` drains. Dismissal hides the repo, clears approval metadata and
+  deletes any unprocessed outbox row. Deferral requires a future
+  `review_deferred_until` and a reason and leaves the repo pending. Overrides
+  require an explicit reason and are audited.
+- **Issue publication eligibility.**
+  `issuePublicationEligibility({ ratingState, firstSyncedAtMs, nowMs })` in
+  `@osquest/core` is the pure policy mirrored by SQL public issue queries:
+  - `rated` is eligible immediately.
+  - `manual_review` is never eligible.
+  - `pending` and `rating_failed` are provisional and eligible only once
+    `nowMs - firstSyncedAtMs > PROVISIONAL_GRACE_MS` (strictly more than 24
+    hours). SQL uses `created_at < now() - interval '24 hours'` for the same
+    strict boundary. This keeps an AI outage or failed rating from hiding
+    issues forever.
+  `manual_review` issues are hidden from public listing and claim lookups until
+  resolved; ineligible issues never leak through list, repo-detail, filter or
+  claim paths.
 
 ## Testing and change rules
 
