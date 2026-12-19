@@ -1,11 +1,34 @@
-import { classifyIssue, pointsForRating } from "@osquest/core";
+import {
+  classifyIssue,
+  MIN_SUBMISSION_OPEN_ISSUES,
+  manualDifficultySchema,
+  pointsForRating,
+} from "@osquest/core";
 import type { IssueFacts, IssuesPageResult } from "@osquest/github";
+import { z } from "zod";
 import type { JobContext } from "../context";
 import type { SyncIssuesPayload } from "../payloads";
 import { getRepoById, type IssueUpsertRow, upsertIssuesAndClose } from "../store";
 
 export const DEFAULT_SYNC_ISSUES_MAX_PAGES = 25;
 export const DEFAULT_SYNC_ISSUES_PAGE_SIZE = 50;
+
+const manualDifficultyHintSchema = z.object({
+  manualDifficulty: manualDifficultySchema,
+  manualDifficultyIssueCount: z.number().int().min(1).max(500).nullable().optional(),
+});
+
+/** Read the optional curator manual-difficulty hint stored on repos.discovery_evidence. */
+export function readManualDifficultyHint(
+  discoveryEvidence: Record<string, unknown>,
+): { readonly difficulty: "easy" | "medium" | "hard"; readonly issueCount: number } | null {
+  const parsed = manualDifficultyHintSchema.safeParse(discoveryEvidence);
+  if (!parsed.success) return null;
+  return {
+    difficulty: parsed.data.manualDifficulty,
+    issueCount: parsed.data.manualDifficultyIssueCount ?? MIN_SUBMISSION_OPEN_ISSUES,
+  };
+}
 
 function toUpsertRow(
   ctx: JobContext,
@@ -113,8 +136,10 @@ export async function syncIssuesHandler(
   }
 
   const rows = collected.map((issue) => toUpsertRow(ctx, row.primaryLanguage, issue));
+  const manualDifficulty = readManualDifficultyHint(row.discoveryEvidence);
   const { closed } = await upsertIssuesAndClose(ctx.pool, row.id, rows, ctx.now(), true, {
     aiEnabled: ctx.ai !== null,
+    manualDifficulty,
   });
   ctx.stats.itemsProcessed = rows.length;
   ctx.stats.closed = closed;

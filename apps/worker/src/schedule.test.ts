@@ -32,4 +32,17 @@ describe("Part 07 job schedules", () => {
     expect(() => parseJobPayload("verify-claims", { fastLane: "yes" })).toThrow(/Invalid payload/);
     expect(() => parseJobPayload("detect-reversals", { extra: true })).toThrow(/Invalid payload/);
   });
+
+  it("registers Part 08 submission checks and email delivery every minute", () => {
+    for (const name of ["check-submissions", "send-emails"] as const) {
+      const config = JOB_SCHEDULES[name];
+      expect(config.cron).toBe("* * * * *");
+      expect(config.localConcurrency).toBe(1);
+    }
+    expect(parseJobPayload("check-submissions", {})).toEqual({});
+    expect(parseJobPayload("check-submissions", { limit: 10 })).toEqual({ limit: 10 });
+    expect(parseJobPayload("send-emails", { limit: 25 })).toEqual({ limit: 25 });
+    expect(() => parseJobPayload("check-submissions", { limit: 0 })).toThrow(/Invalid payload/);
+    expect(() => parseJobPayload("send-emails", { limit: 1000 })).toThrow(/Invalid payload/);
+  });
 });

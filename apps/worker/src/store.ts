@@ -1,3 +1,9 @@
+import {
+  manualDifficultyReasons,
+  manualDifficultySchema,
+  pointsForRating,
+  ratingForManualDifficulty,
+} from "@osquest/core";
 import type { RepoFacts } from "@osquest/github";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -442,6 +448,15 @@ export interface IssueUpsertRow {
 export interface UpsertIssuesOptions {
   /** When AI rating is configured, new rows start pending until rate-ai runs. */
   readonly aiEnabled?: boolean;
+  /**
+   * Curator manual difficulty hint inherited from an approved submission:
+   * the lowest-numbered first `issueCount` rows are inserted/refreshed as
+   * `manual` with the hint's fixed rating and `rating_state = 'rated'`.
+   */
+  readonly manualDifficulty?: {
+    readonly difficulty: "easy" | "medium" | "hard";
+    readonly issueCount: number;
+  } | null;
 }
 
 /**
@@ -462,11 +477,38 @@ export async function upsertIssuesAndClose(
   options: UpsertIssuesOptions = {},
 ): Promise<{ readonly closed: number }> {
   const aiEnabled = options.aiEnabled === true;
-  const initialRatingState = aiEnabled ? "pending" : "rated";
+  const hint = options.manualDifficulty ?? null;
+  const manualDifficulty = hint === null ? null : manualDifficultySchema.parse(hint.difficulty);
+  const manualIds = new Set<string>();
+  if (hint !== null && manualDifficulty !== null) {
+    const count = Number.isInteger(hint.issueCount) ? Math.max(0, hint.issueCount) : 0;
+    const ordered = [...rows].sort((a, b) =>
+      a.number === b.number ? (a.githubId < b.githubId ? -1 : 1) : a.number - b.number,
+    );
+    for (const row of ordered.slice(0, count)) {
+      manualIds.add(row.githubId.toString());
+    }
+  }
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     for (const row of rows) {
+      const isManual = manualDifficulty !== null && manualIds.has(row.githubId.toString());
+      const manualRating = isManual ? ratingForManualDifficulty(manualDifficulty) : 0;
+      const effective = isManual
+        ? {
+            rating: manualRating,
+            ratingSource: "manual" as const,
+            ratingReasons: manualDifficultyReasons(manualDifficulty),
+            points: pointsForRating(manualRating),
+          }
+        : {
+            rating: row.rating,
+            ratingSource: row.ratingSource,
+            ratingReasons: row.ratingReasons,
+            points: row.points,
+          };
+      const initialRatingState = isManual ? "rated" : aiEnabled ? "pending" : "rated";
       await client.query(
         `INSERT INTO issues (
            github_id, node_id, repo_id, number, title, body_excerpt, mentioned_files_count,
@@ -507,11 +549,11 @@ export async function upsertIssuesAndClose(
           row.authorLogin,
           row.githubCreatedAt,
           row.githubUpdatedAt,
-          row.rating,
-          row.ratingSource,
-          JSON.stringify(row.ratingReasons),
+          effective.rating,
+          effective.ratingSource,
+          JSON.stringify(effective.ratingReasons),
           initialRatingState,
-          row.points,
+          effective.points,
           syncedAt,
           aiEnabled,
         ],

@@ -25,6 +25,13 @@ export type DeferFn = (
   resource: string,
 ) => Promise<boolean>;
 
+/** Email delivery settings available to worker jobs (Resend REST via fetch). */
+export interface EmailConfig {
+  readonly resendApiKey: string | null;
+  readonly from: string;
+  readonly curatorEmail: string | null;
+}
+
 export interface RuntimeParts {
   readonly pool: Pool;
   readonly db: Database;
@@ -39,6 +46,7 @@ export interface RuntimeParts {
   readonly revalidateSecret: string;
   readonly isDev: boolean;
   readonly ai: AiRuntime | null;
+  readonly email: EmailConfig;
 }
 
 export interface JobContext extends Omit<RuntimeParts, "github"> {

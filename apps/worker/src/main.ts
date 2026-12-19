@@ -66,6 +66,11 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     revalidateSecret: workerEnv.REVALIDATE_SECRET,
     isDev: workerEnv.NODE_ENV !== "production",
     ai,
+    email: {
+      resendApiKey: workerEnv.RESEND_API_KEY ?? null,
+      from: workerEnv.EMAIL_FROM,
+      curatorEmail: workerEnv.CURATOR_EMAIL ?? null,
+    },
   });
 
   await boss.start();

@@ -1,5 +1,6 @@
 import type { JobName } from "../payloads";
 import type { JobHandler } from "../runner";
+import { checkSubmissionsHandler } from "./check-submissions";
 import { detectReversalsHandler } from "./detect-reversals";
 import { discoverReposHandler } from "./discover-repos";
 import { expireClaimsHandler } from "./expire-claims";
@@ -9,6 +10,7 @@ import { refreshLeaderboardsHandler } from "./refresh-leaderboards";
 import { rerateIssuesHandler } from "./rerate-issues";
 import { revalidateWebHandler } from "./revalidate-web";
 import { scheduleSyncHandler } from "./schedule-sync";
+import { sendEmailsHandler } from "./send-emails";
 import { snapshotStarsHandler } from "./snapshot-stars";
 import { syncIssuesHandler } from "./sync-issues";
 import { syncRepoHandler } from "./sync-repo";
@@ -28,4 +30,6 @@ export const JOB_HANDLERS: Readonly<Record<JobName, JobHandler>> = Object.freeze
   "verify-claims": verifyClaimsHandler as JobHandler<"verify-claims">,
   "detect-reversals": detectReversalsHandler as JobHandler<"detect-reversals">,
   "expire-claims": expireClaimsHandler as JobHandler<"expire-claims">,
+  "check-submissions": checkSubmissionsHandler as JobHandler<"check-submissions">,
+  "send-emails": sendEmailsHandler as JobHandler<"send-emails">,
 });

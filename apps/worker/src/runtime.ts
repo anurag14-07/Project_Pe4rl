@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import type { PgBoss } from "pg-boss";
 import type { Logger } from "pino";
 import type { AiRuntime } from "./ai/runtime";
-import type { RuntimeParts } from "./context";
+import type { EmailConfig, RuntimeParts } from "./context";
 import type { GitHubPort } from "./github-port";
 import { JOB_HANDLERS } from "./jobs/index";
 import type { JobName } from "./payloads";
@@ -22,7 +22,14 @@ export interface RuntimeOptions {
   readonly revalidateSecret: string;
   readonly isDev: boolean;
   readonly ai?: AiRuntime | null;
+  readonly email?: Partial<EmailConfig>;
 }
+
+const DEFAULT_EMAIL_CONFIG: EmailConfig = {
+  resendApiKey: null,
+  from: "OSQuest <onboarding@resend.dev>",
+  curatorEmail: null,
+};
 
 function deferredSingletonKey(name: JobName, data: unknown): string {
   if (data !== null && typeof data === "object" && "repoId" in data) {
@@ -53,6 +60,7 @@ export function createRuntime(options: RuntimeOptions): {
     revalidateSecret: options.revalidateSecret,
     isDev: options.isDev,
     ai: options.ai ?? null,
+    email: { ...DEFAULT_EMAIL_CONFIG, ...options.email },
     enqueue: async (name, data, enqueueOptions) => {
       if (boss !== null) {
         return boss.send(name, data, {
