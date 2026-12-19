@@ -5,6 +5,7 @@ import {
   resetTestData,
   resolveSafeTestDatabaseUrl,
 } from "@osquest/db/test-support";
+import type { PgBoss } from "pg-boss";
 import pino from "pino";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createPgBoss, registerBoss } from "../boss";
@@ -41,14 +42,14 @@ function okFetch(): typeof fetch {
   return (async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) as typeof fetch;
 }
 
-export function makeHarness(handle: DatabaseHandle, fake: FakeGitHub) {
+export function makeHarness(handle: DatabaseHandle, fake: FakeGitHub, boss: PgBoss | null = null) {
   const logger = pino({ level: "silent" });
   return createRuntime({
     pool: handle.pool,
     db: handle.db,
     github: fake,
     logger,
-    boss: null,
+    boss,
     now: () => new Date(NOW),
     fetchFn: okFetch(),
     siteUrl: "http://localhost:3000",
@@ -83,12 +84,16 @@ async function appState(handle: DatabaseHandle): Promise<unknown> {
     `SELECT github_id::text AS gid, node_id, owner::text AS owner, name::text AS name,
        full_name::text AS full_name, description, summary, primary_language, topics,
        license_spdx, stars, forks, open_issues_count, pushed_at, github_created_at,
-       default_branch, is_archived, is_fork, status::text AS status, listed_at, last_synced_at, trending_score::text AS trending
+       default_branch, is_archived, is_fork, status::text AS status, review_state::text AS review_state,
+       approved_by, approved_at, reviewed_by, reviewed_at, review_reason, review_deferred_until,
+       discovery_evidence, quality_gate_status::text AS quality_gate_status,
+       listed_at, last_synced_at, trending_score::text AS trending
      FROM repos ORDER BY github_id`,
   );
   const issues = await handle.pool.query(
     `SELECT github_id::text AS gid, number, title, state::text AS state, labels, comments_count,
-       rating, rating_source::text AS rating_source, rating_reasons, points
+       rating, rating_source::text AS rating_source, rating_state::text AS rating_state,
+       rating_reasons, points
      FROM issues ORDER BY github_id`,
   );
   const maintainers = await handle.pool.query(
@@ -273,11 +278,110 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
     await runner.run("sync-repo", { repoId: seeded.id });
     const row = await getRepoById(handle.pool, seeded.id);
     expect(row?.status).toBe("hidden");
+    expect(row?.reviewState).toBe("approved");
+    expect(row?.approvedAt).not.toBeNull();
     const audits = await handle.pool.query(
       "SELECT action FROM audit_log WHERE target = $1 AND action = 'repo.archived'",
       [seeded.id],
     );
     expect(audits.rows).toHaveLength(1);
+
+    // Approved+hidden rows are not synced again until re-approved as listed.
+    fake.calls.length = 0;
+    const skipped = await runner.run("sync-repo", { repoId: seeded.id });
+    expect(skipped.skippedNotEligible).toBe(true);
+    expect(fake.calls).toEqual([]);
+  }, 60_000);
+
+  it("sync-repo and sync-issues skip pending, dismissed, removed and non-listed repos", async () => {
+    const pendingHidden = await seedRepo(handle, {
+      githubId: 351n,
+      nodeId: "R351",
+      owner: "gate",
+      name: "pending-hidden",
+      status: "hidden",
+    });
+    const approvedHidden = await seedRepo(handle, {
+      githubId: 352n,
+      nodeId: "R352",
+      owner: "gate",
+      name: "approved-hidden",
+      status: "hidden",
+    });
+    await handle.pool.query(
+      "UPDATE repos SET review_state = 'approved', approved_at = $2 WHERE id = $1",
+      [approvedHidden.id, NOW],
+    );
+    const dismissedHidden = await seedRepo(handle, {
+      githubId: 353n,
+      nodeId: "R353",
+      owner: "gate",
+      name: "dismissed-hidden",
+      status: "hidden",
+    });
+    await handle.pool.query(
+      `UPDATE repos SET review_state = 'dismissed', review_reason = 'dismissed for test',
+         reviewed_at = $2 WHERE id = $1`,
+      [dismissedHidden.id, NOW],
+    );
+    const removed = await seedRepo(handle, {
+      githubId: 355n,
+      nodeId: "R355",
+      owner: "gate",
+      name: "removed",
+      status: "removed",
+    });
+    await handle.pool.query(
+      "UPDATE repos SET review_state = 'approved', approved_at = $2 WHERE id = $1",
+      [removed.id, NOW],
+    );
+
+    for (const repo of [pendingHidden, approvedHidden, dismissedHidden, removed]) {
+      fake.calls.length = 0;
+      const repoStats = await runner.run("sync-repo", { repoId: repo.id });
+      if (repo.status === "removed") {
+        expect(repoStats.skippedRemoved).toBe(true);
+      } else {
+        expect(repoStats.skippedNotEligible).toBe(true);
+      }
+      expect(fake.calls).toEqual([]);
+
+      const issueStats = await runner.run("sync-issues", { repoId: repo.id });
+      if (repo.status === "removed") {
+        expect(issueStats.skippedRemoved).toBe(true);
+      } else {
+        expect(issueStats.skippedNotEligible).toBe(true);
+      }
+      expect(fake.calls).toEqual([]);
+    }
+    const audits = await handle.pool.query(
+      "SELECT COUNT(*)::int AS n FROM audit_log WHERE target = ANY($1::text[])",
+      [[pendingHidden.id, approvedHidden.id, dismissedHidden.id, removed.id]],
+    );
+    expect((audits.rows[0] as { n: number }).n).toBe(0);
+
+    // Control: an approved+listed repo still syncs normally.
+    const control = await seedRepo(handle, {});
+    fake.repos.set(
+      "octocat/hello-world",
+      makeRepoFacts({ githubId: 1296269n, owner: "octocat", name: "Hello-World", stars: 777 }),
+    );
+    fake.issuePages.set("octocat/hello-world", [
+      {
+        issues: [makeIssueFacts({ githubId: 9301n, nodeId: "I_gate_control", number: 1 })],
+        hasNextPage: false,
+        nextCursor: null,
+      },
+    ]);
+    const controlStats = await runner.run("sync-repo", { repoId: control.id });
+    expect(controlStats.skippedNotEligible).toBeUndefined();
+    expect(fake.calls).toContain("getRepo:octocat/Hello-World");
+    expect(fake.calls).toContain("issuesPage:octocat/Hello-World");
+    expect((await getRepoById(handle.pool, control.id))?.stars).toBe(777);
+    const controlIssues = await handle.pool.query(
+      "SELECT rating_state::text AS rating_state FROM issues WHERE github_id = 9301",
+    );
+    expect(controlIssues.rows).toEqual([{ rating_state: "rated" }]);
   }, 60_000);
 
   it("sync-issues: complete fetch closes absent, preserves manual/ai/calibrated ratings; truncated fetch does not", async () => {
@@ -422,7 +526,7 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
     expect(failedTruncated).toBe(true);
   }, 60_000);
 
-  it("discover-repos: gates filter, only hidden candidates written, rerun identical", async () => {
+  it("discover-repos records every candidate pending with evidence/gates and reruns identically", async () => {
     const good = makeRepoFacts({
       githubId: 201n,
       owner: "good",
@@ -476,10 +580,37 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
       perPage: 100,
     });
     expect(stats.candidatesFound).toBe(6);
-    expect(stats.itemsProcessed).toBe(1);
+    expect(stats.itemsProcessed).toBe(6);
+    expect(stats.rejected).toBe(5);
+    expect(stats.inserted).toBe(6);
     const stateAfterFirst = await appState(handle);
+    const rows = await handle.pool.query(
+      `SELECT github_id::text AS gid, status::text AS status, review_state::text AS review_state,
+              quality_gate_status::text AS gate, discovery_evidence
+       FROM repos ORDER BY github_id`,
+    );
+    expect(rows.rows).toHaveLength(6);
+    for (const row of rows.rows as Array<Record<string, unknown>>) {
+      expect(row).toMatchObject({ status: "hidden", review_state: "pending" });
+      const evidence = row.discovery_evidence as Record<string, unknown>;
+      expect(evidence).toMatchObject({
+        source: "search",
+        query: "topic:good-first-issue",
+        foundAt: NOW.toISOString(),
+      });
+    }
+    const gates = new Map(
+      (rows.rows as Array<{ gid: string; gate: string }>).map((row) => [row.gid, row.gate]),
+    );
+    expect(gates.get("201")).toBe("pass");
+    expect(gates.get("202")).toBe("fail");
+    expect(gates.get("203")).toBe("fail");
+    expect(gates.get("204")).toBe("fail");
+    expect(gates.get("205")).toBe("fail");
+    expect(gates.get("206")).toBe("fail");
     const row = await getRepoByFullName(handle.pool, "good/repo");
     expect(row?.status).toBe("hidden");
+    expect(row?.reviewState).toBe("pending");
 
     await runner.run("discover-repos", {
       queries: ["topic:good-first-issue"],
@@ -487,6 +618,52 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
       perPage: 100,
     });
     expect(await appState(handle)).toEqual(stateAfterFirst);
+  }, 60_000);
+
+  it("discover-repos never resurrects dismissed or removed rows", async () => {
+    const dismissedFacts = makeRepoFacts({
+      githubId: 211n,
+      owner: "bad",
+      name: "dismissed",
+      nodeId: "R_dismissed",
+    });
+    fake.searchItems = [dismissedFacts];
+    await runner.run("discover-repos", {
+      queries: ["topic:good-first-issue"],
+      maxPagesPerQuery: 1,
+      perPage: 100,
+    });
+    const dismissAction = await handle.pool.query(
+      `UPDATE repos
+       SET review_state = 'dismissed', approved_at = NULL, approved_by = NULL,
+           review_reason = 'not a fit', reviewed_at = now(),
+           discovery_evidence = '{"source":"manual"}'::jsonb
+       WHERE github_id = 211`,
+    );
+    expect(dismissAction.rowCount).toBe(1);
+
+    const stats = await runner.run("discover-repos", {
+      queries: ["topic:good-first-issue"],
+      maxPagesPerQuery: 1,
+      perPage: 100,
+    });
+    expect(stats).toMatchObject({ candidatesFound: 1, itemsProcessed: 1, rejected: 0 });
+    const row = await getRepoByFullName(handle.pool, "bad/dismissed");
+    expect(row?.status).toBe("hidden");
+    expect(row?.reviewState).toBe("dismissed");
+    expect(row?.reviewReason).toBe("not a fit");
+    expect(row?.discoveryEvidence).toEqual({ source: "manual" });
+
+    // Removed rows also stay removed on rediscovery.
+    await handle.pool.query("UPDATE repos SET status = 'removed' WHERE github_id = 211");
+    await runner.run("discover-repos", {
+      queries: ["topic:good-first-issue"],
+      maxPagesPerQuery: 1,
+      perPage: 100,
+    });
+    const removed = await getRepoByFullName(handle.pool, "bad/dismissed");
+    expect(removed?.status).toBe("removed");
+    expect(removed?.reviewState).toBe("dismissed");
   }, 60_000);
 
   it("schedule-sync due selection + quota guard", async () => {
@@ -550,10 +727,23 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
       status: "removed",
       lastSyncedAt: null,
     });
+    // Approved but hidden (for example archived) is still not scheduled.
+    await seedRepo(handle, {
+      githubId: 308n,
+      nodeId: "R308",
+      owner: "a",
+      name: "approved-hidden",
+      status: "hidden",
+      lastSyncedAt: hoursAgo(48),
+    });
+    await handle.pool.query(
+      "UPDATE repos SET review_state = 'approved', approved_at = $1 WHERE github_id = 308",
+      [NOW],
+    );
 
     const due = await listDueRepos(handle.pool, NOW, 100);
     const dueIds = due.map((r) => r.githubId.toString()).sort();
-    expect(dueIds).toEqual(["301", "303", "304", "306"]);
+    expect(dueIds).toEqual(["301", "303"]);
 
     // Fake sync targets for due repos so direct child runs succeed quietly.
     for (const repo of due) {
@@ -573,7 +763,8 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
     }
 
     const stats = await runner.run("schedule-sync", { batchLimit: 100 });
-    expect(stats.due).toBe(4);
+    expect(stats.due).toBe(2);
+    expect(stats.outboxProcessed).toBe(0);
 
     // Quota guard: below 20% remaining enqueues nothing.
     const before = (await jobRunStats(handle, "sync-repo")).length;
@@ -581,6 +772,150 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
     const guarded = await runner.run("schedule-sync", { batchLimit: 100 });
     expect(guarded.quotaGuard).toBe(true);
     expect((await jobRunStats(handle, "sync-repo")).length).toBe(before);
+  }, 60_000);
+
+  it("schedule-sync drains approved outbox rows in request order and marks ineligible rows processed", async () => {
+    const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3600_000);
+    const eligibleA = await seedRepo(handle, {
+      githubId: 311n,
+      nodeId: "R311",
+      owner: "outbox",
+      name: "eligible-a",
+      lastSyncedAt: hoursAgo(25),
+    });
+    const eligibleB = await seedRepo(handle, {
+      githubId: 312n,
+      nodeId: "R312",
+      owner: "outbox",
+      name: "eligible-b",
+      lastSyncedAt: hoursAgo(25),
+    });
+    const pendingHidden = await seedRepo(handle, {
+      githubId: 313n,
+      nodeId: "R313",
+      owner: "outbox",
+      name: "pending-hidden",
+      status: "hidden",
+      lastSyncedAt: null,
+    });
+    const approvedHidden = await seedRepo(handle, {
+      githubId: 314n,
+      nodeId: "R314",
+      owner: "outbox",
+      name: "approved-hidden",
+      status: "hidden",
+      lastSyncedAt: null,
+    });
+    await handle.pool.query(
+      "UPDATE repos SET review_state = 'approved', approved_at = $2 WHERE id = $1",
+      [approvedHidden.id, NOW],
+    );
+    const dismissedHidden = await seedRepo(handle, {
+      githubId: 315n,
+      nodeId: "R315",
+      owner: "outbox",
+      name: "dismissed-hidden",
+      status: "hidden",
+      lastSyncedAt: null,
+    });
+    await handle.pool.query(
+      `UPDATE repos SET review_state = 'dismissed', review_reason = 'no',
+         reviewed_at = $2 WHERE id = $1`,
+      [dismissedHidden.id, NOW],
+    );
+    const removed = await seedRepo(handle, {
+      githubId: 316n,
+      nodeId: "R316",
+      owner: "outbox",
+      name: "removed",
+      status: "removed",
+      lastSyncedAt: null,
+    });
+
+    const t0 = new Date(NOW.getTime() - 60_000);
+    const t1 = new Date(NOW.getTime() - 50_000);
+    const t2 = new Date(NOW.getTime() - 40_000);
+    const t3 = new Date(NOW.getTime() - 30_000);
+    const t4 = new Date(NOW.getTime() - 20_000);
+    const t5 = new Date(NOW.getTime() - 10_000);
+    await handle.pool.query(
+      `INSERT INTO repo_ingestion_queue (repo_id, reason, requested_at) VALUES
+         ($1,'admin_approved',$7),($2,'admin_approved',$8),($3,'admin_approved',$9),
+         ($4,'admin_override',$10),($5,'admin_approved',$11),($6,'admin_approved',$12)`,
+      [
+        eligibleB.id,
+        eligibleA.id,
+        pendingHidden.id,
+        approvedHidden.id,
+        dismissedHidden.id,
+        removed.id,
+        t0,
+        t1,
+        t2,
+        t3,
+        t4,
+        t5,
+      ],
+    );
+
+    const sent: Array<{ name: string; data: unknown; options: unknown }> = [];
+    const fakeBoss = {
+      async send(name: string, data: unknown, options?: unknown) {
+        sent.push({ name, data, options });
+        return "job-id";
+      },
+    } as unknown as PgBoss;
+    const { runner: outboxRunner } = makeHarness(handle, fake, fakeBoss);
+
+    // Quota guard leaves every outbox row pending.
+    fake.quota = { limit: 5000, remaining: 100 };
+    const guarded = await outboxRunner.run("schedule-sync", { batchLimit: 100 });
+    expect(guarded.quotaGuard).toBe(true);
+    expect(sent).toHaveLength(0);
+    const pendingAfterGuard = await handle.pool.query(
+      "SELECT COUNT(*)::int AS n FROM repo_ingestion_queue WHERE processed_at IS NULL",
+    );
+    expect((pendingAfterGuard.rows[0] as { n: number }).n).toBe(6);
+
+    fake.quota = { limit: 5000, remaining: 4999 };
+    const stats = await outboxRunner.run("schedule-sync", { batchLimit: 100 });
+    expect(stats).toMatchObject({
+      outboxProcessed: 6,
+      outboxEnqueued: 2,
+      due: 0,
+      enqueued: 0,
+    });
+    expect(sent.map((job) => ({ name: job.name, data: job.data }))).toEqual([
+      { name: "sync-repo", data: { repoId: eligibleB.id } },
+      { name: "sync-repo", data: { repoId: eligibleA.id } },
+    ]);
+    for (const job of sent) {
+      expect(job.options).toMatchObject({
+        singletonKey: `sync-repo:${(job.data as { repoId: string }).repoId}`,
+        priority: 1,
+      });
+    }
+    const outbox = await handle.pool.query(
+      `SELECT repo_id::text AS repo_id, processed_at,
+              extract(epoch from processed_at)::bigint AS processed_epoch
+       FROM repo_ingestion_queue ORDER BY requested_at`,
+    );
+    expect(outbox.rows).toHaveLength(6);
+    expect(
+      (outbox.rows as Array<{ processed_at: Date | null }>).every(
+        (row) => row.processed_at !== null,
+      ),
+    ).toBe(true);
+
+    // Simulate the enqueued sync jobs completing, then rerun: processed outbox
+    // rows are not re-enqueued and nothing else is due.
+    await handle.pool.query("UPDATE repos SET last_synced_at = $2 WHERE id = ANY($1::uuid[])", [
+      [eligibleA.id, eligibleB.id],
+      NOW,
+    ]);
+    const again = await outboxRunner.run("schedule-sync", { batchLimit: 100 });
+    expect(again).toMatchObject({ outboxProcessed: 0, outboxEnqueued: 0, due: 0 });
+    expect(sent).toHaveLength(2);
   }, 60_000);
 
   it("snapshot-stars idempotent per day; recompute-trending uses core score", async () => {
@@ -662,7 +997,8 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
     await runner.run("sync-issues", { repoId: seeded.id });
     const rows = await handle.pool.query(
       `SELECT github_id::text AS gid, mentioned_files_count AS files,
-              rating, rating_source::text AS rating_source, points
+              rating, rating_source::text AS rating_source,
+              rating_state::text AS rating_state, points
        FROM issues WHERE repo_id = $1 ORDER BY github_id`,
       [seeded.id],
     );
@@ -672,6 +1008,7 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
         files: 3,
         rating: 1000,
         rating_source: "heuristic",
+        rating_state: "rated",
         points: 100,
       },
       {
@@ -679,6 +1016,7 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
         files: 0,
         rating: 500,
         rating_source: "heuristic",
+        rating_state: "rated",
         points: 50,
       },
       {
@@ -686,6 +1024,7 @@ describe.skipIf(!hasTestDb)("worker jobs (integration)", () => {
         files: 2,
         rating: 700,
         rating_source: "heuristic",
+        rating_state: "rated",
         points: 70,
       },
     ]);
