@@ -400,3 +400,36 @@ export const BURST_FLAG_MERGE_COUNT = 5;
  * when the previous week was active. It only resets after a full empty week.
  */
 export const STREAK_GRACE_WEEKS = 1;
+
+// ---------------------------------------------------------------------------
+// Decorations (Part 09)
+// ---------------------------------------------------------------------------
+
+/** Merge-count badge thresholds (counted from merged PR ledger awards). */
+export const DECORATION_FIVE_MERGES = 5;
+/** Higher merge-count badge threshold. */
+export const DECORATION_TEN_MERGES = 10;
+/** Weekly streak badge threshold (best UTC-week run among merged awards). */
+export const DECORATION_WEEKLY_STREAK_4 = 4;
+/** Higher weekly streak badge threshold. */
+export const DECORATION_WEEKLY_STREAK_12 = 12;
+/** Distinct repo languages required for the polyglot badge. */
+export const DECORATION_POLYGLOT_LANGUAGES = 5;
+/**
+ * `helped_small_repo` requires a merged claim in a repo strictly below this
+ * many stars ("under 100 stars").
+ */
+export const DECORATION_HELPED_SMALL_REPO_MAX_STARS = 100;
+/** Hard issues required for `hard_hitter` (issues at or above the hard band). */
+export const DECORATION_HARD_HITTER_MERGES = 3;
+/**
+ * Issues rated at or above this value count as hard for `hard_hitter`.
+ * Mirrors the documented derived hard band start (1700) on the 500-2500 scale.
+ */
+export const DECORATION_HARD_RATING_MIN = 1700;
+/** `early_bird` window: the merge must land in the repo's first N listed days. */
+export const DECORATION_EARLY_BIRD_DAYS = 100;
+/** Early-bird window in milliseconds for epoch comparisons. */
+export const DECORATION_EARLY_BIRD_MS = DECORATION_EARLY_BIRD_DAYS * MS_PER_DAY;
+/** Maximum equipped badges on a profile (frames allow at most one). */
+export const MAX_EQUIPPED_BADGES = 3;
