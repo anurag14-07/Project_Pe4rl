@@ -48,7 +48,7 @@ export const JOB_SCHEDULES: Readonly<Record<JobName, JobScheduleConfig>> = Objec
     localConcurrency: 1,
     queue: { ...BASE_QUEUE, expireInSeconds: 3600 },
   },
-  // Enqueued by sync-issues per listed repo and runnable via pnpm worker:rate-ai; no cron.
+  // Enqueued by sync-issues per approved+listed repo and runnable via pnpm worker:rate-ai; no cron.
   "rate-ai": {
     localConcurrency: 1,
     queue: { ...BASE_QUEUE, expireInSeconds: 3600 },
@@ -59,10 +59,9 @@ export function deadLetterQueueName(name: JobName): string {
   return `${name}-dead-letter`;
 }
 
-/** Adaptive sync intervals, in minutes. Listed repos only; see jobs/schedule-sync.ts. */
+/** Adaptive sync intervals, in minutes. Approved+listed repos only; see jobs/schedule-sync.ts. */
 export const HOT_SYNC_INTERVAL_MINUTES = 45;
 export const QUIET_SYNC_INTERVAL_MINUTES = 24 * 60;
-export const HIDDEN_REPEAT_SYNC_INTERVAL_DAYS = 7;
 export const HOT_TRENDING_THRESHOLD = 1;
 export const HOT_RECENT_ACTIVITY_DAYS = 7;
 export const SCHEDULE_SYNC_DEFAULT_BATCH = 100;

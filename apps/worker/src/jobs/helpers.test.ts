@@ -44,18 +44,13 @@ describe("assertDirectDatabaseUrl", () => {
 
 describe("dueIntervalMinutes", () => {
   const now = new Date("2026-12-17T12:00:00Z");
-  it("listed hot repos sync more often than quiet ones; hidden repeats weekly", () => {
-    expect(dueIntervalMinutes({ status: "listed", trendingScore: "2", pushedAt: null }, now)).toBe(
-      45,
-    );
+  it("hot repos (trending or pushed within 7d) sync more often than quiet ones", () => {
+    expect(dueIntervalMinutes({ trendingScore: "2", pushedAt: null }, now)).toBe(45);
     expect(
-      dueIntervalMinutes(
-        { status: "listed", trendingScore: "0", pushedAt: new Date("2020-01-01T00:00:00Z") },
-        now,
-      ),
+      dueIntervalMinutes({ trendingScore: "0", pushedAt: new Date("2026-12-14T00:00:00Z") }, now),
+    ).toBe(45);
+    expect(
+      dueIntervalMinutes({ trendingScore: "0", pushedAt: new Date("2020-01-01T00:00:00Z") }, now),
     ).toBe(24 * 60);
-    expect(dueIntervalMinutes({ status: "hidden", trendingScore: "0", pushedAt: null }, now)).toBe(
-      7 * 24 * 60,
-    );
   });
 });

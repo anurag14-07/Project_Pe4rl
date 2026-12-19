@@ -62,6 +62,10 @@ export async function syncIssuesHandler(
     ctx.stats.skippedRemoved = true;
     return;
   }
+  if (row.reviewState !== "approved" || row.status !== "listed") {
+    ctx.stats.skippedNotEligible = true;
+    return;
+  }
 
   const maxPages = payload.maxPages ?? DEFAULT_SYNC_ISSUES_MAX_PAGES;
   const pageSize = payload.pageSize ?? DEFAULT_SYNC_ISSUES_PAGE_SIZE;
@@ -109,12 +113,14 @@ export async function syncIssuesHandler(
   }
 
   const rows = collected.map((issue) => toUpsertRow(ctx, row.primaryLanguage, issue));
-  const { closed } = await upsertIssuesAndClose(ctx.pool, row.id, rows, ctx.now(), true);
+  const { closed } = await upsertIssuesAndClose(ctx.pool, row.id, rows, ctx.now(), true, {
+    aiEnabled: ctx.ai !== null,
+  });
   ctx.stats.itemsProcessed = rows.length;
   ctx.stats.closed = closed;
   ctx.stats.truncated = false;
 
-  if (row.status === "listed") {
+  if (row.reviewState === "approved" && row.status === "listed") {
     await ctx.enqueue("rate-ai", { repoId: row.id }, { singletonKey: `rate-ai:${row.id}` });
   }
 }

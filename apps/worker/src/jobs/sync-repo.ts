@@ -102,6 +102,10 @@ export async function syncRepoHandler(ctx: JobContext, payload: RepoJobPayload):
     ctx.stats.skippedRemoved = true;
     return;
   }
+  if (row.reviewState !== "approved" || row.status !== "listed") {
+    ctx.stats.skippedNotEligible = true;
+    return;
+  }
 
   let facts: RepoFacts | null = null;
   let renamedFrom: string | null = null;
@@ -121,8 +125,9 @@ export async function syncRepoHandler(ctx: JobContext, payload: RepoJobPayload):
   }
 
   const now = ctx.now();
+  let listed = true;
   if (facts !== null) {
-    const upserted = await upsertRepoFacts(ctx.pool, facts, { insertStatus: row.status });
+    const upserted = await upsertRepoFacts(ctx.pool, facts, { insertStatus: "listed", now });
     if (renamedFrom !== null) {
       ctx.stats.renamedFrom = renamedFrom;
       await insertAudit(ctx.pool, "repo.renamed", row.id, {
@@ -140,6 +145,7 @@ export async function syncRepoHandler(ctx: JobContext, payload: RepoJobPayload):
         to: "hidden",
       });
       ctx.stats.archivedToHidden = true;
+      listed = false;
     }
     void upserted;
     await insertAudit(ctx.pool, "repo.synced", row.id, {
@@ -196,10 +202,12 @@ export async function syncRepoHandler(ctx: JobContext, payload: RepoJobPayload):
     }
   }
 
-  await ctx.enqueue(
-    "sync-issues",
-    { repoId: row.id },
-    { singletonKey: `sync-issues:${row.id}`, singletonSeconds: 3600 },
-  );
+  if (listed) {
+    await ctx.enqueue(
+      "sync-issues",
+      { repoId: row.id },
+      { singletonKey: `sync-issues:${row.id}`, singletonSeconds: 3600 },
+    );
+  }
   await ctx.revalidate([`repo:${row.id}`, "home"], "sync-repo");
 }
