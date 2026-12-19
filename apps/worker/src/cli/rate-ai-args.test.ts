@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseRateAiArgs } from "./rate-ai-args";
-import { formatRateAiSummary } from "./rate-ai-summary";
+import { formatRateAiDryRunFailure, formatRateAiSummary } from "./rate-ai-summary";
 
 describe("rate-ai CLI summary", () => {
   it("prints error categories and the budget reset in UTC and local time", () => {
@@ -40,6 +40,31 @@ describe("rate-ai CLI summary", () => {
     expect(line).toContain(
       "errors=0 errorCategories=none budget day 2026-12-18 resets 2026-12-19 00:00 UTC",
     );
+  });
+
+  it("includes the circuit-breaker category when the batch was aborted", () => {
+    const line = formatRateAiSummary(
+      {
+        itemsProcessed: 3,
+        rated: 0,
+        updated: 3,
+        fallbacks: 3,
+        errors: [{ kind: "http_404", message: "AI provider returned HTTP 404" }],
+        circuitBreakerCategory: "http_404",
+      },
+      new Date("2026-12-21T01:00:00Z"),
+    );
+    expect(line).toContain(
+      "errors=1 errorCategories=http_404:1 circuitBreaker=http_404 budget day 2026-12-21",
+    );
+  });
+
+  it("prints only the provider response body in dry-run, truncated to 300 chars", () => {
+    const body = `${"x".repeat(300)}extra`;
+    const line = formatRateAiDryRunFailure({ kind: "http_404", responseBody: body });
+    expect(line).toBe(`dry-run http_404: providerResponse=${"x".repeat(300)}`);
+    expect(line).not.toContain("extra");
+    expect(formatRateAiDryRunFailure({ kind: "network" })).toBeNull();
   });
 });
 

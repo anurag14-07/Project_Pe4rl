@@ -52,6 +52,17 @@ function okRating(rating: number, reason = "AI reason"): AiCompletionResult {
   };
 }
 
+function ratingWithConfidence(
+  rating: number,
+  reason: string,
+  confidence: number,
+): AiCompletionResult {
+  return {
+    ok: true,
+    content: JSON.stringify({ rating, reason, confidence }),
+  };
+}
+
 function makeAiConfig(overrides: Partial<AiConfig> = {}): AiConfig {
   return {
     baseUrl: "https://ai.example.test/v1",
@@ -109,11 +120,36 @@ async function seedRepo(
   handle: DatabaseHandle,
   overrides: Parameters<typeof makeRepoFacts>[0] & {
     status?: "listed" | "hidden" | "removed";
+    reviewState?: "pending" | "approved" | "dismissed";
   } = {},
 ): Promise<RepoRow> {
-  const { status = "listed", ...factsOverrides } = overrides;
+  const { status = "listed", reviewState, ...factsOverrides } = overrides;
   const facts = makeRepoFacts(factsOverrides);
   const { row } = await upsertRepoFacts(handle.pool, facts, { insertStatus: status });
+  if (reviewState !== undefined && reviewState !== row.reviewState) {
+    if (reviewState === "approved") {
+      await handle.pool.query(
+        "UPDATE repos SET review_state = 'approved', approved_at = COALESCE(approved_at, $2) WHERE id = $1",
+        [row.id, NOW],
+      );
+    } else if (reviewState === "dismissed") {
+      await handle.pool.query(
+        `UPDATE repos
+         SET review_state = 'dismissed', review_reason = 'test dismissal',
+             reviewed_at = COALESCE(reviewed_at, $2), approved_at = NULL, approved_by = NULL,
+             status = CASE WHEN status = 'listed' THEN 'hidden'::repo_status ELSE status END
+         WHERE id = $1`,
+        [row.id, NOW],
+      );
+    } else {
+      await handle.pool.query(
+        `UPDATE repos
+         SET review_state = 'pending', approved_at = NULL, approved_by = NULL
+         WHERE id = $1`,
+        [row.id],
+      );
+    }
+  }
   const seeded = await getRepoById(handle.pool, row.id);
   if (seeded === null) throw new Error("seed failed");
   return seeded;
@@ -131,6 +167,7 @@ interface IssueSeed {
   readonly rating: number;
   readonly ratingSource?: "heuristic" | "label" | "manual" | "ai" | "calibrated";
   readonly ratingReasons?: readonly string[];
+  readonly ratingState?: "pending" | "rated" | "rating_failed" | "manual_review";
   readonly ratingModel?: string | null;
   readonly ratingPromptVersion?: string | null;
   readonly ratingInputHash?: string | null;
@@ -147,11 +184,11 @@ async function insertIssue(
     `INSERT INTO issues (
        github_id, node_id, repo_id, number, title, body_excerpt, mentioned_files_count,
        state, labels, comments_count, github_created_at, github_updated_at,
-       rating, rating_source, rating_reasons, rating_model, rating_prompt_version,
+       rating, rating_source, rating_reasons, rating_state, rating_model, rating_prompt_version,
        rating_input_hash, points
      ) VALUES (
        $1,$2,$3,$4,$5,$6,$7,'open',$8,$9,$10,$10,
-       $11,$12::issue_rating_source,$13::jsonb,$14,$15,$16,$17
+       $11,$12::issue_rating_source,$13::jsonb,$18::issue_rating_state,$14,$15,$16,$17
      ) RETURNING id`,
     [
       seed.githubId.toString(),
@@ -171,6 +208,7 @@ async function insertIssue(
       seed.ratingPromptVersion ?? null,
       seed.ratingInputHash ?? null,
       Math.floor(seed.rating / 10),
+      seed.ratingState ?? "rated",
     ],
   );
   return (result.rows[0] as { id: string }).id;
@@ -181,6 +219,7 @@ interface IssueRow {
   gid: string;
   rating: number;
   rating_source: string;
+  rating_state: string;
   rating_reasons: string[];
   rating_model: string | null;
   rating_prompt_version: string | null;
@@ -191,7 +230,8 @@ interface IssueRow {
 async function issueRows(handle: DatabaseHandle, repoId?: string): Promise<IssueRow[]> {
   const result = await handle.pool.query(
     `SELECT id::text AS id, github_id::text AS gid, rating, rating_source::text AS rating_source,
-            rating_reasons, rating_model, rating_prompt_version, rating_input_hash, points
+            rating_state::text AS rating_state, rating_reasons, rating_model,
+            rating_prompt_version, rating_input_hash, points
      FROM issues ${repoId === undefined ? "" : "WHERE repo_id = $1"}
      ORDER BY github_id`,
     repoId === undefined ? [] : [repoId],
@@ -284,6 +324,7 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect(crash).toMatchObject({
       rating: 1140,
       rating_source: "ai",
+      rating_state: "rated",
       rating_reasons: ["Moderate bug fix"],
       rating_model: "test-model",
       rating_prompt_version: RATING_PROMPT_VERSION,
@@ -301,6 +342,7 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect(byGid.get("1002")).toMatchObject({
       rating: 1630,
       rating_source: "ai",
+      rating_state: "rated",
       rating_reasons: ["Feature with some design"],
       points: 163,
     });
@@ -329,13 +371,34 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect(JSON.stringify(await issueRows(handle))).toBe(snapshotBefore);
   });
 
-  it("re-rates stale legacy AI rows while pinning manual/calibrated rows, hidden repos and claims", async () => {
+  it("re-rates stale legacy AI rows while pinning manual/calibrated rows, non-eligible repos and claims", async () => {
     const repo = await seedRepo(handle, {});
     const hidden = await seedRepo(handle, {
       githubId: 222222n,
       nodeId: "R_hidden",
       name: "Hidden-Repo",
       status: "hidden",
+    });
+    const approvedHidden = await seedRepo(handle, {
+      githubId: 222223n,
+      nodeId: "R_approved_hidden",
+      name: "Approved-Hidden",
+      status: "hidden",
+      reviewState: "approved",
+    });
+    const dismissedHidden = await seedRepo(handle, {
+      githubId: 222224n,
+      nodeId: "R_dismissed_hidden",
+      name: "Dismissed-Hidden",
+      status: "hidden",
+      reviewState: "dismissed",
+    });
+    const removed = await seedRepo(handle, {
+      githubId: 222225n,
+      nodeId: "R_removed_ai",
+      name: "Removed",
+      status: "removed",
+      reviewState: "approved",
     });
     await insertIssue(handle, repo.id, {
       githubId: 2001n,
@@ -389,7 +452,34 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
       number: 1,
       title: "Hidden repo issue",
       rating: 500,
+      ratingState: "pending",
     });
+    const ineligibleIssues = [
+      await insertIssue(handle, approvedHidden.id, {
+        githubId: 2007n,
+        nodeId: "I_approved_hidden",
+        number: 1,
+        title: "Approved hidden repo issue",
+        rating: 500,
+        ratingState: "pending",
+      }),
+      await insertIssue(handle, dismissedHidden.id, {
+        githubId: 2008n,
+        nodeId: "I_dismissed_hidden",
+        number: 1,
+        title: "Dismissed hidden repo issue",
+        rating: 500,
+        ratingState: "pending",
+      }),
+      await insertIssue(handle, removed.id, {
+        githubId: 2009n,
+        nodeId: "I_removed_ai",
+        number: 1,
+        title: "Removed repo issue",
+        rating: 500,
+        ratingState: "pending",
+      }),
+    ];
     const user = await handle.pool.query(
       "INSERT INTO users (github_id, login) VALUES (777001, 'claim-user') RETURNING id",
     );
@@ -422,6 +512,7 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect(byGid.get("2001")).toMatchObject({
       rating: 1420,
       rating_source: "ai",
+      rating_state: "rated",
       rating_reasons: ["Re-rated legacy"],
       rating_model: "test-model",
       rating_prompt_version: RATING_PROMPT_VERSION,
@@ -431,6 +522,7 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect(byGid.get("2002")).toMatchObject({
       rating: 1050,
       rating_source: "ai",
+      rating_state: "rated",
       rating_reasons: ["Fresh model"],
       rating_model: "test-model",
       points: 105,
@@ -453,6 +545,7 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect(byGid.get("2005")).toMatchObject({
       rating: 1800,
       rating_source: "ai",
+      rating_state: "rated",
       rating_reasons: ["Unexpected call"],
       rating_model: "test-model",
       points: 180,
@@ -460,12 +553,25 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect(byGid.get("2006")).toMatchObject({
       rating: 500,
       rating_source: "heuristic",
+      rating_state: "pending",
       points: 50,
     });
+    for (const gid of ["2007", "2008", "2009"]) {
+      expect(byGid.get(gid)).toMatchObject({
+        rating: 500,
+        rating_source: "heuristic",
+        rating_state: "pending",
+        rating_model: null,
+        rating_prompt_version: null,
+        rating_input_hash: null,
+        points: 50,
+      });
+    }
     const hiddenRow = await handle.pool.query("SELECT rating_model FROM issues WHERE id = $1", [
       hiddenIssueId,
     ]);
     expect((hiddenRow.rows[0] as { rating_model: string | null }).rating_model).toBeNull();
+    expect(ineligibleIssues).toHaveLength(3);
 
     const claimsAfter = await handle.pool.query(
       `SELECT rating_at_claim, points_at_claim, difficulty_at_claim::text AS difficulty_at_claim,
@@ -475,7 +581,88 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect(claimsAfter.rows).toEqual(claimsBefore.rows);
   });
 
-  it("clamps hostile prompt-injection output and retries invalid output then falls back by label/heuristic", async () => {
+  it("stores low-confidence AI ratings as manual_review using a strict confidence threshold", async () => {
+    const repo = await seedRepo(handle, {});
+    await insertIssue(handle, repo.id, {
+      githubId: 2101n,
+      nodeId: "I_low_confidence",
+      number: 1,
+      title: "Low confidence issue",
+      rating: 500,
+      ratingState: "pending",
+    });
+    await insertIssue(handle, repo.id, {
+      githubId: 2102n,
+      nodeId: "I_boundary_confidence",
+      number: 2,
+      title: "Boundary confidence issue",
+      rating: 500,
+      ratingState: "pending",
+    });
+    await insertIssue(handle, repo.id, {
+      githubId: 2103n,
+      nodeId: "I_high_confidence",
+      number: 3,
+      title: "High confidence issue",
+      rating: 500,
+      ratingState: "pending",
+    });
+
+    const client = new ScriptedAiClient((request) => {
+      const userText = request.messages[1]?.content ?? "";
+      if (userText.includes("Low confidence issue")) {
+        return ratingWithConfidence(900, "Uncertain easy", 0.34);
+      }
+      if (userText.includes("Boundary confidence issue")) {
+        return ratingWithConfidence(1000, "Exactly threshold", 0.35);
+      }
+      return ratingWithConfidence(1200, "Confident medium", 0.36);
+    });
+    const { runner } = makeRouteHarness(handle, fake, { client });
+
+    const stats = await runner.run("rate-ai", {});
+    expect(stats).toMatchObject({ rated: 3, updated: 3, affectedRepos: 1 });
+    expect(client.requests).toHaveLength(3);
+
+    const rows = await issueRows(handle);
+    const byGid = new Map(rows.map((row) => [row.gid, row]));
+    expect(byGid.get("2101")).toMatchObject({
+      rating: 900,
+      rating_source: "ai",
+      rating_state: "manual_review",
+      rating_reasons: ["Uncertain easy"],
+      rating_model: "test-model",
+      points: 90,
+    });
+    expect(byGid.get("2102")).toMatchObject({
+      rating: 1000,
+      rating_source: "ai",
+      rating_state: "rated",
+      rating_reasons: ["Exactly threshold"],
+      points: 100,
+    });
+    expect(byGid.get("2103")).toMatchObject({
+      rating: 1200,
+      rating_source: "ai",
+      rating_state: "rated",
+      rating_reasons: ["Confident medium"],
+      points: 120,
+    });
+
+    // Current metadata (including manual_review rows) is skipped before any provider call.
+    const snapshot = JSON.stringify(await issueRows(handle));
+    const rerun = await runner.run("rate-ai", {});
+    expect(rerun).toMatchObject({
+      itemsProcessed: 3,
+      rated: 0,
+      updated: 0,
+      skippedCurrent: 3,
+    });
+    expect(client.requests).toHaveLength(3);
+    expect(JSON.stringify(await issueRows(handle))).toBe(snapshot);
+  });
+
+  it("clamps hostile prompt-injection output and falls back without retrying invalid output", async () => {
     const repo = await seedRepo(handle, {});
     await insertIssue(handle, repo.id, {
       githubId: 3001n,
@@ -501,6 +688,7 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect(injected).toMatchObject({
       rating: 2500,
       rating_source: "ai",
+      rating_state: "rated",
       rating_reasons: ["Injected"],
       points: 250,
     });
@@ -543,15 +731,16 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect(failed.errors).toHaveLength(2);
     expect(failed.errors.map((entry) => entry.kind)).toEqual(["invalid_json", "invalid_json"]);
     expect(failed).toMatchObject({ rated: 0, fallbacks: 2, updated: 2 });
-    expect(invalidClient.requests).toHaveLength(6);
-    expect(retrySleeps).toEqual([500, 1000, 500, 1000]);
-    expect(await budgetCalls(handle, "2026-12-17")).toBe(6);
+    expect(invalidClient.requests).toHaveLength(2);
+    expect(retrySleeps).toEqual([]);
+    expect(await budgetCalls(handle, "2026-12-17")).toBe(2);
 
     const fallbackRows = await issueRows(handle, repo2.id);
     const fallbackByGid = new Map(fallbackRows.map((row) => [row.gid, row]));
     expect(fallbackByGid.get("3101")).toMatchObject({
       rating: 700,
       rating_source: "heuristic",
+      rating_state: "rating_failed",
       rating_model: null,
       rating_prompt_version: null,
       rating_input_hash: null,
@@ -563,6 +752,7 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect(fallbackByGid.get("3102")).toMatchObject({
       rating: 600,
       rating_source: "label",
+      rating_state: "rating_failed",
       rating_model: null,
       rating_prompt_version: null,
       rating_input_hash: null,
@@ -583,12 +773,14 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect(laterRows.get("3101")).toMatchObject({
       rating: 980,
       rating_source: "ai",
+      rating_state: "rated",
       rating_model: "test-model",
       points: 98,
     });
     expect(laterRows.get("3102")).toMatchObject({
       rating: 1220,
       rating_source: "ai",
+      rating_state: "rated",
       points: 122,
     });
   });
@@ -605,7 +797,12 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
       rating: 500,
     });
     const clock = { now: new Date(NOW) };
-    const failingClient = new ScriptedAiClient(() => ({ ok: true, content: "invalid" }));
+    const failingClient = new ScriptedAiClient(() => ({
+      ok: false,
+      kind: "http",
+      status: 503,
+      message: "AI provider returned HTTP 503",
+    }));
     const { runner } = makeRouteHarness(handle, fake, {
       clock,
       client: failingClient,
@@ -616,11 +813,12 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect(failingClient.requests).toHaveLength(2);
     expect(first).toMatchObject({ rated: 0, fallbacks: 1, budgetExhausted: true });
     expect(first.errors).toHaveLength(1);
-    expect(first.errors[0]).toMatchObject({ kind: "invalid_json" });
+    expect(first.errors[0]).toMatchObject({ kind: "http_503" });
     expect(await budgetCalls(handle, "2026-12-17")).toBe(2);
     expect((await issueRows(handle, repo.id))[0]).toMatchObject({
       rating: 700,
       rating_source: "heuristic",
+      rating_state: "rating_failed",
       rating_model: null,
       points: 70,
     });
@@ -647,6 +845,7 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     expect((await issueRows(handle, repo.id))[0]).toMatchObject({
       rating: 1400,
       rating_source: "ai",
+      rating_state: "rated",
       rating_model: "test-model",
       rating_prompt_version: RATING_PROMPT_VERSION,
       points: 140,
@@ -720,15 +919,134 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     ).toBeGreaterThan(0);
   });
 
-  it("sync-issues enqueues rate-ai once per listed repo with a repo singleton key and skips hidden repos", async () => {
+  it("opens the configuration-error circuit breaker after three 404s and aborts the batch", async () => {
+    const repo = await seedRepo(handle, {});
+    for (let index = 1; index <= 5; index += 1) {
+      await insertIssue(handle, repo.id, {
+        githubId: 7000n + BigInt(index),
+        nodeId: `I_404_${index}`,
+        number: index,
+        title: `Missing endpoint issue ${index}`,
+        bodyExcerpt: "x".repeat(120),
+        labels: [],
+        rating: 500,
+      });
+    }
+    const client = new ScriptedAiClient(() => ({
+      ok: false,
+      kind: "http",
+      status: 404,
+      message: "AI provider returned HTTP 404",
+      responseBody: "models/foo is not found",
+    }));
+    const { runner } = makeRouteHarness(handle, fake, {
+      client,
+      ai: makeAiConfig({ dailyCallBudget: 10 }),
+    });
+
+    const stats = await runner.run("rate-ai", {});
+    expect(client.requests).toHaveLength(3);
+    expect(stats).toMatchObject({
+      itemsProcessed: 3,
+      rated: 0,
+      fallbacks: 3,
+      updated: 3,
+      circuitBreakerCategory: "http_404",
+    });
+    expect(stats.errors).toHaveLength(3);
+    expect(stats.errors.map((entry) => entry.kind)).toEqual(["http_404", "http_404", "http_404"]);
+    expect(await budgetCalls(handle, "2026-12-17")).toBe(3);
+    const rows = await issueRows(handle, repo.id);
+    expect(rows).toHaveLength(5);
+    expect(rows.every((row) => row.rating_source === "heuristic")).toBe(true);
+    // Three failures trip the breaker with rating_failed; the remaining two are untouched.
+    // Candidate order is by issue UUID, so any three of the five may be attempted.
+    expect(rows.filter((row) => row.rating_state === "rating_failed")).toHaveLength(3);
+    expect(rows.filter((row) => row.rating_state === "rated")).toHaveLength(2);
+  });
+
+  it("returns the provider response body only as a dry-run failure diagnostic", async () => {
+    const repo = await seedRepo(handle, {});
+    await insertIssue(handle, repo.id, {
+      githubId: 7101n,
+      nodeId: "I_dry_404",
+      number: 1,
+      title: "Dry-run missing endpoint",
+      bodyExcerpt: "x".repeat(120),
+      labels: [],
+      rating: 500,
+    });
+    const body = '{"error":{"message":"models/foo is not found","status":"NOT_FOUND"}}';
+    const client = new ScriptedAiClient(() => ({
+      ok: false,
+      kind: "http",
+      status: 404,
+      message: "AI provider returned HTTP 404",
+      responseBody: body,
+    }));
+    const { runner } = makeRouteHarness(handle, fake, {
+      client,
+      ai: makeAiConfig({ dailyCallBudget: 10 }),
+    });
+
+    const dry = await runner.run("rate-ai", { dryRun: true });
+    expect(dry).toMatchObject({
+      itemsProcessed: 1,
+      rated: 0,
+      fallbacks: 0,
+      dryRunFailures: [{ repoId: repo.id, kind: "http_404", responseBody: body }],
+    });
+    expect(dry.errors).toEqual([
+      {
+        repoId: repo.id,
+        kind: "http_404",
+        message: "AI provider returned HTTP 404",
+      },
+    ]);
+    expect(JSON.stringify(dry.errors)).not.toContain("models/foo");
+    expect((await issueRows(handle, repo.id))[0]?.rating).toBe(500);
+
+    const real = await runner.run("rate-ai", {});
+    expect(real.dryRunFailures).toBeUndefined();
+    expect(JSON.stringify(real)).not.toContain("models/foo");
+  });
+
+  it("sync-issues enqueues rate-ai once per approved+listed repo and skips non-eligible repos", async () => {
     const listed = await seedRepo(handle, {});
     const hidden = await seedRepo(handle, {
-      githubId: 333333n,
+      githubId: 333331n,
       nodeId: "R_hidden_sync",
       name: "Hidden-Sync",
       status: "hidden",
     });
-    fake.issuePages.set("octocat/hello-world", [
+    const approvedHidden = await seedRepo(handle, {
+      githubId: 333332n,
+      nodeId: "R_approved_hidden_sync",
+      name: "Approved-Hidden-Sync",
+      status: "hidden",
+      reviewState: "approved",
+    });
+    const dismissedHidden = await seedRepo(handle, {
+      githubId: 333333n,
+      nodeId: "R_dismissed_hidden_sync",
+      name: "Dismissed-Hidden-Sync",
+      status: "hidden",
+      reviewState: "dismissed",
+    });
+    const removed = await seedRepo(handle, {
+      githubId: 333334n,
+      nodeId: "R_removed_sync",
+      name: "Removed-Sync",
+      status: "removed",
+      reviewState: "approved",
+    });
+    const ineligible: Array<{ repo: RepoRow; gid: bigint; nodeId: string }> = [
+      { repo: hidden, gid: 6002n, nodeId: "I_sync_hidden" },
+      { repo: approvedHidden, gid: 6003n, nodeId: "I_sync_approved_hidden" },
+      { repo: dismissedHidden, gid: 6004n, nodeId: "I_sync_dismissed_hidden" },
+      { repo: removed, gid: 6005n, nodeId: "I_sync_removed" },
+    ];
+    fake.issuePages.set(listed.fullName.toLowerCase(), [
       {
         issues: [
           makeIssueFacts({
@@ -743,21 +1061,23 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
         nextCursor: null,
       },
     ]);
-    fake.issuePages.set("octocat/hidden-sync", [
-      {
-        issues: [
-          makeIssueFacts({
-            githubId: 6002n,
-            nodeId: "I_sync_hidden",
-            number: 1,
-            title: "Hidden sync issue",
-            labels: [],
-          }),
-        ],
-        hasNextPage: false,
-        nextCursor: null,
-      },
-    ]);
+    for (const entry of ineligible) {
+      fake.issuePages.set(entry.repo.fullName.toLowerCase(), [
+        {
+          issues: [
+            makeIssueFacts({
+              githubId: entry.gid,
+              nodeId: entry.nodeId,
+              number: 1,
+              title: "Ineligible sync issue",
+              labels: [],
+            }),
+          ],
+          hasNextPage: false,
+          nextCursor: null,
+        },
+      ]);
+    }
     const sent: Array<{ name: string; data: unknown; options: unknown }> = [];
     const fakeBoss = {
       async send(name: string, data: unknown, options?: unknown) {
@@ -767,14 +1087,274 @@ describe.skipIf(!hasTestDb)("rate-ai (integration)", () => {
     } as unknown as PgBoss;
     const { runner } = makeRouteHarness(handle, fake, { boss: fakeBoss });
 
-    await runner.run("sync-issues", { repoId: listed.id });
-    await runner.run("sync-issues", { repoId: hidden.id });
+    const listedStats = await runner.run("sync-issues", { repoId: listed.id });
+    expect(listedStats.itemsProcessed).toBe(1);
+    expect(listedStats.skippedNotEligible).toBeUndefined();
+    for (const entry of ineligible) {
+      const stats = await runner.run("sync-issues", { repoId: entry.repo.id });
+      if (entry.repo.status === "removed") {
+        expect(stats.skippedRemoved).toBe(true);
+      } else {
+        expect(stats.skippedNotEligible).toBe(true);
+      }
+    }
 
     expect(sent).toEqual([
       {
         name: "rate-ai",
         data: { repoId: listed.id },
         options: { singletonKey: `rate-ai:${listed.id}` },
+      },
+    ]);
+    expect(fake.calls).toEqual([`issuesPage:${listed.fullName}`]);
+  });
+
+  it("sync-issues sets rating_state by AI configuration and preserves final rating states", async () => {
+    // AI disabled: new/refreshed heuristic+label rows become rated; AI/manual
+    // final states and their ratings are preserved.
+    const disabledRepo = await seedRepo(handle, {});
+    await insertIssue(handle, disabledRepo.id, {
+      githubId: 8101n,
+      nodeId: "I_disabled_heuristic_pending",
+      number: 1,
+      title: "Reactivated heuristic issue",
+      rating: 500,
+      ratingState: "pending",
+    });
+    await insertIssue(handle, disabledRepo.id, {
+      githubId: 8102n,
+      nodeId: "I_disabled_label_failed",
+      number: 2,
+      title: "Reactivated label issue",
+      labels: ["good first issue"],
+      rating: 500,
+      ratingSource: "label",
+      ratingState: "rating_failed",
+    });
+    await insertIssue(handle, disabledRepo.id, {
+      githubId: 8103n,
+      nodeId: "I_disabled_ai_manual_review",
+      number: 3,
+      title: "AI uncertain issue",
+      rating: 1500,
+      ratingSource: "ai",
+      ratingReasons: ["AI uncertain"],
+      ratingState: "manual_review",
+      ratingModel: "test-model",
+      ratingPromptVersion: RATING_PROMPT_VERSION,
+      ratingInputHash: "hash-8103",
+    });
+    await insertIssue(handle, disabledRepo.id, {
+      githubId: 8104n,
+      nodeId: "I_disabled_ai_rated",
+      number: 4,
+      title: "AI confident issue",
+      rating: 1200,
+      ratingSource: "ai",
+      ratingReasons: ["AI confident"],
+      ratingState: "rated",
+      ratingModel: "test-model",
+      ratingPromptVersion: RATING_PROMPT_VERSION,
+      ratingInputHash: "hash-8104",
+    });
+    fake.issuePages.set(disabledRepo.fullName.toLowerCase(), [
+      {
+        issues: [
+          makeIssueFacts({
+            githubId: 8101n,
+            nodeId: "I_disabled_heuristic_pending",
+            number: 1,
+            title: "Reactivated heuristic issue",
+            labels: [],
+          }),
+          makeIssueFacts({
+            githubId: 8102n,
+            nodeId: "I_disabled_label_failed",
+            number: 2,
+            title: "Reactivated label issue",
+            labels: ["good first issue"],
+          }),
+          makeIssueFacts({
+            githubId: 8103n,
+            nodeId: "I_disabled_ai_manual_review",
+            number: 3,
+            title: "AI uncertain issue",
+            labels: ["hard"],
+          }),
+          makeIssueFacts({
+            githubId: 8104n,
+            nodeId: "I_disabled_ai_rated",
+            number: 4,
+            title: "AI confident issue",
+            labels: ["hard"],
+          }),
+          makeIssueFacts({
+            githubId: 8105n,
+            nodeId: "I_disabled_new",
+            number: 5,
+            title: "New issue while AI disabled",
+            labels: [],
+          }),
+        ],
+        hasNextPage: false,
+        nextCursor: null,
+      },
+    ]);
+    const { runner: disabledRunner } = makeRouteHarness(handle, fake, { ai: null });
+    await disabledRunner.run("sync-issues", { repoId: disabledRepo.id });
+
+    const disabledRows = await issueRows(handle, disabledRepo.id);
+    const disabledByGid = new Map(disabledRows.map((row) => [row.gid, row]));
+    expect(disabledByGid.get("8101")).toMatchObject({ rating_state: "rated" });
+    expect(disabledByGid.get("8102")).toMatchObject({
+      rating_source: "label",
+      rating_state: "rated",
+    });
+    expect(disabledByGid.get("8103")).toMatchObject({
+      rating: 1500,
+      rating_source: "ai",
+      rating_state: "manual_review",
+      rating_reasons: ["AI uncertain"],
+      rating_model: "test-model",
+      rating_input_hash: "hash-8103",
+      points: 150,
+    });
+    expect(disabledByGid.get("8104")).toMatchObject({
+      rating: 1200,
+      rating_source: "ai",
+      rating_state: "rated",
+      rating_reasons: ["AI confident"],
+      points: 120,
+    });
+    expect(disabledByGid.get("8105")).toMatchObject({ rating_state: "rated" });
+
+    // AI enabled: new rows start pending and existing heuristic/label states
+    // are preserved (including provisional states awaiting rate-ai).
+    const enabledRepo = await seedRepo(handle, {
+      githubId: 777777n,
+      nodeId: "R_ai_enabled",
+      name: "AI-Enabled-Repo",
+    });
+    await insertIssue(handle, enabledRepo.id, {
+      githubId: 8201n,
+      nodeId: "I_enabled_heuristic_pending",
+      number: 1,
+      title: "Still pending heuristic issue",
+      rating: 500,
+      ratingState: "pending",
+    });
+    await insertIssue(handle, enabledRepo.id, {
+      githubId: 8202n,
+      nodeId: "I_enabled_heuristic_failed",
+      number: 2,
+      title: "Still failed heuristic issue",
+      rating: 500,
+      ratingState: "rating_failed",
+    });
+    await insertIssue(handle, enabledRepo.id, {
+      githubId: 8203n,
+      nodeId: "I_enabled_ai_manual_review",
+      number: 3,
+      title: "AI uncertain kept issue",
+      rating: 1400,
+      ratingSource: "ai",
+      ratingReasons: ["AI uncertain"],
+      ratingState: "manual_review",
+      ratingModel: "other-model",
+      ratingPromptVersion: "old-prompt",
+      ratingInputHash: "hash-8203",
+    });
+    await insertIssue(handle, enabledRepo.id, {
+      githubId: 8204n,
+      nodeId: "I_enabled_manual",
+      number: 4,
+      title: "Manual pinned issue",
+      rating: 2000,
+      ratingSource: "manual",
+      ratingReasons: ["Manual pin"],
+      ratingState: "rated",
+    });
+    fake.issuePages.set(enabledRepo.fullName.toLowerCase(), [
+      {
+        issues: [
+          makeIssueFacts({
+            githubId: 8201n,
+            nodeId: "I_enabled_heuristic_pending",
+            number: 1,
+            title: "Still pending heuristic issue",
+            labels: [],
+          }),
+          makeIssueFacts({
+            githubId: 8202n,
+            nodeId: "I_enabled_heuristic_failed",
+            number: 2,
+            title: "Still failed heuristic issue",
+            labels: [],
+          }),
+          makeIssueFacts({
+            githubId: 8203n,
+            nodeId: "I_enabled_ai_manual_review",
+            number: 3,
+            title: "AI uncertain kept issue",
+            labels: [],
+          }),
+          makeIssueFacts({
+            githubId: 8204n,
+            nodeId: "I_enabled_manual",
+            number: 4,
+            title: "Manual pinned issue",
+            labels: [],
+          }),
+          makeIssueFacts({
+            githubId: 8205n,
+            nodeId: "I_enabled_new",
+            number: 5,
+            title: "New issue while AI enabled",
+            labels: [],
+          }),
+        ],
+        hasNextPage: false,
+        nextCursor: null,
+      },
+    ]);
+    const enabledSent: Array<{ name: string; data: unknown; options: unknown }> = [];
+    const fakeBoss = {
+      async send(name: string, data: unknown, options?: unknown) {
+        enabledSent.push({ name, data, options });
+        return "job-id";
+      },
+    } as unknown as PgBoss;
+    const { runner: enabledRunner } = makeRouteHarness(handle, fake, { boss: fakeBoss });
+    await enabledRunner.run("sync-issues", { repoId: enabledRepo.id });
+
+    const enabledRows = await issueRows(handle, enabledRepo.id);
+    const enabledByGid = new Map(enabledRows.map((row) => [row.gid, row]));
+    expect(enabledByGid.get("8201")).toMatchObject({ rating_state: "pending" });
+    expect(enabledByGid.get("8202")).toMatchObject({ rating_state: "rating_failed" });
+    expect(enabledByGid.get("8203")).toMatchObject({
+      rating: 1400,
+      rating_source: "ai",
+      rating_state: "manual_review",
+      rating_reasons: ["AI uncertain"],
+      rating_model: "other-model",
+      points: 140,
+    });
+    expect(enabledByGid.get("8204")).toMatchObject({
+      rating: 2000,
+      rating_source: "manual",
+      rating_state: "rated",
+      rating_reasons: ["Manual pin"],
+      points: 200,
+    });
+    expect(enabledByGid.get("8205")).toMatchObject({
+      rating_source: "heuristic",
+      rating_state: "pending",
+    });
+    expect(enabledSent).toEqual([
+      {
+        name: "rate-ai",
+        data: { repoId: enabledRepo.id },
+        options: { singletonKey: `rate-ai:${enabledRepo.id}` },
       },
     ]);
   });

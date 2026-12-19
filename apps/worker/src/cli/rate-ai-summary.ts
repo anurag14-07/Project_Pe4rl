@@ -1,3 +1,5 @@
+import { truncateAiResponseBody } from "../ai/client";
+
 export interface RateAiSummaryStats {
   readonly itemsProcessed?: unknown;
   readonly rated?: unknown;
@@ -6,6 +8,7 @@ export interface RateAiSummaryStats {
   readonly skippedCurrent?: unknown;
   readonly affectedRepos?: unknown;
   readonly budgetExhausted?: unknown;
+  readonly circuitBreakerCategory?: unknown;
   readonly errors?: unknown;
 }
 
@@ -35,6 +38,23 @@ function errorCategories(errors: readonly unknown[]): string {
     .join(",");
 }
 
+export interface RateAiDryRunFailure {
+  readonly kind?: unknown;
+  readonly responseBody?: unknown;
+}
+
+/**
+ * Formats one dry-run failed-call diagnostic line. Only the provider response
+ * body is printed (truncated to 300 characters), never request headers or keys.
+ */
+export function formatRateAiDryRunFailure(failure: RateAiDryRunFailure): string | null {
+  if (typeof failure.responseBody !== "string" || failure.responseBody.length === 0) {
+    return null;
+  }
+  const kind = typeof failure.kind === "string" ? failure.kind : "unknown";
+  return `dry-run ${kind}: providerResponse=${truncateAiResponseBody(failure.responseBody)}`;
+}
+
 /**
  * Formats the one-line `worker:rate-ai` summary, including stored error
  * categories and the next UTC budget-day reset in UTC and machine local time.
@@ -48,5 +68,9 @@ export function formatRateAiSummary(stats: RateAiSummaryStats, now: Date = new D
   const nextReset = new Date(Date.UTC(year, month, date + 1, 0, 0, 0));
   const resetDay = `${String(nextReset.getUTCFullYear()).padStart(4, "0")}-${pad2(nextReset.getUTCMonth() + 1)}-${pad2(nextReset.getUTCDate())}`;
   const localReset = `${pad2(nextReset.getHours())}:${pad2(nextReset.getMinutes())} local`;
-  return `rate-ai: scanned=${count(stats.itemsProcessed)} rated=${count(stats.rated)} updated=${count(stats.updated)} fallbacks=${count(stats.fallbacks)} skipped=${count(stats.skippedCurrent)} affectedRepos=${count(stats.affectedRepos)} budgetExhausted=${String(stats.budgetExhausted === true)} errors=${errors.length} errorCategories=${errorCategories(errors)} budget day ${day} resets ${resetDay} 00:00 UTC / ${localReset}`;
+  const circuitBreaker =
+    typeof stats.circuitBreakerCategory === "string"
+      ? ` circuitBreaker=${stats.circuitBreakerCategory}`
+      : "";
+  return `rate-ai: scanned=${count(stats.itemsProcessed)} rated=${count(stats.rated)} updated=${count(stats.updated)} fallbacks=${count(stats.fallbacks)} skipped=${count(stats.skippedCurrent)} affectedRepos=${count(stats.affectedRepos)} budgetExhausted=${String(stats.budgetExhausted === true)} errors=${errors.length} errorCategories=${errorCategories(errors)}${circuitBreaker} budget day ${day} resets ${resetDay} 00:00 UTC / ${localReset}`;
 }

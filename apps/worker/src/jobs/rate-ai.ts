@@ -1,4 +1,4 @@
-import { classifyIssue, pointsForRating } from "@osquest/core";
+import { AI_RATING_MANUAL_REVIEW_CONFIDENCE, classifyIssue, pointsForRating } from "@osquest/core";
 import { type AiRatingInput, aiRatingInputHash } from "../ai/input";
 import { RATING_PROMPT_VERSION } from "../ai/prompt";
 import { rateIssueWithAi } from "../ai/rater";
@@ -11,6 +11,7 @@ import {
   updateAiRatedIssue,
   updateFallbackRating,
 } from "../store";
+import { INITIAL_RATE_AI_CIRCUIT_STATE, recordRateAiCircuitFailure } from "./rate-ai-circuit";
 
 export const RATE_AI_BATCH_SIZE = 50;
 export const BASE_RATE_AI_REVALIDATE_TAGS: readonly string[] = Object.freeze([
@@ -54,11 +55,14 @@ function isCurrentAiRating(
 }
 
 /**
- * AI-rates issues of listed repos in keyset batches. Manual and calibrated
- * rows are never selected or updated. Each issue is idempotent: matching
- * model/prompt/hash rows are skipped before any budget or provider call.
- * Per-issue failures and budget exhaustion fall back to heuristic/label and
- * are retried on a later run.
+ * AI-rates issues of approved+listed repos in keyset batches. Manual and
+ * calibrated rows are never selected or updated. Each issue is idempotent:
+ * matching model/prompt/hash rows are skipped before any budget or provider
+ * call. Successful low-confidence ratings (strictly below
+ * AI_RATING_MANUAL_REVIEW_CONFIDENCE) are stored with rating_state
+ * `manual_review` so they stay hidden until resolved; per-issue failures and
+ * budget exhaustion fall back to heuristic/label with `rating_failed` and are
+ * retried on a later run.
  */
 export async function rateAiHandler(ctx: JobContext, payload: RateAiPayload): Promise<void> {
   const ai = ctx.ai;
@@ -85,8 +89,14 @@ export async function rateAiHandler(ctx: JobContext, payload: RateAiPayload): Pr
   let skippedCurrent = 0;
   let budgetExhausted = false;
   let stop = false;
+  let circuitState = INITIAL_RATE_AI_CIRCUIT_STATE;
   const affectedRepoIds = new Set<string>();
   const previews: RateAiPreview[] = [];
+  const dryRunFailures: Array<{
+    readonly repoId: string;
+    readonly kind: string;
+    readonly responseBody: string;
+  }> = [];
 
   while (!stop) {
     if (ctx.signal.aborted) {
@@ -139,6 +149,7 @@ export async function rateAiHandler(ctx: JobContext, payload: RateAiPayload): Pr
         });
 
         if (result.ok) {
+          circuitState = INITIAL_RATE_AI_CIRCUIT_STATE;
           if (dryRun) {
             previews.push({
               issueId: candidate.id,
@@ -149,10 +160,13 @@ export async function rateAiHandler(ctx: JobContext, payload: RateAiPayload): Pr
             });
             rated += 1;
           } else {
+            const ratingState =
+              result.confidence < AI_RATING_MANUAL_REVIEW_CONFIDENCE ? "manual_review" : "rated";
             const changed = await updateAiRatedIssue(ctx.pool, {
               id: candidate.id,
               rating: result.rating,
               reason: result.reason,
+              ratingState,
               ratingModel: model,
               ratingPromptVersion: promptVersion,
               ratingInputHash: inputHash,
@@ -183,6 +197,23 @@ export async function rateAiHandler(ctx: JobContext, payload: RateAiPayload): Pr
           kind: result.category,
           message: result.message,
         });
+        if (dryRun && result.responseBody !== undefined) {
+          dryRunFailures.push({
+            repoId: candidate.repoId,
+            kind: result.category,
+            responseBody: result.responseBody,
+          });
+        }
+
+        const circuit = recordRateAiCircuitFailure(circuitState, result.category);
+        circuitState = circuit.state;
+        if (circuit.tripped) {
+          ctx.stats.circuitBreakerCategory = result.category;
+          ctx.logger.warn(
+            { category: result.category, consecutiveFailures: circuit.state.consecutive },
+            "rate-ai circuit breaker opened after consecutive configuration errors",
+          );
+        }
 
         if (!dryRun) {
           const fallbackChanged = await updateFallbackRating(ctx.pool, {
@@ -201,6 +232,10 @@ export async function rateAiHandler(ctx: JobContext, payload: RateAiPayload): Pr
 
         if (result.kind === "budget_exhausted" || result.budgetBlocked === true) {
           budgetExhausted = true;
+          stop = true;
+          break;
+        }
+        if (circuit.tripped) {
           stop = true;
           break;
         }
@@ -246,4 +281,7 @@ export async function rateAiHandler(ctx: JobContext, payload: RateAiPayload): Pr
   ctx.stats.affectedRepos = affectedRepoIds.size;
   ctx.stats.revalidateBatches = revalidateBatches;
   ctx.stats.previews = previews;
+  if (dryRun) {
+    ctx.stats.dryRunFailures = dryRunFailures;
+  }
 }

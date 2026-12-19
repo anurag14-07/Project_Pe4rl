@@ -1,6 +1,10 @@
 import type { RateAiPreview } from "../jobs/rate-ai";
 import { parseRateAiArgs } from "./rate-ai-args";
-import { formatRateAiSummary } from "./rate-ai-summary";
+import {
+  formatRateAiDryRunFailure,
+  formatRateAiSummary,
+  type RateAiDryRunFailure,
+} from "./rate-ai-summary";
 import { createCliRuntime } from "./runtime";
 
 let args: ReturnType<typeof parseRateAiArgs>;
@@ -23,6 +27,15 @@ try {
   if (args.dryRun) {
     for (const preview of previews) {
       console.log(`${preview.rating}\t${preview.title}\t${preview.reason}`);
+    }
+    const failures = Array.isArray(stats.dryRunFailures)
+      ? (stats.dryRunFailures as RateAiDryRunFailure[])
+      : [];
+    for (const failure of failures) {
+      const line = formatRateAiDryRunFailure(failure);
+      if (line !== null) {
+        console.log(line);
+      }
     }
   }
   console.log(formatRateAiSummary(stats));
