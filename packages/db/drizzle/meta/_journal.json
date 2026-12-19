@@ -50,6 +50,13 @@
       "when": 1797667359121,
       "tag": "0006_claims_verification",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797712849126,
+      "tag": "0007_lethal_sage",
+      "breakpoints": true
     }
   ]
 }

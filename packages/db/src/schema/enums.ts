@@ -47,6 +47,17 @@ export const submissionStatusEnum = pgEnum("submission_status", [
   "rejected",
   "auto_rejected",
 ]);
+export const submissionCheckStateEnum = pgEnum("submission_check_state", [
+  "queued",
+  "checking",
+  "checked",
+  "failed",
+]);
+export const emailDeliveryStatusEnum = pgEnum("email_delivery_status", [
+  "pending",
+  "sent",
+  "failed",
+]);
 export const decorationRarityEnum = pgEnum("decoration_rarity", [
   "common",
   "rare",
