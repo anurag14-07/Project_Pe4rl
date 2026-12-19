@@ -12,8 +12,9 @@ import {
 } from "./schema-helpers";
 
 /**
- * Variables available to apps/worker. Auth, admin and email secrets are
- * deliberately absent: the worker does not need them.
+ * Variables available to apps/worker. Auth and admin allow-list secrets are
+ * deliberately absent; Resend delivery config is optional so the worker can
+ * start locally while emails remain queued in the database.
  */
 const optionalPortSchema = z
   .string()
@@ -21,6 +22,14 @@ const optionalPortSchema = z
   .transform((value) => Number.parseInt(value, 10))
   .refine((value) => value >= 1 && value <= 65535, { message: "must be a port number" })
   .optional();
+
+const optionalEmailSchema = z.string().trim().email().optional();
+const emailFromSchema = z
+  .string()
+  .trim()
+  .min(3, { message: "must be a sender address like OSQuest <onboarding@resend.dev>" })
+  .max(320)
+  .default("OSQuest <onboarding@resend.dev>");
 
 const optionalPositiveSecondsSchema = z
   .string()
@@ -50,6 +59,10 @@ export const workerEnvSchema = z.object({
     .optional(),
   PGBOSS_POLL_INTERVAL_SECONDS: optionalPositiveSecondsSchema,
   PGBOSS_MAINTENANCE_INTERVAL_SECONDS: optionalPositiveSecondsSchema,
+  /** Resend key for submission notifications. Optional: without it deliveries stay queued. */
+  RESEND_API_KEY: z.string().trim().min(1).optional(),
+  EMAIL_FROM: emailFromSchema,
+  CURATOR_EMAIL: optionalEmailSchema,
 });
 
 export type WorkerEnv = Readonly<z.output<typeof workerEnvSchema>>;
