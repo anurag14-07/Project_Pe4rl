@@ -155,9 +155,30 @@ describe("listRepos", () => {
 });
 
 describe("listIssues and getRepoWithIssues", () => {
-  it("filters issues and hides issues from unlisted repos by default", async () => {
+  it("never leaks issues from unlisted or unapproved repos, whatever the filter", async () => {
     const listed = await createRepo(handle);
-    const hidden = await createRepo(handle, { status: "hidden", listedAt: null });
+    const hiddenApproved = await createRepo(handle, {
+      status: "hidden",
+      listedAt: null,
+      reviewState: "approved",
+      approvedAt: new Date(),
+    });
+    const pending = await createRepo(handle, {
+      status: "hidden",
+      listedAt: null,
+      reviewState: "pending",
+      approvedAt: null,
+      approvedBy: null,
+    });
+    const dismissed = await createRepo(handle, {
+      status: "hidden",
+      listedAt: null,
+      reviewState: "dismissed",
+      approvedAt: null,
+      approvedBy: null,
+      reviewReason: "Not a fit.",
+    });
+    const removed = await createRepo(handle, { status: "removed", listedAt: null });
     const openLow = await createIssue(handle, listed.id, {
       state: "open",
       rating: 600,
@@ -174,7 +195,12 @@ describe("listIssues and getRepoWithIssues", () => {
       points: 200,
       labels: ["bug"],
     });
-    const hiddenIssue = await createIssue(handle, hidden.id, { state: "open" });
+    const leaked = await Promise.all([
+      createIssue(handle, hiddenApproved.id, { state: "open" }),
+      createIssue(handle, pending.id, { state: "open" }),
+      createIssue(handle, dismissed.id, { state: "open" }),
+      createIssue(handle, removed.id, { state: "open" }),
+    ]);
 
     const all = await listIssues(handle.db);
     expect(all.items.map((item) => item.id).sort()).toEqual([openLow.id, closedHigh.id].sort());
@@ -197,8 +223,67 @@ describe("listIssues and getRepoWithIssues", () => {
     expect((await listIssues(handle.db, { label: "docs" })).items.map((i) => i.id)).toEqual([
       openLow.id,
     ]);
-    const unlisted = await listIssues(handle.db, { includeUnlisted: true });
-    expect(unlisted.items.map((i) => i.id)).toContain(hiddenIssue.id);
+
+    // No filter, repo filter, or direct repo-page lookup can bypass visibility.
+    for (const repoId of [hiddenApproved.id, pending.id, dismissed.id, removed.id]) {
+      expect((await listIssues(handle.db, { repoId })).items).toEqual([]);
+    }
+    expect(
+      await getRepoWithIssues(handle.db, {
+        owner: pending.owner,
+        name: pending.name,
+      }),
+    ).toBeNull();
+    expect(
+      (await listIssues(handle.db, { limit: 50 })).items.some((item) =>
+        leaked.map((issue) => issue.id).includes(item.id),
+      ),
+    ).toBe(false);
+    // A legacy bypass flag is ignored and never widens visibility.
+    const bypassed = await listIssues(handle.db, {
+      includeUnlisted: true,
+    } as unknown as Parameters<typeof listIssues>[1]);
+    expect(bypassed.items.map((item) => item.id).sort()).toEqual(
+      [openLow.id, closedHigh.id].sort(),
+    );
+  });
+
+  it("gates public issues by rating_state and the strict 24h provisional grace", async () => {
+    const repo = await createRepo(handle);
+    const old = new Date(Date.now() - 25 * 3600_000);
+    const recent = new Date(Date.now() - 23 * 3600_000);
+
+    const rated = await createIssue(handle, repo.id, { ratingState: "rated" });
+    const manualOpen = await createIssue(handle, repo.id, {
+      ratingState: "manual_review",
+      createdAt: old,
+    });
+    const pendingRecent = await createIssue(handle, repo.id, {
+      ratingState: "pending",
+      createdAt: recent,
+    });
+    const pendingOld = await createIssue(handle, repo.id, {
+      ratingState: "pending",
+      createdAt: old,
+    });
+    const failedRecent = await createIssue(handle, repo.id, {
+      ratingState: "rating_failed",
+      createdAt: recent,
+    });
+    const failedOld = await createIssue(handle, repo.id, {
+      ratingState: "rating_failed",
+      createdAt: old,
+    });
+
+    const items = await listIssues(handle.db, { repoId: repo.id, limit: 50 });
+    const ids = items.items.map((item) => item.id).sort();
+    expect(ids).toEqual([rated.id, pendingOld.id, failedOld.id].sort());
+    for (const excluded of [manualOpen.id, pendingRecent.id, failedRecent.id]) {
+      expect(ids).not.toContain(excluded);
+    }
+    // Repo page uses the same gate.
+    const page = await getRepoWithIssues(handle.db, { owner: repo.owner, name: repo.name });
+    expect(page?.issues.items.map((item) => item.id).sort()).toEqual(ids);
   });
 
   it("paginates stably with tied github_updated_at timestamps", async () => {
