@@ -89,7 +89,7 @@ describe("webEnvSchema", () => {
     expect(shortSecret.message).not.toContain("too-short");
   });
 
-  it("normalizes the site URL and defaults LOG_LEVEL", () => {
+  it("normalizes the site URL and defaults LOG_LEVEL and AI_RATING_ENABLED", () => {
     const web = parseWebEnv({
       ...without(exampleEnv, "LOG_LEVEL"),
       SITE_URL: "https://osquest.example///",
@@ -97,6 +97,19 @@ describe("webEnvSchema", () => {
 
     expect(web.SITE_URL).toBe("https://osquest.example");
     expect(web.LOG_LEVEL).toBe("info");
+    expect(web.AI_RATING_ENABLED).toBe(false);
+
+    const enabled = parseWebEnv({ ...exampleEnv, AI_RATING_ENABLED: "true" });
+    expect(enabled.AI_RATING_ENABLED).toBe(true);
+  });
+
+  it("rejects a malformed AI_RATING_ENABLED, naming the variable only", () => {
+    const error = captureEnvError(() =>
+      parseWebEnv({ ...exampleEnv, AI_RATING_ENABLED: "yes-please" }),
+    );
+    expect(error.variables).toEqual(["AI_RATING_ENABLED"]);
+    expect(error.message).toContain("AI_RATING_ENABLED");
+    expect(error.message).not.toContain("yes-please");
   });
 });
 

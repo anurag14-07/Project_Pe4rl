@@ -29,6 +29,10 @@ export const webEnvSchema = z.object({
   REVALIDATE_SECRET: requiredString("REVALIDATE_SECRET", 32),
   SITE_URL: siteUrlSchema,
   LOG_LEVEL: logLevelSchema,
+  AI_RATING_ENABLED: z
+    .enum(["true", "false"], { error: "AI_RATING_ENABLED must be true or false" })
+    .default("false")
+    .transform((value) => value === "true"),
 });
 
 export type WebEnv = Readonly<z.output<typeof webEnvSchema>>;
