@@ -1,8 +1,11 @@
 import type { RepoFacts } from "@osquest/github";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { HOT_SYNC_INTERVAL_MINUTES, QUIET_SYNC_INTERVAL_MINUTES } from "./schedule";
 
 export type RepoStatus = "listed" | "hidden" | "removed";
+export type RepoReviewState = "pending" | "approved" | "dismissed";
+export type QualityGateStatus = "pass" | "fail" | "unknown";
 
 const repoRowSchema = z.object({
   id: z.string(),
@@ -25,6 +28,15 @@ const repoRowSchema = z.object({
   is_archived: z.boolean(),
   is_fork: z.boolean(),
   status: z.enum(["listed", "hidden", "removed"]),
+  review_state: z.enum(["pending", "approved", "dismissed"]),
+  approved_by: z.string().nullable(),
+  approved_at: z.date().nullable(),
+  reviewed_by: z.string().nullable(),
+  reviewed_at: z.date().nullable(),
+  review_reason: z.string().nullable(),
+  review_deferred_until: z.date().nullable(),
+  discovery_evidence: z.record(z.string(), z.unknown()),
+  quality_gate_status: z.enum(["pass", "fail", "unknown"]),
   listed_at: z.date().nullable(),
   last_synced_at: z.date().nullable(),
   trending_score: z.string(),
@@ -53,6 +65,15 @@ export interface RepoRow {
   readonly isArchived: boolean;
   readonly isFork: boolean;
   readonly status: RepoStatus;
+  readonly reviewState: RepoReviewState;
+  readonly approvedBy: string | null;
+  readonly approvedAt: Date | null;
+  readonly reviewedBy: string | null;
+  readonly reviewedAt: Date | null;
+  readonly reviewReason: string | null;
+  readonly reviewDeferredUntil: Date | null;
+  readonly discoveryEvidence: Record<string, unknown>;
+  readonly qualityGateStatus: QualityGateStatus;
   readonly listedAt: Date | null;
   readonly lastSyncedAt: Date | null;
   readonly trendingScore: string;
@@ -60,8 +81,10 @@ export interface RepoRow {
 
 const REPO_COLUMNS = `id, github_id, node_id, owner, name, full_name, description, summary,
   primary_language, topics, license_spdx, stars, forks, open_issues_count, pushed_at,
-  github_created_at, default_branch, is_archived, is_fork, status, listed_at, last_synced_at,
-  trending_score, created_at, updated_at`;
+  github_created_at, default_branch, is_archived, is_fork, status, review_state, approved_by,
+  approved_at, reviewed_by, reviewed_at, review_reason, review_deferred_until,
+  discovery_evidence, quality_gate_status, listed_at, last_synced_at, trending_score,
+  created_at, updated_at`;
 
 function toRepoRow(raw: unknown): RepoRow {
   const parsed = repoRowSchema.parse(raw);
@@ -86,6 +109,15 @@ function toRepoRow(raw: unknown): RepoRow {
     isArchived: parsed.is_archived,
     isFork: parsed.is_fork,
     status: parsed.status,
+    reviewState: parsed.review_state,
+    approvedBy: parsed.approved_by,
+    approvedAt: parsed.approved_at,
+    reviewedBy: parsed.reviewed_by,
+    reviewedAt: parsed.reviewed_at,
+    reviewReason: parsed.review_reason,
+    reviewDeferredUntil: parsed.review_deferred_until,
+    discoveryEvidence: parsed.discovery_evidence,
+    qualityGateStatus: parsed.quality_gate_status,
     listedAt: parsed.listed_at,
     lastSyncedAt: parsed.last_synced_at,
     trendingScore: parsed.trending_score,
@@ -116,23 +148,43 @@ export async function getRepoByFullName(
 }
 
 export interface UpsertRepoOptions {
-  /** Status used only for a brand-new row. Existing rows keep their status. */
+  /** Status used only for a brand-new row. Existing rows keep their status except approved promotion. */
   readonly insertStatus: RepoStatus;
+  /** Discovery evidence persisted while the row is still pending review. */
+  readonly discoveryEvidence?: Record<string, unknown>;
+  /** Quality-gate result persisted while the row is still pending review. */
+  readonly qualityGateStatus?: QualityGateStatus;
+  /** Clock used for listed/approval timestamps (injectable for tests). */
+  readonly now?: Date;
 }
 
-/** Upserts facts by GitHub ID (the identity). Never changes an existing row's status. */
+/**
+ * Upserts facts by GitHub ID (the identity). Brand-new rows are created as
+ * approved+listed only when `insertStatus` is `listed`; otherwise they are
+ * pending+hidden. On conflict review state and approval metadata are preserved,
+ * removed/dismissed rows are never resurrected, status only promotes to
+ * listed when the existing row is approved, and discovery evidence/gate are
+ * updated only while pending.
+ */
 export async function upsertRepoFacts(
   querier: Querier,
   facts: RepoFacts,
   options: UpsertRepoOptions,
 ): Promise<{ readonly row: RepoRow; readonly inserted: boolean }> {
-  const listedAt = options.insertStatus === "listed" ? new Date() : null;
+  const now = options.now ?? new Date();
+  const insertedListed = options.insertStatus === "listed";
+  const listedAt = insertedListed ? now : null;
+  const reviewState: RepoReviewState = insertedListed ? "approved" : "pending";
+  const approvedAt = insertedListed ? now : null;
+  const discoveryEvidence = options.discoveryEvidence ?? {};
+  const qualityGateStatus = options.qualityGateStatus ?? "unknown";
   const result = await querier.query(
     `INSERT INTO repos (
        github_id, node_id, owner, name, full_name, description, primary_language, topics,
        license_spdx, stars, forks, open_issues_count, pushed_at, github_created_at,
-       default_branch, is_archived, is_fork, status, listed_at
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+       default_branch, is_archived, is_fork, status, listed_at, review_state, approved_at,
+       discovery_evidence, quality_gate_status
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22::jsonb,$23)
      ON CONFLICT (github_id) DO UPDATE SET
        node_id = EXCLUDED.node_id,
        owner = EXCLUDED.owner,
@@ -152,9 +204,19 @@ export async function upsertRepoFacts(
        is_fork = EXCLUDED.is_fork,
        status = CASE
          WHEN repos.status = 'removed' THEN repos.status
+         WHEN repos.review_state <> 'approved' THEN repos.status
          WHEN EXCLUDED.status = 'listed' THEN 'listed'
          ELSE repos.status END,
-       listed_at = CASE WHEN EXCLUDED.status = 'listed' THEN COALESCE(repos.listed_at, EXCLUDED.listed_at) ELSE repos.listed_at END
+       listed_at = CASE
+         WHEN repos.status = 'removed' OR repos.review_state <> 'approved' THEN repos.listed_at
+         WHEN EXCLUDED.status = 'listed' THEN COALESCE(repos.listed_at, EXCLUDED.listed_at)
+         ELSE repos.listed_at END,
+       discovery_evidence = CASE
+         WHEN repos.review_state = 'pending' THEN EXCLUDED.discovery_evidence
+         ELSE repos.discovery_evidence END,
+       quality_gate_status = CASE
+         WHEN repos.review_state = 'pending' THEN EXCLUDED.quality_gate_status
+         ELSE repos.quality_gate_status END
      RETURNING *, (xmax = 0) AS __inserted`,
     [
       facts.githubId.toString(),
@@ -176,6 +238,10 @@ export async function upsertRepoFacts(
       facts.isFork,
       options.insertStatus,
       listedAt,
+      reviewState,
+      approvedAt,
+      JSON.stringify(discoveryEvidence),
+      qualityGateStatus,
     ],
   );
   const raw = result.rows[0] as Record<string, unknown>;
@@ -192,20 +258,94 @@ export async function setRepoStatus(
   await querier.query("UPDATE repos SET status = $2 WHERE id = $1", [repoId, status]);
 }
 
+/**
+ * Operator promotion to listed. Approves pending rows and sets approval
+ * metadata; refused for removed and dismissed rows.
+ */
 export async function promoteRepoToListed(
   querier: Querier,
   repoId: string,
   at: Date,
-): Promise<void> {
-  await querier.query(
-    `UPDATE repos SET status = 'listed', listed_at = COALESCE(listed_at, $2)
-     WHERE id = $1 AND status <> 'removed'`,
+): Promise<boolean> {
+  const result = await querier.query(
+    `UPDATE repos
+     SET status = 'listed',
+         listed_at = COALESCE(listed_at, $2),
+         review_state = 'approved',
+         approved_at = COALESCE(approved_at, $2)
+     WHERE id = $1 AND status <> 'removed' AND review_state <> 'dismissed'`,
     [repoId, at],
   );
+  return (result.rowCount ?? 0) > 0;
 }
 
 export async function touchRepoSynced(querier: Querier, repoId: string, at: Date): Promise<void> {
   await querier.query("UPDATE repos SET last_synced_at = $2 WHERE id = $1", [repoId, at]);
+}
+
+const pendingRepoIngestionRowSchema = z.object({
+  repo_id: z.string().uuid(),
+  reason: z.string(),
+  requested_at: z.date(),
+  review_state: z.enum(["pending", "approved", "dismissed"]),
+  status: z.enum(["listed", "hidden", "removed"]),
+  trending_score: z.string(),
+  pushed_at: z.date().nullable(),
+  last_synced_at: z.date().nullable(),
+});
+
+export interface PendingRepoIngestion {
+  readonly repoId: string;
+  readonly reason: string;
+  readonly requestedAt: Date;
+  readonly reviewState: RepoReviewState;
+  readonly status: RepoStatus;
+  readonly trendingScore: string;
+  readonly pushedAt: Date | null;
+  readonly lastSyncedAt: Date | null;
+}
+
+/** Unprocessed durable ingestion requests in request order (oldest first). */
+export async function listPendingRepoIngestion(
+  pool: Pool,
+  limit = 1000,
+): Promise<PendingRepoIngestion[]> {
+  const result = await pool.query(
+    `SELECT q.repo_id, q.reason, q.requested_at, r.review_state, r.status,
+            r.trending_score, r.pushed_at, r.last_synced_at
+     FROM repo_ingestion_queue q
+     JOIN repos r ON r.id = q.repo_id
+     WHERE q.processed_at IS NULL
+     ORDER BY q.requested_at ASC, q.repo_id ASC
+     LIMIT $1`,
+    [limit],
+  );
+  return (result.rows as unknown[]).map((row) => {
+    const parsed = pendingRepoIngestionRowSchema.parse(row);
+    return {
+      repoId: parsed.repo_id,
+      reason: parsed.reason,
+      requestedAt: parsed.requested_at,
+      reviewState: parsed.review_state,
+      status: parsed.status,
+      trendingScore: parsed.trending_score,
+      pushedAt: parsed.pushed_at,
+      lastSyncedAt: parsed.last_synced_at,
+    };
+  });
+}
+
+/** Stamps an outbox row once; repeated calls leave the first timestamp intact. */
+export async function markRepoIngestionProcessed(
+  pool: Pool,
+  repoId: string,
+  at: Date,
+): Promise<boolean> {
+  const result = await pool.query(
+    "UPDATE repo_ingestion_queue SET processed_at = $2 WHERE repo_id = $1 AND processed_at IS NULL",
+    [repoId, at],
+  );
+  return (result.rowCount ?? 0) > 0;
 }
 
 export async function setRepoSummary(
@@ -299,11 +439,19 @@ export interface IssueUpsertRow {
   readonly points: number;
 }
 
+export interface UpsertIssuesOptions {
+  /** When AI rating is configured, new rows start pending until rate-ai runs. */
+  readonly aiEnabled?: boolean;
+}
+
 /**
  * Upserts issues and (only when `complete`) closes open rows absent from the
  * fetched set. Manual, calibrated and AI ratings preserve the stored rating,
- * source, reasons, AI metadata and points on conflict; only heuristic/label
- * rows are refreshed from the fresh classification.
+ * source, reasons, AI metadata, points and rating_state on conflict; only
+ * heuristic/label rows are refreshed from the fresh classification.
+ * `rating_state` for refreshed heuristic/label rows becomes `rated` when AI is
+ * disabled and is preserved when AI is enabled (pending/rating_failed/
+ * manual_review stay provisional or hidden until resolved).
  */
 export async function upsertIssuesAndClose(
   pool: Pool,
@@ -311,7 +459,10 @@ export async function upsertIssuesAndClose(
   rows: readonly IssueUpsertRow[],
   syncedAt: Date,
   complete: boolean,
+  options: UpsertIssuesOptions = {},
 ): Promise<{ readonly closed: number }> {
+  const aiEnabled = options.aiEnabled === true;
+  const initialRatingState = aiEnabled ? "pending" : "rated";
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -320,8 +471,8 @@ export async function upsertIssuesAndClose(
         `INSERT INTO issues (
            github_id, node_id, repo_id, number, title, body_excerpt, mentioned_files_count,
            state, labels, comments_count, author_login, github_created_at, github_updated_at,
-           rating, rating_source, rating_reasons, points, last_synced_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,'open',$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17)
+           rating, rating_source, rating_reasons, rating_state, points, last_synced_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,'open',$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::issue_rating_state,$17,$18)
          ON CONFLICT (github_id) DO UPDATE SET
            node_id = EXCLUDED.node_id,
            repo_id = EXCLUDED.repo_id,
@@ -338,6 +489,10 @@ export async function upsertIssuesAndClose(
            rating_source = CASE WHEN issues.rating_source IN ('manual', 'calibrated', 'ai') THEN issues.rating_source ELSE EXCLUDED.rating_source END,
            rating_reasons = CASE WHEN issues.rating_source IN ('manual', 'calibrated', 'ai') THEN issues.rating_reasons ELSE EXCLUDED.rating_reasons END,
            points = CASE WHEN issues.rating_source IN ('manual', 'calibrated', 'ai') THEN issues.points ELSE EXCLUDED.points END,
+           rating_state = CASE
+             WHEN issues.rating_source IN ('manual', 'calibrated', 'ai') THEN issues.rating_state
+             WHEN $19::boolean THEN issues.rating_state
+             ELSE 'rated'::issue_rating_state END,
            last_synced_at = EXCLUDED.last_synced_at`,
         [
           row.githubId.toString(),
@@ -355,8 +510,10 @@ export async function upsertIssuesAndClose(
           row.rating,
           row.ratingSource,
           JSON.stringify(row.ratingReasons),
+          initialRatingState,
           row.points,
           syncedAt,
+          aiEnabled,
         ],
       );
     }
@@ -381,17 +538,14 @@ export async function upsertIssuesAndClose(
 }
 
 export interface DueRepo extends RepoRow {
-  readonly dueKind: "listed-hot" | "listed-quiet" | "hidden";
+  readonly dueKind: "listed-hot" | "listed-quiet";
 }
 
 export function dueIntervalMinutes(
-  repo: Pick<RepoRow, "status" | "trendingScore" | "pushedAt">,
+  repo: Pick<RepoRow, "trendingScore" | "pushedAt">,
   now: Date,
 ): number {
-  if (repo.status === "hidden") {
-    return 7 * 24 * 60;
-  }
-  return isHotRepo(repo, now) ? 45 : 24 * 60;
+  return isHotRepo(repo, now) ? HOT_SYNC_INTERVAL_MINUTES : QUIET_SYNC_INTERVAL_MINUTES;
 }
 
 export function isHotRepo(repo: Pick<RepoRow, "trendingScore" | "pushedAt">, now: Date): boolean {
@@ -406,15 +560,17 @@ export function isHotRepo(repo: Pick<RepoRow, "trendingScore" | "pushedAt">, now
   return false;
 }
 
+/**
+ * Approved+listed repos whose adaptive sync interval elapsed. Pending,
+ * dismissed, hidden and removed rows are never scheduled.
+ */
 export async function listDueRepos(pool: Pool, now: Date, limit: number): Promise<RepoRow[]> {
   const result = await pool.query(
     `SELECT ${REPO_COLUMNS} FROM repos
-     WHERE status <> 'removed' AND (
-       (status = 'hidden' AND (last_synced_at IS NULL OR last_synced_at <= $1::timestamptz - interval '7 days'))
-       OR (status = 'listed' AND (last_synced_at IS NULL OR last_synced_at <= $1::timestamptz - CASE
+     WHERE review_state = 'approved' AND status = 'listed'
+       AND (last_synced_at IS NULL OR last_synced_at <= $1::timestamptz - CASE
             WHEN trending_score >= 1 OR (pushed_at IS NOT NULL AND pushed_at >= $1::timestamptz - interval '7 days')
-            THEN interval '45 minutes' ELSE interval '24 hours' END))
-     )
+            THEN interval '45 minutes' ELSE interval '24 hours' END)
      ORDER BY last_synced_at ASC NULLS FIRST, id ASC
      LIMIT $2`,
     [now, limit],
@@ -676,9 +832,9 @@ export interface AiRateCandidate {
 }
 
 /**
- * Keyset batch of issues that may be AI-rated: only issues of listed repos and
- * never manual or calibrated ratings. Matching AI rows are filtered by the
- * caller using the input hash/model/prompt version.
+ * Keyset batch of issues that may be AI-rated: only issues of approved+listed
+ * repos and never manual or calibrated ratings. Matching AI rows are filtered
+ * by the caller using the input hash/model/prompt version.
  */
 export async function listAiRateCandidates(
   pool: Pool,
@@ -695,7 +851,7 @@ export async function listAiRateCandidates(
             r.description AS repo_description
      FROM issues i
      JOIN repos r ON r.id = i.repo_id
-     WHERE r.status = 'listed'
+     WHERE r.review_state = 'approved' AND r.status = 'listed'
        AND i.rating_source IN ('heuristic', 'label', 'ai')
        AND ($1::uuid IS NULL OR i.id > $1::uuid)
        AND ($2::uuid IS NULL OR i.repo_id = $2::uuid)
@@ -748,6 +904,7 @@ export interface AiRatedUpdate {
   readonly id: string;
   readonly rating: number;
   readonly reason: string;
+  readonly ratingState: "rated" | "manual_review";
   readonly ratingModel: string;
   readonly ratingPromptVersion: string;
   readonly ratingInputHash: string;
@@ -755,9 +912,10 @@ export interface AiRatedUpdate {
 }
 
 /**
- * Stores an AI rating with its reason and provenance metadata. Guarded so
- * manual/calibrated ratings are never overwritten and only listed repos are
- * rated; returns true only when something changed.
+ * Stores an AI rating with its reason, provenance metadata and rating state
+ * (`manual_review` when confidence is below the threshold). Guarded so
+ * manual/calibrated ratings are never overwritten and only approved+listed
+ * repos are rated; returns true only when something changed.
  */
 export async function updateAiRatedIssue(pool: Pool, update: AiRatedUpdate): Promise<boolean> {
   const result = await pool.query(
@@ -765,6 +923,7 @@ export async function updateAiRatedIssue(pool: Pool, update: AiRatedUpdate): Pro
      SET rating = $2::integer,
          rating_source = 'ai'::issue_rating_source,
          rating_reasons = $3::jsonb,
+         rating_state = $8::issue_rating_state,
          rating_model = $4::text,
          rating_prompt_version = $5::text,
          rating_input_hash = $6::text,
@@ -772,11 +931,13 @@ export async function updateAiRatedIssue(pool: Pool, update: AiRatedUpdate): Pro
      FROM repos r
      WHERE i.id = $1::uuid
        AND r.id = i.repo_id
+       AND r.review_state = 'approved'
        AND r.status = 'listed'
        AND i.rating_source NOT IN ('manual', 'calibrated')
        AND (i.rating IS DISTINCT FROM $2::integer
             OR i.rating_source <> 'ai'::issue_rating_source
             OR i.rating_reasons IS DISTINCT FROM $3::jsonb
+            OR i.rating_state IS DISTINCT FROM $8::issue_rating_state
             OR i.rating_model IS DISTINCT FROM $4::text
             OR i.rating_prompt_version IS DISTINCT FROM $5::text
             OR i.rating_input_hash IS DISTINCT FROM $6::text
@@ -789,6 +950,7 @@ export async function updateAiRatedIssue(pool: Pool, update: AiRatedUpdate): Pro
       update.ratingPromptVersion,
       update.ratingInputHash,
       update.points,
+      update.ratingState,
     ],
   );
   return (result.rowCount ?? 0) > 0;
@@ -803,10 +965,11 @@ export interface FallbackRatingUpdate {
 }
 
 /**
- * Applies a heuristic/label fallback and clears AI provenance. Used when AI
- * rating fails or the daily budget is exhausted so the issue stays usable and
- * gets picked up for another AI attempt later. Never touches manual/calibrated
- * rows or rows outside listed repos.
+ * Applies a heuristic/label fallback and clears AI provenance when AI rating
+ * fails or the daily budget is exhausted. Marks `rating_state='rating_failed'`
+ * so the row stays provisional (eligible after the 24h grace) and is picked up
+ * for another AI attempt later. Never touches manual/calibrated rows or rows
+ * outside approved+listed repos.
  */
 export async function updateFallbackRating(
   pool: Pool,
@@ -817,6 +980,7 @@ export async function updateFallbackRating(
      SET rating = $2::integer,
          rating_source = $3::issue_rating_source,
          rating_reasons = $4::jsonb,
+         rating_state = 'rating_failed'::issue_rating_state,
          rating_model = NULL,
          rating_prompt_version = NULL,
          rating_input_hash = NULL,
@@ -824,11 +988,13 @@ export async function updateFallbackRating(
      FROM repos r
      WHERE i.id = $1::uuid
        AND r.id = i.repo_id
+       AND r.review_state = 'approved'
        AND r.status = 'listed'
        AND i.rating_source NOT IN ('manual', 'calibrated')
        AND (i.rating IS DISTINCT FROM $2::integer
             OR i.rating_source IS DISTINCT FROM $3::issue_rating_source
             OR i.rating_reasons IS DISTINCT FROM $4::jsonb
+            OR i.rating_state IS DISTINCT FROM 'rating_failed'::issue_rating_state
             OR i.rating_model IS NOT NULL
             OR i.rating_prompt_version IS NOT NULL
             OR i.rating_input_hash IS NOT NULL
