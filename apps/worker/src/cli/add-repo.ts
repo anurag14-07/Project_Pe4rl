@@ -29,8 +29,15 @@ try {
 
   if (existing !== null) {
     repoId = existing.id;
+    if (existing.reviewState === "dismissed") {
+      throw new Error(
+        "repository is dismissed; use the admin review override instead of CLI add-repo",
+      );
+    }
     if (existing.status === "removed") {
-      console.log(`add-repo ${fullName}: existing row is removed; re-listing as ${insertStatus}`);
+      console.log(
+        `add-repo ${fullName}: existing row is removed (review=${existing.reviewState}); re-listing as ${insertStatus}`,
+      );
       await setRepoStatus(
         runtime.handle.pool,
         existing.id,
@@ -41,10 +48,12 @@ try {
       }
     } else if (insertStatus === "listed" && existing.status !== "listed") {
       await promoteRepoToListed(runtime.handle.pool, existing.id, new Date());
-      console.log(`add-repo ${fullName}: promoted hidden -> listed`);
+      console.log(
+        `add-repo ${fullName}: promoted hidden -> listed (review=${existing.reviewState} -> approved)`,
+      );
     } else {
       console.log(
-        `add-repo ${fullName}: already ${existing.status}; keeping status (never downgrades listed)`,
+        `add-repo ${fullName}: already status=${existing.status} review=${existing.reviewState}; keeping state (never downgrades listed)`,
       );
     }
   } else {
@@ -76,7 +85,7 @@ try {
   const finalRow = await getRepoById(runtime.handle.pool, repoId);
   if (finalRow !== null) {
     console.log(
-      `add-repo ${finalRow.fullName}: status=${finalRow.status} repoId=${finalRow.id} stars=${finalRow.stars} openIssues=${finalRow.openIssuesCount}`,
+      `add-repo ${finalRow.fullName}: status=${finalRow.status} review=${finalRow.reviewState} gate=${finalRow.qualityGateStatus} repoId=${finalRow.id} stars=${finalRow.stars} openIssues=${finalRow.openIssuesCount}${finalRow.reviewDeferredUntil !== null ? ` deferredUntil=${finalRow.reviewDeferredUntil.toISOString()}` : ""}${finalRow.reviewReason !== null ? ` reviewReason=${JSON.stringify(finalRow.reviewReason)}` : ""}`,
     );
   }
 } catch (error) {

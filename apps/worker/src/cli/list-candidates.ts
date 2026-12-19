@@ -21,7 +21,7 @@ try {
   }
   for (const row of rows) {
     console.log(
-      `${row.fullName}\t${row.status}\tstars=${row.stars}\tforks=${row.forks}\topenIssues=${row.openIssuesCount}\tlicense=${row.licenseSpdx ?? "-"}\tpushed=${row.pushedAt?.toISOString() ?? "-"}\tid=${row.id}`,
+      `${row.fullName}\t${row.status}\treview=${row.reviewState}\tgate=${row.qualityGateStatus}\tapprovedAt=${row.approvedAt?.toISOString() ?? "-"}${row.reviewedAt !== null ? `\treviewedAt=${row.reviewedAt.toISOString()}` : ""}${row.reviewDeferredUntil !== null ? `\tdeferredUntil=${row.reviewDeferredUntil.toISOString()}` : ""}${row.reviewReason !== null ? `\treason=${JSON.stringify(row.reviewReason)}` : ""}\tevidence=${JSON.stringify(row.discoveryEvidence)}\tstars=${row.stars}\tforks=${row.forks}\topenIssues=${row.openIssuesCount}\tlicense=${row.licenseSpdx ?? "-"}\tpushed=${row.pushedAt?.toISOString() ?? "-"}\tid=${row.id}`,
     );
   }
 } finally {
