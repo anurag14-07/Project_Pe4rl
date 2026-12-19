@@ -6,6 +6,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   numeric,
   pgTable,
   primaryKey,
@@ -14,8 +15,14 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { maintainerSourceEnum, repoStatusEnum } from "./enums";
+import {
+  maintainerSourceEnum,
+  qualityGateStatusEnum,
+  repoReviewStateEnum,
+  repoStatusEnum,
+} from "./enums";
 import { citext, tsvector } from "./types";
+import { users } from "./users";
 
 const timestamptz = (name: string) =>
   timestamp(name, { withTimezone: true, mode: "date" }).notNull().defaultNow();
@@ -43,6 +50,24 @@ export const repos = pgTable(
     isArchived: boolean("is_archived").notNull().default(false),
     isFork: boolean("is_fork").notNull().default(false),
     status: repoStatusEnum("status").notNull().default("hidden"),
+    /**
+     * Human/operator review state, independent of `status`. A repo is public
+     * only when both `review_state = 'approved'` and `status = 'listed'`.
+     * Discovery creates rows as `pending`; dismissals stay dismissed forever
+     * unless an explicit admin override records a reason.
+     */
+    reviewState: repoReviewStateEnum("review_state").notNull().default("pending"),
+    approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
+    approvedAt: timestamp("approved_at", { withTimezone: true, mode: "date" }),
+    reviewedBy: uuid("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true, mode: "date" }),
+    reviewReason: text("review_reason"),
+    reviewDeferredUntil: timestamp("review_deferred_until", { withTimezone: true, mode: "date" }),
+    discoveryEvidence: jsonb("discovery_evidence")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    qualityGateStatus: qualityGateStatusEnum("quality_gate_status").notNull().default("unknown"),
     listedAt: timestamp("listed_at", { withTimezone: true, mode: "date" }),
     lastSyncedAt: timestamp("last_synced_at", { withTimezone: true, mode: "date" }),
     syncEtag: text("sync_etag"),
@@ -64,6 +89,17 @@ export const repos = pgTable(
       table.trendingScore.desc(),
       table.id.desc(),
     ),
+    index("repos_review_status_trending_idx").on(
+      table.reviewState,
+      table.status,
+      table.trendingScore.desc(),
+      table.id.desc(),
+    ),
+    index("repos_review_state_pushed_idx").on(
+      table.reviewState,
+      table.pushedAt.desc(),
+      table.fullName,
+    ),
     index("repos_primary_language_idx").on(table.primaryLanguage),
     index("repos_topics_gin_idx").using("gin", table.topics),
     index("repos_search_vector_gin_idx").using("gin", table.searchVector),
@@ -74,6 +110,60 @@ export const repos = pgTable(
       "repos_listed_at_check",
       sql`${table.status} <> 'listed' OR ${table.listedAt} IS NOT NULL`,
     ),
+    check(
+      "repos_listed_review_state_check",
+      sql`${table.status} <> 'listed' OR ${table.reviewState} = 'approved'`,
+    ),
+    check(
+      "repos_approval_metadata_check",
+      sql`(${table.reviewState} = 'approved' AND ${table.approvedAt} IS NOT NULL) OR (${table.reviewState} <> 'approved' AND ${table.approvedAt} IS NULL AND ${table.approvedBy} IS NULL)`,
+    ),
+    // reviewed_by may be nulled by ON DELETE SET NULL while reviewed_at stays
+    // as history; a reviewer id always requires its timestamp.
+    check(
+      "repos_review_metadata_check",
+      sql`${table.reviewedBy} IS NULL OR ${table.reviewedAt} IS NOT NULL`,
+    ),
+    check(
+      "repos_review_reason_check",
+      sql`${table.reviewReason} IS NULL OR length(btrim(${table.reviewReason})) > 0`,
+    ),
+    check(
+      "repos_dismissed_reason_check",
+      sql`${table.reviewState} <> 'dismissed' OR (${table.reviewReason} IS NOT NULL AND length(btrim(${table.reviewReason})) > 0)`,
+    ),
+    check(
+      "repos_discovery_evidence_check",
+      sql`jsonb_typeof(${table.discoveryEvidence}) = 'object'`,
+    ),
+  ],
+);
+
+/**
+ * Durable ingestion outbox. Admin approval upserts one row per repo
+ * (idempotent on repo_id); schedule-sync drains unprocessed rows after its
+ * quota guard and enqueues `sync-repo`, then stamps `processed_at`. Keeping
+ * this in Postgres means an approval is never lost when pg-boss or the worker
+ * restarts between the HTTP request and the queue handoff.
+ */
+export const repoIngestionQueue = pgTable(
+  "repo_ingestion_queue",
+  {
+    repoId: uuid("repo_id")
+      .primaryKey()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    reason: text("reason").notNull(),
+    requestedBy: uuid("requested_by").references(() => users.id, { onDelete: "set null" }),
+    requestedAt: timestamptz("requested_at"),
+    processedAt: timestamp("processed_at", { withTimezone: true, mode: "date" }),
+    createdAt: timestamptz("created_at"),
+    updatedAt: timestamptz("updated_at"),
+  },
+  (table) => [
+    index("repo_ingestion_queue_pending_idx")
+      .on(table.requestedAt, table.repoId)
+      .where(sql`${table.processedAt} IS NULL`),
+    check("repo_ingestion_queue_reason_check", sql`length(btrim(${table.reason})) > 0`),
   ],
 );
 

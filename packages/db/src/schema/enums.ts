@@ -7,6 +7,18 @@ export const maintainerSourceEnum = pgEnum("maintainer_source", [
   "submitter",
 ]);
 export const repoStatusEnum = pgEnum("repo_status", ["listed", "hidden", "removed"]);
+export const repoReviewStateEnum = pgEnum("repo_review_state", [
+  "pending",
+  "approved",
+  "dismissed",
+]);
+export const qualityGateStatusEnum = pgEnum("quality_gate_status", ["pass", "fail", "unknown"]);
+export const issueRatingStateEnum = pgEnum("issue_rating_state", [
+  "pending",
+  "rated",
+  "rating_failed",
+  "manual_review",
+]);
 export const issueStateEnum = pgEnum("issue_state", ["open", "closed"]);
 export const difficultyEnum = pgEnum("issue_difficulty", ["easy", "medium", "hard"]);
 export const ratingSourceEnum = pgEnum("issue_rating_source", [

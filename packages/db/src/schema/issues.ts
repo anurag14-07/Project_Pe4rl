@@ -11,7 +11,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { issueStateEnum, ratingSourceEnum } from "./enums";
+import { issueRatingStateEnum, issueStateEnum, ratingSourceEnum } from "./enums";
 import { repos } from "./repos";
 import { citext } from "./types";
 
@@ -45,6 +45,13 @@ export const issues = pgTable(
     }).notNull(),
     rating: integer("rating").notNull(),
     ratingSource: ratingSourceEnum("rating_source").notNull().default("heuristic"),
+    /**
+     * Publication/claim readiness of the rating. Public pages and claims only
+     * expose `rated` issues, plus `pending`/`rating_failed` after the 24h
+     * provisional grace; `manual_review` is never public or claimable.
+     * Defaults to `rated` so legacy/seed rows stay public unchanged.
+     */
+    ratingState: issueRatingStateEnum("rating_state").notNull().default("rated"),
     ratingReasons: jsonb("rating_reasons").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     ratingModel: text("rating_model"),
     ratingPromptVersion: text("rating_prompt_version"),
@@ -61,6 +68,7 @@ export const issues = pgTable(
     index("issues_repo_state_idx").on(table.repoId, table.state),
     index("issues_state_rating_idx").on(table.state, table.rating),
     index("issues_state_rating_id_idx").on(table.state, table.rating, table.id),
+    index("issues_rating_state_idx").on(table.ratingState, table.repoId),
     index("issues_labels_gin_idx").using("gin", table.labels),
     index("issues_github_updated_at_idx").on(table.githubUpdatedAt.desc(), table.id.desc()),
     check("issues_number_check", sql`${table.number} > 0`),

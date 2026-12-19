@@ -36,6 +36,13 @@
       "when": 1797601326223,
       "tag": "0004_issue_ratings_ai",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797643037655,
+      "tag": "0005_repo_review_rating_state",
+      "breakpoints": true
     }
   ]
 }
