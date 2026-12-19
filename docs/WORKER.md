@@ -1,21 +1,23 @@
 # Worker (apps/worker)
 
 Long-running Node process that keeps Postgres fresh from GitHub. Visitors never
-trigger GitHub calls; only this process talks to GitHub, via `@osquest/github`.
-Queue: pg-boss 12 (Postgres-backed, no Redis). Schedules, payload schemas, and
-retry policy live in `apps/worker/src/schedule.ts` and `apps/worker/src/payloads.ts`.
+trigger GitHub API data calls; this process is the only one using `@osquest/github`
+and `GITHUB_TOKENS` (web sign-in uses Auth.js's GitHub OAuth provider only, no worker
+client imports). Queue: pg-boss 12 (Postgres-backed, no Redis). Schedules, payload
+schemas, and retry policy live in `apps/worker/src/schedule.ts` and
+`apps/worker/src/payloads.ts`.
 
 ## Jobs
 
 | Queue | Schedule (UTC) | Payload | Concurrency | Notes |
 | --- | --- | --- | --- | --- |
-| `discover-repos` | Mon 03:00 + manual | `{queries?, maxPagesPerQuery?, perPage?}` | 1 | Search gates: license present, public, not archived/fork/empty, pushed within 12 months, ≥3 open issues. Writes **hidden only**. |
-| `sync-repo` | manual + `schedule-sync` | `{repoId}` | 5 | Facts (ETag), contributors, CODEOWNERS/MAINTAINERS, README summary if empty. Rename by GitHub ID; archived listed → `hidden` + audit; deleted → `removed` only after 2 consecutive `not_found` audits. Enqueues `sync-issues` + `revalidate-web`. |
-| `sync-issues` | enqueued by `sync-repo` | `{repoId, maxPages?, pageSize?}` | 5 | Full paginated fetch (GraphQL, cap 25×50). Only after a **complete** fetch: upsert + close absent. Stores `mentioned_files_count` counted before truncation and applies `classifyIssue` on the 500–2500 step-10 scale (title, excerpt, labels, mention count). Page-cap/failure → stats `truncated: true`, no writes. Manual/calibrated/AI ratings preserved. Enqueues `rate-ai` once per listed repo with `singletonKey: rate-ai:{repoId}`. |
-| `rate-ai` | enqueued by `sync-issues` + manual | `{repoId?, limit?, dryRun?}` | 1 | AI issue rating (`issue-rating-v2`) for listed repos only; manual and calibrated rows pinned; current AI rows skipped before any provider call. Every attempt (including retries) counts against the DB-backed UTC-day budget `ai_daily_usage` (`AI_DAILY_CALL_BUDGET`, default 500). Up to 3 attempts (500/1000 ms backoff); failures and budget exhaustion fall back to label/heuristic, clear AI metadata, and leave the issue for a later run. `stats.errors[].kind` stores categories `budget`, `invalid_json`, `http_NNN`, `network`, `timeout`; a budget-blocked retry preserves the earlier category. Budget exhaustion stops the batch; per-issue failures never fail the batch. Enqueues `revalidate-web` with `home`, `issues`, `repo-page` + affected `repo:{id}` tags in chunks of ≤20. |
-| `schedule-sync` | every 10 min | `{batchLimit?}` | 1 | Listed: hot 45m / quiet 24h. Hidden: once when first seen, then weekly. Removed never. `singletonKey=sync-repo:{repoId}`. Quota guard below. |
-| `snapshot-stars` | daily 00:10 | `{}` | 1 | One `repo_snapshots` row per listed repo per UTC day; same-day rerun inserts nothing. |
-| `recompute-trending` | every 30 min | `{}` | 1 | 7d gains from snapshots (missing baseline → 0), `@osquest/core` `trendingScore`, bulk update. Enqueues revalidate `home`. |
+| `discover-repos` | Mon 03:00 + manual | `{queries?, maxPagesPerQuery?, perPage?}` | 1 | Search gates (license present, public, not archived/fork/empty, pushed within 12 months, ≥3 open issues) set `quality_gate_status` to `pass`/`fail` for review. **Every** discovered candidate is recorded as `pending` + `hidden` with `discovery_evidence` (`{source:"search", query, page, perPage, foundAt}`), including gate failures; existing review/approval metadata is preserved, evidence/gates update only while pending, and dismissed/removed rows are never resurrected. |
+| `sync-repo` | manual + `schedule-sync` | `{repoId}` | 5 | Runs only for `approved` + `listed` repos; `removed` is skipped with `skippedRemoved`, other states with `skippedNotEligible`. Facts (ETag), contributors, CODEOWNERS/MAINTAINERS, README summary if empty. Rename by GitHub ID; archived listed → `hidden` + audit (keeps `approved` review state and does not enqueue `sync-issues`); deleted → `removed` only after 2 consecutive `not_found` audits. Enqueues `sync-issues` (when still listed) + `revalidate-web`. |
+| `sync-issues` | enqueued by `sync-repo` | `{repoId, maxPages?, pageSize?}` | 5 | Runs only for `approved` + `listed` repos (`skippedRemoved`/`skippedNotEligible` otherwise). Full paginated fetch (GraphQL, cap 25×50). Only after a **complete** fetch: upsert + close absent. Stores `mentioned_files_count` counted before truncation and applies `classifyIssue` on the 500–2500 step-10 scale (title, excerpt, labels, mention count). Manual/calibrated/AI ratings and their `rating_state` are preserved on refresh; new rows start `pending` when the worker AI rater is configured and `rated` when AI is disabled; refreshed heuristic/label rows reset to `rated` with AI disabled or keep their existing state with AI enabled. Page-cap/failure → stats `truncated: true`, no writes. Enqueues `rate-ai` once per approved+listed repo with `singletonKey: rate-ai:{repoId}`. |
+| `rate-ai` | enqueued by `sync-issues` + manual | `{repoId?, limit?, dryRun?}` | 1 | AI issue rating (`issue-rating-v2`) for approved+listed repos only; manual and calibrated rows pinned; current AI rows skipped before any provider call. A successful rating stores `rating_state = 'rated'`, except confidence strictly below `AI_RATING_MANUAL_REVIEW_CONFIDENCE` (0.35) stores `manual_review`. Every attempt counts against the DB-backed UTC-day budget `ai_daily_usage` (`AI_DAILY_CALL_BUDGET`, default 500). Only network, timeout, HTTP 429 and HTTP 5xx failures retry (up to 3 attempts total, 500/1000 ms backoff); other 4xx responses and invalid output fail after one attempt. Three consecutive configuration-class failures of the same category (`http_400`, `http_401`, `http_403` or `http_404`) open a circuit breaker and stop the batch with `stats.circuitBreakerCategory`; failures and budget exhaustion fall back to label/heuristic, clear AI metadata, set `rating_state = 'rating_failed'`, and leave the issue for a later run. `stats.errors[].kind` stores categories `budget`, `invalid_json`, `http_NNN`, `network`, `timeout`; a budget-blocked retry preserves the earlier category. Budget exhaustion stops the batch, and per-issue failures never fail the batch. Enqueues `revalidate-web` with `home`, `issues`, `repo-page` + affected `repo:{id}` tags in chunks of ≤20. |
+| `schedule-sync` | every 10 min | `{batchLimit?}` | 1 | Quota guard first (if tripped, returns without draining outbox). Drains pending `repo_ingestion_queue` outbox rows in `(requested_at, repo_id)` order: approved+listed rows enqueue `sync-repo` (priority 10 first sync, 5 hot, 1 quiet), and every pending row is stamped `processed_at` even if no longer eligible. Then picks due approved+listed repos (hot 45m / quiet 24h; `listDueRepos` excludes non-approved/non-listed) excluding outbox-handled repos, enqueuing with `singletonKey=sync-repo:{repoId}`. Stats include `outboxProcessed`, `outboxEnqueued`. |
+| `snapshot-stars` | daily 00:10 | `{}` | 1 | One `repo_snapshots` row per listed repo (listed rows are approved by DB check) per UTC day; same-day rerun inserts nothing. |
+| `recompute-trending` | every 30 min | `{}` | 1 | 7d gains from snapshots for listed repos (missing baseline → 0), `@osquest/core` `trendingScore`, bulk update. Enqueues revalidate `home`. |
 | `refresh-leaderboards` | every 5 min | `{}` | 1 | `REFRESH MATERIALIZED VIEW CONCURRENTLY` for both views. |
 | `revalidate-web` | enqueued | `{tags, reason?}` | 2 | `POST {SITE_URL}/api/revalidate`, `Authorization: Bearer REVALIDATE_SECRET`, JSON `{tags}`. Own job: failure never fails a sync. Dev failures log at debug only. |
 | `rerate-issues` | manual only (`pnpm worker:rerate` / `worker:run-job rerate-issues`) | `{batchSize?}` | 1 | Keyset re-rating of `rating_source IN ('heuristic','label')` rows; manual/AI/calibrated rows and frozen claims untouched; idempotent. Enqueues `revalidate-web` with `home`, `issues`, `repo-page` + affected `repo:{id}` tags in chunks of ≤20. |
@@ -31,25 +33,34 @@ pnpm dev:worker                       # tsx watch, all jobs
 pnpm --filter @osquest/worker dev -- --only=sync-repo,sync-issues
 WORKER_ONLY_JOBS=sync-repo,sync-issues pnpm dev:worker
 pnpm worker:run-job sync-repo '{"repoId":"<uuid>"}'
-pnpm worker:add-repo owner/name            # human seed: listed, sets listed_at
-pnpm worker:add-repo owner/name --hidden   # candidate only; never downgrades listed
+pnpm worker:add-repo owner/name            # human seed: approved+listed; promotes hidden rows, re-lists removed
+pnpm worker:add-repo owner/name --hidden   # pending candidate only; never downgrades listed; refuses dismissed
 pnpm worker:list-candidates [--status=hidden|listed|removed] [--limit=50]
 pnpm worker:rerate                      # recompute heuristic/label ratings for future claims
-pnpm worker:rate-ai [--dry-run] [--limit N]  # AI-rate listed-repo issues (--limit=N also works)
+pnpm worker:rate-ai [--dry-run] [--limit N]  # AI-rate approved+listed-repo issues (--limit=N also works)
 GET /healthz  # DB check, per-job last success, pg-boss queue depth (WORKER_PORT, default 8081)
 ```
 
 `worker:rate-ai --dry-run` prints each preview's title, rating and reason
 without writing issues or revalidating, but still consumes the daily call
-budget. `--limit N` bounds actionable issues processed in that run. The summary
-line prints per-category error counts and the next UTC budget-day reset in UTC
-and machine local time. AI is
+budget. Failed calls in dry-run also print the provider response body truncated
+to 300 characters (never the request, headers or key). `--limit N` bounds
+actionable issues processed in that run. The summary line prints per-category
+error counts, a circuit-breaker category when tripped, and the next UTC
+budget-day reset in UTC and machine local time. AI is
 optional: when `AI_BASE_URL`, `AI_MODEL` and `AI_API_KEY` are all unset
 (`@osquest/config` `loadAiConfig()`), AI is disabled and label/heuristic
 ratings are used; a partial configuration fails fast naming the variable only.
 The client posts to `{AI_BASE_URL}/chat/completions` (`temperature: 0`,
 `max_tokens: 400`, no `response_format`). See `docs/RULES.md` §1 and
 `docs/ENV.md`.
+
+`worker:add-repo` output prints the final `status`, `review`, `gate`, `repoId`,
+stars/open issues and any deferred/review reason. `worker:list-candidates`
+prints one tab-separated row per candidate with status, review state, quality
+gate, approval/review timestamps, deferral, reason, `discovery_evidence` JSON,
+stars, forks, open issues, license, pushed date and id. Dismissed rows are
+refused by `add-repo`; use the `/admin` override flow with a reason instead.
 
 Ctrl+C / SIGTERM: handlers check the shutdown signal between items, pg-boss
 stops gracefully (30s), then the health server, boss, and DB pool close.
@@ -59,23 +70,36 @@ stops gracefully (30s), then the health server, boss, and DB pool close.
 - **Idempotency:** upserts on `github_id`/`node_id`/`(repo_id, day)`; maintainer
   sets replaced per source in a transaction; re-running any job converges to the
   same app state (verified by integration tests running each job twice).
+- **Approval gates and durable outbox:** only repos with `review_state = 'approved'`
+  and `status = 'listed'` are ingested; `sync-repo`, `sync-issues`, `rate-ai` and
+  `schedule-sync` skip pending/dismissed/hidden/removed rows (removed records
+  `skippedRemoved`, other ineligible rows `skippedNotEligible`). Admin approval
+  upserts one `repo_ingestion_queue` row per repo; `schedule-sync` drains pending
+  rows after its quota guard in `(requested_at, repo_id)` order, enqueues
+  approved+listed rows with `sync-repo` singleton priority (10 first sync, 5 hot,
+  1 quiet), and stamps every pending row `processed_at` even when no longer
+  eligible. Approval therefore survives pg-boss/worker restarts, and dismissals
+  leave no permanently pending outbox row. Dismissed repos are never resurrected
+  by `discover-repos`, `sync-repo` or `worker:add-repo`.
 - **Poison isolation:** sync jobs are per-repo; batch jobs catch per item and
   record `stats.errors`, continuing with the rest.
 - **Rate limits:** typed `rate_limited`/`secondary_rate_limited` results become an
   internal deferral — the runner enqueues a replacement job with
   `startAfter = resetAt` (singleton-guarded) and records `deferred: true` instead
   of retrying immediately. Direct CLI runs surface the error instead.
-- **Quota budget guard:** `schedule-sync` enqueues nothing while the first core
-  token's `remaining` is below **20% of its limit**. Once the reset window
-  passes, the pool snapshot refreshes and scheduling resumes on its own. (With
-  multiple tokens the guard reads token 0's snapshot; raise token counts rather
-  than lowering the guard.)
+- **Quota budget guard:** `schedule-sync` checks the quota guard before anything
+  else and enqueues nothing while the first core token's `remaining` is below
+  **20% of its limit** (pending outbox rows stay pending). Once the reset window
+  passes, the pool snapshot refreshes and scheduling/outbox draining resumes on
+  its own. (With multiple tokens the guard reads token 0's snapshot; raise token
+  counts rather than lowering the guard.)
 - **ETags:** validators live in `http_cache` and are only sent when the repo row
   exists (`sync-repo` loads the row first; `add-repo` uses a validator-free client
   for a brand-new repo). A 304 counts as `notModifiedHits` in `job_runs.stats`.
 - **`job_runs` stats:** `itemsProcessed`, `apiCalls`, `notModifiedHits`,
   `errors[]`, `durationMs`, plus job-specific keys (`truncated`, `quotaGuard`,
-  `deferred`, `closed`, …). Logs are pino JSON with a per-job correlation id
+  `deferred`, `closed`, `outboxProcessed`, `outboxEnqueued`, `skippedNotEligible`,
+  `skippedRemoved`, …). Logs are pino JSON with a per-job correlation id
   (the pg-boss job id). Tokens and URLs are never logged.
 
 ## Admin: failed jobs
@@ -136,17 +160,22 @@ Per repo, steady state (summary already curated, CODEOWNERS found on 2nd try ave
   After a cold wake, the first polls may be slow, scheduled occurrences missed
   while suspended are skipped by pg-boss (`missed: skip` default), and retries
   simply land later — no data loss, just latency.
-- **Revalidate contract (Part 06 must implement):** `POST /api/revalidate` with
-  `Authorization: Bearer REVALIDATE_SECRET` and JSON `{ "tags": ["repo:{repoId}", "home"] }`.
-  The web endpoint does not exist yet; until it does, `revalidate-web` jobs fail
-  (logged, retried, then dead-lettered) without affecting syncs.
+- **Revalidate contract:** `POST /api/revalidate` with
+  `Authorization: Bearer REVALIDATE_SECRET` and JSON `{ "tags": ["repo:{repoId}", "home"] }`,
+  implemented by `apps/web`; failures stay isolated in the `revalidate-web` job.
+- **Review flow and outbox:** candidates discovered by `discover-repos` stay
+  pending+hidden until an admin approves them in `/admin` (or an operator uses
+  `worker:add-repo` or overrides with a reason). Approval queues the durable
+  outbox row drained by the next `schedule-sync` run; `worker:add-repo` runs
+  `sync-repo` immediately after promoting/inserting. Archived listed repos move to
+  `hidden` but keep `approved` review state; manual re-listing is required.
 - **Re-rating:** `pnpm worker:rerate` updates stored ratings only for future
   claims. Rows with rating sources `manual`, `ai` and `calibrated` are skipped;
   `claims` frozen at claim time are never changed. For local dev after a
   heuristic anchor change, clear `http_cache` rows for the local repos (dev-only)
   before resyncing so conditional requests do not return 304 and leave
   `mentioned_files_count` `NULL`. Use `pnpm worker:rate-ai` to fill AI ratings
-  for listed repos (or `sync-issues` enqueues it automatically).
+  for approved+listed repos (or `sync-issues` enqueues it automatically).
 - **Maintainer parsing:** CODEOWNERS/MAINTAINERS lines keep individual
   `@login` owners only; org/team entries (`@org/team`) and emails are skipped
   (expanding teams needs a members API call — deferred).
@@ -163,6 +192,13 @@ archived→hidden, 304, truncated/failed issue fetch, rate-limit mid-batch, pois
 repo, quota guard, adaptive due selection, snapshot/trending, pg-boss retry
 recovery after a transient failure, AI rating provenance/idempotency, stale
 legacy AI re-rating with pinned manual/calibrated rows and unchanged claims,
-prompt-injection clamping, invalid-output retries and fallback, budget
-counting/exhaustion/next-day retry, dry-run/limit, and `sync-issues` enqueueing
-`rate-ai` once per listed repo.
+prompt-injection clamping, non-retry of invalid output, retry policy,
+configuration-error circuit breaker, budget counting/exhaustion/next-day retry,
+dry-run 404 response-body diagnostics/limit, `sync-repo`/`sync-issues` gating on
+approved+listed (including `skippedRemoved`/`skippedNotEligible`),
+`discover-repos` recording every candidate pending+hidden with evidence/gates
+and never resurrecting dismissed/removed rows, `schedule-sync` draining the
+outbox in request order and marking ineligible rows processed, rating-state
+transitions (`pending`/`rated`/`rating_failed`/`manual_review`, low-confidence
+strict threshold, preservation of final source states), and `sync-issues`
+enqueueing `rate-ai` once per approved+listed repo.
