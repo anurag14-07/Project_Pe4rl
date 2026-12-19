@@ -13,11 +13,34 @@ Source of truth: `packages/db/src/schema/*.ts` (Drizzle ORM). Migrations live in
   before setting `NOT NULL` (issues map easy/medium/hard → 600/1200/2000 and
   recompute `points = rating / 10`; legacy claims keep historical `points_at_claim`
   and 10/30/80 and only gain `rating_at_claim` = 600/1200/2000).
+- `0003_mentioned_files_count.sql` — adds nullable `issues.mentioned_files_count`
+  (`NULL OR >= 0`), no backfill.
+- `0004_issue_ratings_ai.sql` — makes AI the primary rating on the 500–2500
+  step-10 scale: converts legacy manual difficulty to `rating_source = 'manual'`,
+  clamps legacy ratings/points, drops `issues.difficulty`, `issues.difficulty_source`
+  and `issues_state_difficulty_idx`, makes `claims.difficulty_at_claim` nullable for
+  new claims, adds `rating_model`, `rating_prompt_version`, `rating_input_hash`
+  (all-or-none CHECK) and `issues_state_rating_id_idx`, and widens the claim rating
+  CHECK to accept legacy 100-step and new 10-step ratings.
+- `0005_repo_review_rating_state.sql` — adds enums `repo_review_state`,
+  `quality_gate_status` and `issue_rating_state`; adds review/approval/evidence/quality-gate
+  columns to `repos` and `rating_state` (default `'rated'`) to `issues`; creates the
+  durable `repo_ingestion_queue` outbox with its `set_updated_at()` trigger and partial
+  pending index. Hand-edited to backfill before constraints: previously `listed` and
+  `removed` repos become `approved` with `approved_at = COALESCE(listed_at, created_at,
+  now())`, while `hidden` rows stay `pending`; existing issues stay `rated`. Adds review,
+  approval-metadata, dismissal-reason, evidence-shape and FK constraints plus the new
+  public/review indexes.
 
 The typed query helpers in `packages/db/src/queries/` are the supported read/write API
 for other packages (`listRepos`, `listIssues`, `getRepoWithIssues`, `getLeaderboard`,
-`getUserTotals`, `refreshLeaderboards`). All inputs are validated with zod at the
-boundary and all pagination is keyset (cursor) based.
+`getUserTotals`, `refreshLeaderboards`, and the admin review helpers `listReviewQueue`,
+`getRepoForReview`, `approveRepo`, `dismissRepo`, `deferRepo`, `overrideRepo`,
+`listRepoReviewAudit`). All inputs are validated with zod at the boundary and all
+pagination is keyset (cursor) based. Public repo/issue queries only return
+`review_state = 'approved' AND status = 'listed'` repos and publicly eligible issues
+(`rating_state = 'rated'`, or `pending`/`rating_failed` strictly older than the 24h
+provisional grace; `manual_review` is excluded).
 
 ## ER diagram
 
@@ -31,10 +54,13 @@ erDiagram
     users ||--o{ submissions : "reviews"
     users ||--o{ user_decorations : "wears"
     users ||--o{ audit_log : "acts"
+    users ||--o{ repo_ingestion_queue : "requests"
 
     repos ||--o{ repo_maintainers : "maintained by"
     repos ||--o{ repo_snapshots : "daily snapshots"
     repos ||--o{ issues : "has"
+    repos ||--o| repo_ingestion_queue : "queued for ingestion"
+    users ||--o{ repos : "reviews/approves"
 
     issues ||--o{ claims : "claimed via"
     claims ||--o{ point_events : "awards"
@@ -102,11 +128,30 @@ erDiagram
         bool is_archived
         bool is_fork
         repo_status status
+        repo_review_state review_state
+        uuid approved_by FK
+        timestamptz approved_at
+        uuid reviewed_by FK
+        timestamptz reviewed_at
+        text review_reason
+        timestamptz review_deferred_until
+        jsonb discovery_evidence
+        quality_gate_status quality_gate_status
         timestamptz listed_at
         timestamptz last_synced_at
         text sync_etag
         numeric trending_score
         tsvector search_vector
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    repo_ingestion_queue {
+        uuid repo_id PK
+        text reason
+        uuid requested_by FK
+        timestamptz requested_at
+        timestamptz processed_at
         timestamptz created_at
         timestamptz updated_at
     }
@@ -147,6 +192,7 @@ erDiagram
         timestamptz github_updated_at
         int rating
         issue_rating_source rating_source
+        issue_rating_state rating_state
         jsonb rating_reasons
         text rating_model
         text rating_prompt_version
@@ -271,16 +317,17 @@ Materialized views (not shown as entities; derived read models over `point_event
 - Every table has `created_at timestamptz NOT NULL DEFAULT now()`. Mutable tables also
   have `updated_at`; the `set_updated_at()` trigger (migration 0001) overwrites it on
   every UPDATE for: `users`, `accounts`, `sessions`, `repos`, `repo_maintainers`,
-  `repo_snapshots`, `issues`, `claims`, `submissions`, `decorations`, `job_runs`,
-  `http_cache`, `ai_daily_usage`. `verification_tokens`, `point_events`,
-  `user_decorations` and `audit_log` are insert-only/immutable and have no
-  `updated_at`.
-- Enums: `user_role`, `maintainer_source`, `repo_status`, `issue_state`,
-  `issue_difficulty` (legacy claims only: `easy | medium | hard`),
+  `repo_snapshots`, `repo_ingestion_queue`, `issues`, `claims`, `submissions`,
+  `decorations`, `job_runs`, `http_cache`, `ai_daily_usage`. `verification_tokens`,
+  `point_events`, `user_decorations` and `audit_log` are
+  insert-only/immutable and have no `updated_at`.
+- Enums: `user_role`, `maintainer_source`, `repo_status`, `repo_review_state`
+  (`pending | approved | dismissed`), `quality_gate_status` (`pass | fail | unknown`),
+  `issue_state`, `issue_difficulty` (legacy claims only: `easy | medium | hard`),
   `issue_rating_source` (`heuristic | label | manual | ai | calibrated`; `calibrated`
-  reserved), `claim_status`, `point_reason`,
-  `submission_status`, `decoration_rarity` (`common | rare | epic | legendary`),
-  `job_status`.
+  reserved), `issue_rating_state` (`pending | rated | rating_failed | manual_review`),
+  `claim_status`, `point_reason`, `submission_status`,
+  `decoration_rarity` (`common | rare | epic | legendary`), `job_status`.
 
 ## Constraints and why they exist
 
@@ -298,25 +345,44 @@ Materialized views (not shown as entities; derived read models over `point_event
   `verification_tokens` PK `(identifier, token)` match the Auth.js Drizzle adapter.
 - `accounts` intentionally has **no** token columns (`access_token`, `refresh_token`,
   `id_token`, `token_type`, `expires_at`, `session_state`): OAuth tokens are never
-  persisted (AGENTS.md rule 7). Adapter calls that pass token fields are ignored by
-  Drizzle and nothing token-like is stored. A schema test asserts this.
+  persisted (AGENTS.md rule 7). The Auth.js adapter in `apps/web` projects only
+  `provider`, `providerAccountId`, `userId`, `type: "oauth"` and `scope` before calling
+  `linkAccount`, dropping token fields; a schema test asserts the columns are absent and
+  rows contain no token values.
 - `accounts.user_id` and `sessions.user_id` cascade on user delete; `sessions.expires`
   is required.
 
-### `repos`, `repo_maintainers`, `repo_snapshots`
+### `repos`, `repo_ingestion_queue`, `repo_maintainers`, `repo_snapshots`
 
 - `repos.github_id`, `node_id` and `full_name` are unique; `full_name`, `owner`, `name`
   are `citext` so `Acme/Widget` and `acme/widget` collide.
 - `repos.stars`, `forks`, `open_issues_count` have `>= 0` checks; default `status` is
-  `hidden` so unapproved/synced rows are never public by accident.
+  `hidden` and default `review_state` is `pending` so unapproved/synced rows are never
+  public by accident. `quality_gate_status` defaults to `unknown`; `discovery_evidence`
+  defaults to `{}`.
 - Check `status <> 'listed' OR listed_at IS NOT NULL`: a listed repo must record when it
   was listed (ordering/audit), while hidden/removed rows may have null `listed_at`.
+- Check `repos_listed_review_state_check`: `status <> 'listed' OR review_state = 'approved'`
+  — only approved repos can be listed.
+- Check `repos_approval_metadata_check`: approved repos require `approved_at`; non-approved
+  repos require both `approved_at` and `approved_by` to be `NULL`.
+- Check `repos_review_metadata_check`: `reviewed_by` requires `reviewed_at` (a deleted
+  reviewer's id is nulled while the timestamp stays as history).
+- Checks `repos_review_reason_check` (a stored reason must be non-blank after trim) and
+  `repos_dismissed_reason_check` (dismissed rows must have a non-blank reason);
+  `repos_discovery_evidence_check` requires `discovery_evidence` to be a JSON object.
+- `approved_by` and `reviewed_by` reference `users.id` with `ON DELETE SET NULL`.
 - `trending_score` is `numeric(14,4) NOT NULL DEFAULT 0` (fixed precision for deterministic
   ordering; comes back as a string).
 - `search_vector` is a generated stored `tsvector`:
   `to_tsvector('english', name)` weighted A, `description` B, `summary` C. Generated so it
   cannot drift from the source columns and needs no application writes.
 - `topics` is `text[]` default `'{}'`.
+- `repo_ingestion_queue` is the durable ingestion outbox: `repo_id` is the primary key
+  (at most one outbox row per repo) with `ON DELETE CASCADE`; `requested_by` references
+  `users.id` with `ON DELETE SET NULL`; `reason` must be non-blank; one row per repo is
+  upserted on approval with `processed_at = NULL`, and `schedule-sync` stamps
+  `processed_at` once per drain. `updated_at` is maintained by `set_updated_at()`.
 - `repo_maintainers`: composite PK `(repo_id, github_login, source)` so the same login can
   appear from contributor/codeowners/submitter sources, `rank >= 0`, cascade with repo.
 - `repo_snapshots`: PK `(repo_id, day)` (one snapshot per repo per day, used for "stars
@@ -329,8 +395,11 @@ Materialized views (not shown as entities; derived read models over `point_event
 - Checks: `number > 0`, `comments_count >= 0`, `points >= 0`.
 - `rating` is an integer from `500` to `2500` in steps of `10`
   (`issues_rating_range_check`); `rating_source` defaults to `heuristic`;
-  `rating_reasons` is a JSONB array (`issues_rating_reasons_array_check`,
-  default `'[]'`).
+  `rating_state` defaults to `rated`; `rating_reasons` is a JSONB array
+  (`issues_rating_reasons_array_check`, default `'[]'`). `rating_state` is the
+  publication/claim readiness flag: `rated` is publicly eligible immediately,
+  `manual_review` is never eligible, and `pending`/`rating_failed` become eligible only
+  after the strict 24h provisional grace (see `docs/RULES.md` §8).
 - `points` is derived from the rating: `issues_points_rating_check` enforces
   `points = rating / 10` (integer division; accurate because ratings step by 10).
 - AI provenance columns `rating_model`, `rating_prompt_version` and
@@ -348,6 +417,28 @@ Materialized views (not shown as entities; derived read models over `point_event
 - **No** partial unique index for "one active claim per issue": several users may hold
   active claims on the same issue; the first merged PR closing the issue wins in
   application logic. See `docs/DECISIONS.md`.
+- Claim writes go through `packages/db/src/queries/claims.ts`:
+  `startClaim` (insert or reactivate an abandoned/expired row with freshly frozen
+  rating/points; merged/rejected rows are never overwritten), `abandonClaim`
+  (idempotent for an already abandoned claim) and `listActiveClaimIssueIds`. Each
+  transaction locks the user row first and requires the repo to be approved+listed, so
+  concurrent starts cannot exceed `MAX_ACTIVE_CLAIMS_PER_USER` (5), and share-locks the
+  issue/repo rows while reading the current rating and listing state. The rating gate
+  receives `issues.rating_state` and follows `claimRatingGate` (`docs/RULES.md` §5, §8).
+  Idempotent on an already-active claim: the existing row is returned unchanged. No
+  ledger rows are written here.
+- Auth.js persistence helpers (`packages/db/src/queries/auth.ts`):
+  `upsertGitHubUser` (keyed by `github_id`; tombstones a stale login held by another
+  row and retries serialization/unique conflicts), `linkAccount` (strict allowlist
+  schema; rejects OAuth token fields instead of ignoring them),
+  `bootstrapAdminRole` (idempotently promotes a non-banned user whose stored GitHub ID is
+  allow-listed to `admin`, never demoting or changing banned users), and session helpers
+  `createAuthSession`/`getAuthSession`/`getAuthSessionAndUser`/`updateAuthSession`/
+  `deleteAuthSession` (expired sessions and banned users resolve to signed out). These
+  helpers are wired into `apps/web` through its Auth.js config/adapter
+  (`apps/web/src/lib/auth-config.ts`, `auth-adapter.ts`) and the server-side
+  `ADMIN_GITHUB_IDS` check in `lib/admin-access.ts`/`lib/admin-auth.ts`; the database
+  stores only sessions and accounts without OAuth tokens.
 - `difficulty_at_claim` (legacy, nullable for new claims), `rating_at_claim` and
   `points_at_claim` are not references — they are frozen copies taken at claim
   time, so later label/rating or points-policy changes never alter an existing
@@ -415,22 +506,29 @@ Materialized views (not shown as entities; derived read models over `point_event
   (`ai_daily_usage_calls_check`), `updated_at` maintained by `set_updated_at()`.
 - `audit_log`: immutable log (`id`, nullable `actor_id` with `ON DELETE SET NULL`,
   `action`, `target`, `meta`, `created_at`); index on `created_at DESC` for recent-first
-  review pages.
+  review pages. Admin review transitions write `repo.review_approved`,
+  `repo.review_dismissed`, `repo.review_deferred` and `repo.review_overridden` rows (the
+  last requires the reason in `meta`); overrides can flip a dismissed candidate back to
+  approved (which queues an `admin_override` outbox row).
 
 ## Indexes and query → index map
 
 | Index | Definition | Serves |
 | --- | --- | --- |
 | `repos_github_id_key`, `repos_node_id_key`, `repos_full_name_key` | unique btree | Sync upserts by GitHub ID/node ID; repo lookup by full name; case-insensitive `full_name`. |
-| `repos_status_trending_idx` | `(status, trending_score DESC NULLS LAST, id DESC NULLS LAST)` | Default catalog `listRepos`: `WHERE status = $1 ORDER BY trending_score DESC NULLS LAST, id DESC NULLS LAST LIMIT n`. Equality on `status` + matching order gives an index scan with no sort. |
-| `repos_primary_language_idx` | `(primary_language)` | Language filter / future language facets. With the default catalog order, the planner may still walk `repos_status_trending_idx` and filter by language; this index supports language-first lookups. |
+| `repos_status_trending_idx` | `(status, trending_score DESC NULLS LAST, id DESC NULLS LAST)` | Legacy status-only index retained in the schema; public `listRepos` now also filters on `review_state` and uses `repos_review_status_trending_idx`. |
+| `repos_review_status_trending_idx` | `(review_state, status, trending_score DESC NULLS LAST, id DESC NULLS LAST)` | Default public catalog `listRepos`: `WHERE review_state = 'approved' AND status = 'listed' ORDER BY trending_score DESC NULLS LAST, id DESC NULLS LAST LIMIT n`. Equality on both leading columns plus matching order gives a no-sort index scan. |
+| `repos_review_state_pushed_idx` | `(review_state, pushed_at DESC NULLS LAST, full_name)` | Admin review queue `listReviewQueue` keyset order by `review_state`, `pushed_at DESC NULLS LAST`, `full_name ASC`. |
+| `repos_primary_language_idx` | `(primary_language)` | Language filter / future language facets. With the default catalog order, the planner may still walk `repos_review_status_trending_idx` and filter by language; this index supports language-first lookups. |
 | `repos_topics_gin_idx` | GIN `(topics)` | `listRepos({ topic })` (`topics @> ARRAY[$1]`). |
 | `repos_search_vector_gin_idx` | GIN `(search_vector)` | `listRepos({ search })` (`search_vector @@ websearch_to_tsquery('english', $1)`). |
 | `issues_github_updated_at_idx` | `(github_updated_at DESC NULLS LAST, id DESC NULLS LAST)` | `listIssues` default ordering `ORDER BY github_updated_at DESC NULLS LAST, id DESC NULLS LAST` and keyset cursor predicate. |
 | `issues_repo_state_idx` | `(repo_id, state)` | Repo detail issue lists filtered by repo (and optionally state). |
 | `issues_state_rating_idx` | `(state, rating)` | Open/rating-range issue filters (`minRating`/`maxRating`) across repos. |
 | `issues_state_rating_id_idx` | `(state, rating, id)` | `sort=rating` keyset pagination (rating DESC, id DESC) across repos. |
+| `issues_rating_state_idx` | `(rating_state, repo_id)` | Public issue eligibility filter and repo-scoped issue visibility (`rating_state` + owning repo). |
 | `issues_labels_gin_idx` | GIN `(labels)` | `listIssues({ label })` (`labels @> ARRAY[$1]`). |
+| `repo_ingestion_queue_pending_idx` | partial `(requested_at, repo_id) WHERE processed_at IS NULL` | Drains pending approval outbox rows in `schedule-sync` ordered by `(requested_at, repo_id)`. |
 | `claims_user_status_idx` | `(user_id, status)` | A user's active/merged claims (profile, claim checks). |
 | `claims_issue_id_idx` | `(issue_id)` | Claims for an issue (verification/winner resolution). |
 | `point_events_user_id_created_at_idx` | `(user_id, created_at)` | `getUserTotals(userId)`: per-user all-time sum and current-UTC-month `FILTER`; also per-user ledger history. |
@@ -475,21 +573,37 @@ strings with max lengths, `limit` clamped to 1..50 (leaderboard up to 100), and 
 
 Run manually with `pnpm db:explain` (`packages/db/scripts/explain-catalog.ts`). It resolves
 only `TEST_DATABASE_URL` (guard applies), resets the test database schema, applies
-migrations, inserts 100,000 repos (95,000 `listed`, 5,000 `hidden`, varied languages and
-trending scores), runs `ANALYZE repos`, and `EXPLAIN (ANALYZE, BUFFERS)`s the SQL shape of
-`listRepos()` with default inputs (`limit 20` → `LIMIT 21`). It fails if the plan does not
-use `repos_status_trending_idx` or includes a sequential scan on `repos`. Not part of
+migrations, inserts 100,000 repos (95,000 `approved` + `listed`, 5,000 `pending` +
+`hidden`, varied languages and trending scores), runs `ANALYZE repos`, and
+`EXPLAIN (ANALYZE, BUFFERS)`s the SQL shape of `listRepos()` with default inputs
+(`limit 20` → `LIMIT 21`), filtered by the public visibility gate
+`review_state = 'approved' AND status = 'listed'`. It fails if the plan does not use
+`repos_review_status_trending_idx` or includes a sequential scan on `repos`. Not part of
 `pnpm test`.
 
-Captured 2026-12-16 against the hosted Neon test database:
+Current query shape (gated catalog):
 
 ```sql
 select "id", "github_id", "node_id", "owner", "name", "full_name", "description",
        "summary", "primary_language", "topics", "license_spdx", "stars", "forks",
        "open_issues_count", "pushed_at", "github_created_at", "default_branch",
-       "is_archived", "is_fork", "status", "listed_at", "last_synced_at", "sync_etag",
-       "trending_score", "search_vector", "created_at", "updated_at"
+       "is_archived", "is_fork", "status", "review_state", "listed_at", "last_synced_at",
+       "sync_etag", "trending_score", "search_vector", "created_at", "updated_at"
 from "repos"
+where "repos"."review_state" = 'approved' and "repos"."status" = 'listed'
+order by "repos"."trending_score" desc nulls last, "repos"."id" desc nulls last
+limit $1
+```
+
+`repos_review_status_trending_idx` on `(review_state, status, trending_score DESC NULLS
+LAST, id DESC NULLS LAST)` matches both equality predicates and the full ordering, so the
+planner can walk the index in output order without a sort.
+
+Captured 2026-12-16 against the hosted Neon test database (before migration 0005; the
+pre-gate query filtered only `status = 'listed'` and used `repos_status_trending_idx`):
+
+```sql
+select ... from "repos"
 where "repos"."status" = $1
 order by "repos"."trending_score" desc nulls last, "repos"."id" desc nulls last
 limit $2
@@ -511,7 +625,11 @@ Execution Time: 0.085 ms
 Note: Drizzle's index `.desc()` emits `DESC NULLS LAST`, while `ORDER BY ... DESC`
 defaults to `NULLS FIRST`. Before aligning the helpers to `DESC NULLS LAST`, the planner
 ignored the index and used `Parallel Seq Scan` + top-N `Sort` (~58 ms on the same data).
-Both columns are `NOT NULL`, so the result order is identical.
+Both columns are `NOT NULL`, so the result order is identical. After migration 0005 the
+public predicate adds `review_state = 'approved'`; the updated explain script asserts the
+new composite index instead. Public issue listings additionally apply the approved+listed
+repo gate and the issue `rating_state`/24h grace eligibility predicate; the
+`issues_rating_state_idx` and repo review indexes support those filters.
 
 Other public-page query plans rely on the indexes listed in the query → index map;
 `getUserTotals` filters by `user_id` through `point_events_user_id_created_at_idx`, and
@@ -527,10 +645,11 @@ leaderboard queries read the materialized views with their unique indexes.
   Migrations apply on an empty database and a second run is a no-op (tested).
 - `pnpm db:seed` — deterministic seed with stable UUIDs derived from sha256 keys and
   `ON CONFLICT DO NOTHING`; safe to run repeatedly. Builds 20 users (admin, reviewer,
-  banned), 15 repos (12 listed, 2 hidden, 1 removed), 200 issues spanning ratings
-  100–3000 with every derived difficulty tier and emitted rating source (`ai` included;
-  `calibrated` reserved), 61 claims exercising every status plus competing active claims
-  on one issue, 45
+  banned), 15 repos (12 listed approved, 2 hidden pending candidates with discovery
+  evidence, 1 removed approved; all quality gate `pass`), 200 issues spanning ratings
+  500–2500 in step-10 across every emitted rating source (`ai` included; `calibrated`
+  reserved) all with `rating_state = 'rated'`, 61 claims exercising every status plus
+  competing active claims on one issue, 45
   `point_events` (merged PRs, reverts, bonuses, adjustments, including negative points),
   6 submissions exercising every status, 4 decorations (all rarities), maintainers,
   7-day snapshots, job runs, cache rows and audit rows, then refreshes leaderboards.
@@ -539,10 +658,16 @@ leaderboard queries read the materialized views with their unique indexes.
 - Integration tests (`packages/db/src/*.integration.test.ts`) reset a separate test
   database before each test (`global-setup.ts` drops `drizzle` + `public` schemas and
   re-migrates), run serially, and cover: migrations from empty + second run no-op,
-  upgrading the previous schema with legacy issues/claims backfilled by migration 0002
-  and its new CHECK constraints, unique/check/partial-index constraint violations,
-  `accounts` token columns absent and
-  token values not stored, multiple active claims per issue allowed, duplicate
+  upgrading previous schemas with legacy issues/claims backfilled by migration 0002 and
+  0004, upgrading 0004 → 0005 with repo review/approval backfill (`listed`/`removed` →
+  approved, `hidden` → pending) and existing issues defaulted to `rated`, unique/check/
+  partial-index constraint violations (including review/approval checks, outbox reason
+  check and cascade, rating-state and discovery-evidence shape), `accounts` token columns
+  absent and no token values stored, review queue keyset ordering and audit trail,
+  approve/dismiss/defer/override transitions and outbox queueing, public query no-leak
+  guarantees (non-approved/unlisted repos and `manual_review`/fresh `pending`/
+  `rating_failed` issues hidden, grace boundary included), auth/claims integration,
+  multiple active claims per issue allowed, duplicate
   `(user_id, pr_node_id, reason)` blocked with `ON CONFLICT DO NOTHING` proven, ledger
   append-only UPDATE/DELETE/TRUNCATE rejection, `updated_at` trigger, keyset pagination
   stability on ties and mid-pagination inserts, filters (language/topic/search/labels),
