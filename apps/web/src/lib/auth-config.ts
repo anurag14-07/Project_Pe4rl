@@ -4,6 +4,7 @@ import type { NextAuthConfig, Session, User } from "next-auth";
 import GitHub from "next-auth/providers/github";
 import { z } from "zod";
 import { createAuthAdapter, type OsQuestAdapterUser } from "./auth-adapter";
+import { resolveAuthRedirect } from "./callback-url";
 
 export type AuthEnv = Pick<WebEnv, "AUTH_SECRET" | "AUTH_GITHUB_ID" | "AUTH_GITHUB_SECRET">;
 
@@ -129,6 +130,11 @@ export function createAuthConfig({ env, db }: CreateAuthConfigInput): NextAuthCo
       }),
     ],
     callbacks: {
+      redirect({ url, baseUrl }) {
+        // Reject open-redirect attempts (external origins, protocol-relative
+        // and backslash URLs, non-http schemes) by falling back to baseUrl.
+        return resolveAuthRedirect(url, baseUrl);
+      },
       signIn({ user }) {
         const adapterUser = user as Partial<OsQuestAdapterUser>;
         if (adapterUser.bannedAt !== null && adapterUser.bannedAt !== undefined) {

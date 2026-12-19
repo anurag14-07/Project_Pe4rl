@@ -19,7 +19,7 @@ export interface MilestoneDefinition {
 }
 
 /** Causes that can justify reversing a previous award. */
-export const REVERSAL_CAUSES = ["reverted", "force_closed"] as const;
+export const REVERSAL_CAUSES = ["reverted", "force_closed", "reopened"] as const;
 export type ReversalCause = (typeof REVERSAL_CAUSES)[number];
 
 /** Points ledger reasons that can be reversed (a reversal itself cannot be reversed again). */

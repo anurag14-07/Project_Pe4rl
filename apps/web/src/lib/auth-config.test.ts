@@ -130,6 +130,35 @@ describe("createAuthConfig", () => {
     expect(await signIn({ user: { id: "u1", bannedAt: new Date() } })).toBe(false);
   });
 
+  it("redirect callback rejects open-redirect attempts via callbackUrl", () => {
+    const config = createAuthConfig({ env: ENV, db });
+    const redirect = config.callbacks?.redirect as (params: {
+      url: string;
+      baseUrl: string;
+    }) => string;
+    const baseUrl = "https://osquest.example";
+
+    expect(redirect({ url: "/api/claims/start?issue=abc", baseUrl })).toBe(
+      "https://osquest.example/api/claims/start?issue=abc",
+    );
+    expect(redirect({ url: `${baseUrl}/claims?status=active`, baseUrl })).toBe(
+      `${baseUrl}/claims?status=active`,
+    );
+    for (const attempt of [
+      "https://evil.example/steal",
+      "//evil.example/steal",
+      "///evil.example/steal",
+      "/\\evil.example",
+      "\\evil.example",
+      "/%2f%2fevil.example",
+      "javascript:alert(1)",
+      "https://osquest.example@evil.example/",
+      "https://osquest.example.evil.example/",
+    ]) {
+      expect(redirect({ url: attempt, baseUrl }), attempt).toBe(baseUrl);
+    }
+  });
+
   it("session maps a fresh database user to the public session shape", () => {
     const config = createAuthConfig({ env: ENV, db });
     const sessionCallback = config.callbacks?.session as unknown as (params: {

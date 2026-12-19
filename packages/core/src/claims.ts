@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PROVISIONAL_GRACE_MS } from "./constants";
+import { CLAIM_EXPIRY_DAYS, CLAIM_EXPIRY_MS, PROVISIONAL_GRACE_MS } from "./constants";
 import { issueRatingStateSchema } from "./publication";
 import { epochMillisecondsSchema, ratingSourceSchema } from "./types";
 
@@ -94,5 +94,41 @@ export function claimRatingGate(input: ClaimRatingGateInput): ClaimRatingGateRes
     reasons: [
       `Rating source "${parsed.ratingSource}" is still provisional while AI rating is enabled.`,
     ],
+  };
+}
+
+export const claimExpiryInputSchema = z.object({
+  claimedAtMs: epochMillisecondsSchema,
+  nowMs: epochMillisecondsSchema,
+});
+
+export type ClaimExpiryInput = z.input<typeof claimExpiryInputSchema>;
+
+/**
+ * Pure claim staleness check. An active claim expires once CLAIM_EXPIRY_DAYS
+ * (30) full days have elapsed since it was created. A claim timestamp in the
+ * future is never expired.
+ *
+ * @example
+ * isClaimExpired({ claimedAtMs: 0, nowMs: CLAIM_EXPIRY_MS }).expired === true;
+ */
+export function isClaimExpired(input: ClaimExpiryInput): {
+  readonly expired: boolean;
+  readonly ageMs: number;
+  readonly reasons: string[];
+} {
+  const parsed = claimExpiryInputSchema.parse(input);
+  const ageMs = parsed.nowMs - parsed.claimedAtMs;
+  if (ageMs >= CLAIM_EXPIRY_MS) {
+    return {
+      expired: true,
+      ageMs,
+      reasons: [`Claim age ${ageMs}ms reached the ${CLAIM_EXPIRY_DAYS}-day expiry window.`],
+    };
+  }
+  return {
+    expired: false,
+    ageMs,
+    reasons: [`Claim age ${ageMs}ms is below the ${CLAIM_EXPIRY_DAYS}-day expiry window.`],
   };
 }

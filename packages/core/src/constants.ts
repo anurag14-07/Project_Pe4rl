@@ -215,6 +215,10 @@ export const AWARD_BLOCK_CODES = {
 export const REVERSAL_LEDGER_REASON = "revert" as const;
 /** Reversals are always negative; zero stays zero to avoid producing `-0`. */
 export const REVERSAL_SIGN = -1;
+/** Merged claims within this many days are re-checked daily by detect-reversals. */
+export const REVERSAL_RECHECK_DAYS = 60;
+/** Reversal re-check window converted to milliseconds for epoch comparisons. */
+export const REVERSAL_RECHECK_MS = REVERSAL_RECHECK_DAYS * MS_PER_DAY;
 
 // ---------------------------------------------------------------------------
 // Trending score
@@ -257,6 +261,24 @@ export const PROVISIONAL_GRACE_HOURS = 24;
 
 /** Provisional grace period converted to milliseconds for epoch comparisons. */
 export const PROVISIONAL_GRACE_MS = PROVISIONAL_GRACE_HOURS * MS_PER_HOUR;
+
+/**
+ * Active claims without a linked merged PR expire after this many days. The
+ * worker's hourly expire-claims job uses the same number via CLAIM_EXPIRY_MS.
+ */
+export const CLAIM_EXPIRY_DAYS = 30;
+
+/** Claim expiry window converted to milliseconds for epoch comparisons. */
+export const CLAIM_EXPIRY_MS = CLAIM_EXPIRY_DAYS * MS_PER_DAY;
+
+/**
+ * Users with a claim created within this many hours are checked by the
+ * verify-claims fast lane every 2 minutes instead of the 10-minute batch.
+ */
+export const CLAIM_FAST_LANE_HOURS = 24;
+
+/** Fast-lane recency window converted to milliseconds for epoch comparisons. */
+export const CLAIM_FAST_LANE_MS = CLAIM_FAST_LANE_HOURS * MS_PER_HOUR;
 
 /**
  * AI ratings with confidence strictly below this threshold are stored with
@@ -329,6 +351,10 @@ export const MILESTONES = [
 
 /** Both directions of a pair must have at least this many merges to be flagged. */
 export const RECIPROCAL_MIN_MERGES_PER_DIRECTION = 2;
+/** Lookback window for reciprocal merge-pair detection, in days. */
+export const RECIPROCAL_LOOKBACK_DAYS = 90;
+/** Reciprocal lookback converted to milliseconds for epoch comparisons. */
+export const RECIPROCAL_LOOKBACK_MS = RECIPROCAL_LOOKBACK_DAYS * MS_PER_DAY;
 /** Rolling lookback window for abnormal merge rates, in hours. */
 export const BURST_WINDOW_HOURS = 24;
 /** Rolling burst window converted to milliseconds for epoch comparisons. */

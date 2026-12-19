@@ -257,18 +257,25 @@ award would be clamped to the remaining **5 points**.
 
 ## 3. Reversals (`reverseAward`)
 
-When an award's PR is reverted or its issue is force-closed, the ledger is never
-updated or deleted. `reverseAward` builds a **new** ledger row with
-`reason: "revert"` and negative points:
+When an award's PR is reverted, its PR/issue is force-closed, or its closing issue
+is reopened, the ledger is never updated or deleted. `reverseAward` builds a **new**
+ledger row with `reason: "revert"` and negative points:
 
 - `points = -abs(originalPoints)`, except zero stays `0` (never `-0`).
 - Allowed original reasons are `merged_pr`, `bonus` and `adjustment`; a reversal
   cannot itself be reversed.
-- `cause` is `reverted` or `force_closed`.
+- `cause` is `reverted`, `force_closed` or `reopened`.
 - `prNodeId`, `prUrl` and the original award details are copied; missing
   `claimId`/`originalEventId` become `null`.
 - `meta` records `kind: "reversal"`, the cause, original reason, original
   points, original event id and a human-readable note.
+
+In the worker, `detect-reversals` re-checks merged claims for 60 days
+(`REVERSAL_RECHECK_DAYS = 60`) and chooses the cause in this order: closing issue
+`open` → `reopened`; else PR missing/not merged/not closed → `force_closed`; else a
+merged revert PR referencing the award → `reverted`. It reverses the original
+award's actual ledger points (not the frozen claim value), writes at most one
+negative row per `(user, pr_node_id, revert)` and leaves the claim status `merged`.
 
 **Worked example.** Reversing a merged-PR award of 120 points for
 `PR_kwDOExample` with cause `reverted` returns `points: -120`,
@@ -370,13 +377,40 @@ is checked before the source rules:
 `MAX_ACTIVE_CLAIMS_PER_USER` is **5** and `PROVISIONAL_GRACE_HOURS` is **24**;
 both live in `packages/core/src/constants.ts`. The web flag `AI_RATING_ENABLED`
 (`@osquest/config` `webEnv`, default `false`) tells the claim path whether the
-worker's AI rater is configured; the public claim endpoint
-(`/api/claims/start`) still returns 501, so the flag does not drive claims yet.
-Claim persistence (`startClaim`, `abandonClaim` in `@osquest/db`) enforces the
-active-claim limit inside a transaction that locks the user row first, requires
-the repo to be approved+listed, passes `issues.rating_state` into
-`claimRatingGate`, and allows several users to hold active claims on the same
-issue.
+worker's AI rater is configured; the claim endpoints (`GET /api/claims/start`,
+`POST /api/claims`) pass the issue's `rating_source`, `rating_state` and first-sync
+time through `claimRatingGate`. Claim persistence (`startClaim`, `abandonClaim` in
+`@osquest/db`) enforces the active-claim limit inside a transaction that locks the
+user row first, requires the repo to be approved+listed, passes `issues.rating_state`
+into `claimRatingGate`, and allows several users to hold active claims on the same
+issue. Freezing `rating_at_claim`/`points_at_claim` at claim time means later label,
+rating, or difficulty edits never change points already claimable or awarded.
+
+### Claim expiry, PR qualification and verification
+
+- Constants in `packages/core/src/constants.ts`: `CLAIM_EXPIRY_DAYS = 30`
+  (`CLAIM_EXPIRY_MS`), `CLAIM_FAST_LANE_HOURS = 24` (`CLAIM_FAST_LANE_MS`),
+  `REVERSAL_RECHECK_DAYS = 60` (`REVERSAL_RECHECK_MS`) and
+  `RECIPROCAL_LOOKBACK_DAYS = 90` (`RECIPROCAL_LOOKBACK_MS`).
+- `isClaimExpired(claimedAtMs, nowMs)` is pure and uses an inclusive boundary
+  (`nowMs - claimedAtMs >= CLAIM_EXPIRY_MS`); the worker's `expire-claims` job
+  moves active claims past the boundary to `expired` with reason
+  `stale_no_linked_pr` (`CLAIM_EXPIRED_REASON`).
+- `matchMergedPrToClaim` qualifies a merged PR for a claim only when **all** hold:
+  merged with a `mergedAt`; author login equals the claimant's login
+  (case-insensitive); the claimed issue appears in the PR's
+  `closingIssuesReferences`; `mergedAt >= claimedAt`; and the PR repository equals
+  the claimed repository (case-insensitive). Documented fallback: a closing issue
+  reference whose repository is omitted (`null`) is treated as the PR's repository
+  (which must still equal the claimed repository). A non-null different repository
+  never matches. `selectQualifyingMergedPr` picks the earliest qualifying PR by
+  `mergedAt`, tie-breaking by node id. `testsTouched: "unknown"` counts as false.
+- A qualifying PR without a `mergedBy` login is rejected with reason
+  `merged_by_unknown` (`CLAIM_REJECTED_MERGED_BY_UNKNOWN`), because the merger
+  cannot be checked against the award rules.
+- `verify-claims` polls the user's public merged PRs with worker tokens and calls
+  `awardMergedClaim`; the full flow, status transitions and transaction/race
+  analysis live in [`docs/CLAIM_FLOW.md`](CLAIM_FLOW.md).
 
 ## 6. Anti-abuse detection (`detectReciprocalPairs`, `isBurstFarming`)
 
@@ -409,6 +443,12 @@ PRs merged by Alice plus one self-merge: `detectReciprocalPairs` returns one
 pair `["alice", "bob"]` with `firstToSecond: 2`, `secondToFirst: 2`. If a single
 user has five merge events with timestamps between `now - 86_400_000` and `now`
 inclusive, `isBurstFarming(events, now)` returns that user with `mergeCount: 5`.
+
+In the worker, `verify-claims` runs these checks after an award for that user
+over the 90-day lookback (`RECIPROCAL_LOOKBACK_DAYS`). A hit records
+`reciprocal_merges` or `burst_farming` on `users.abuse_flag_reason` (with
+`users.abuse_flagged_at`) and an `audit_log` `user.abuse_flagged` entry for
+admin review; it never auto-bans or removes points.
 
 ## 7. Weekly streaks (`computeStreak`)
 

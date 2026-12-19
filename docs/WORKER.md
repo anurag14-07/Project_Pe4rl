@@ -21,6 +21,9 @@ schemas, and retry policy live in `apps/worker/src/schedule.ts` and
 | `refresh-leaderboards` | every 5 min | `{}` | 1 | `REFRESH MATERIALIZED VIEW CONCURRENTLY` for both views. |
 | `revalidate-web` | enqueued | `{tags, reason?}` | 2 | `POST {SITE_URL}/api/revalidate`, `Authorization: Bearer REVALIDATE_SECRET`, JSON `{tags}`. Own job: failure never fails a sync. Dev failures log at debug only. |
 | `rerate-issues` | manual only (`pnpm worker:rerate` / `worker:run-job rerate-issues`) | `{batchSize?}` | 1 | Keyset re-rating of `rating_source IN ('heuristic','label')` rows; manual/AI/calibrated rows and frozen claims untouched; idempotent. Enqueues `revalidate-web` with `home`, `issues`, `repo-page` + affected `repo:{id}` tags in chunks of ≤20. |
+| `verify-claims` | every 10 min (`normal`) + every 2 min (`fast-lane`) | `{}` / `{fastLane?: boolean, limit?: 1..500}` | 1 | Non-banned users with active claims selected oldest `claims_checked_at` first (`NULLS FIRST`, userId tiebreak, default limit 100); `fastLane` restricts to users with an active claim created in the last 24h. Fetches the user's PUBLIC merged PRs via worker tokens (`userMergedPullRequests(login, {mergedSince: earliest active claimed_at, maxPages: 5})`), qualifies each active claim with core `selectQualifyingMergedPr`, rejects a qualifying PR with no `mergedBy` (`merged_by_unknown`, audited), otherwise calls `awardMergedClaim` (frozen `points_at_claim`, core `awardForMergedPr`, ledger `ON CONFLICT DO NOTHING` + claim `merged` or core-block `rejected` + audit). After any award for a user, runs 90-day anti-abuse hooks (`detectReciprocalPairs` → `reciprocal_merges`, `isBurstFarming` → `burst_farming`; flags only, never auto-ban). Records per-user errors in `stats.errors` and always advances `claims_checked_at` in `finally`; bubbles rate limits. Stats: `usersChecked`, `claimsChecked`, `awarded`, `rejected`, `alreadyAwarded`, `abuseFlagged`, `fastLane`. |
+| `detect-reversals` | daily 04:00 | `{limit?: 1..500}` | 1 | Keyset-paginates merged claims updated within the last 60 days without a `revert` ledger row (`listReversalCandidates`, `(updated_at DESC, id DESC)`, default 100). Candidate checks in order: closing issue `open` → cause `reopened`; else PR not merged or not closed → `force_closed`; else timeline scan for a merged revert PR (`detectRevertPullRequest`) → `reverted` (truncated scans are counted and left unchanged). Writes one negative `revert` row via `reverseAwardForClaim` (core `reverseAward`, `ON CONFLICT DO NOTHING`, audit `claim.award_reversed`, claim stays `merged`). Per-item errors continue; rate limits bubble. Stats: `candidates`, `pages`, `reversed`, `alreadyReversed`, `unchanged`, `truncated`. |
+| `expire-claims` | hourly (`0 * * * *`) | `{}` | 1 | Single conditional UPDATE: active claims with `claimed_at <= now - 30 days` move to `expired` with `status_reason = 'stale_no_linked_pr'`; reruns update zero rows. Stats: `itemsProcessed`, `expiredCount`, `claimIds`. |
 
 Every queue has retry with exponential backoff (queue-configured) and a
 dead-letter queue named `{queue}-dead-letter`. Failed jobs also land in
@@ -83,6 +86,19 @@ stops gracefully (30s), then the health server, boss, and DB pool close.
   by `discover-repos`, `sync-repo` or `worker:add-repo`.
 - **Poison isolation:** sync jobs are per-repo; batch jobs catch per item and
   record `stats.errors`, continuing with the rest.
+- **Claim verification, awarding and reversals (Part 07):** `verify-claims`,
+  `detect-reversals` and `expire-claims` are idempotent by database constraints:
+  `startClaim` freezes rating/points in one transaction; `awardMergedClaim` locks the
+  claim row, treats a unique `(user_id, pr_node_id, reason)` conflict as success and
+  writes the ledger row plus claim status in one transaction; `expireStaleClaims` is a
+  single conditional UPDATE; `reverseAwardForClaim` appends at most one negative `revert`
+  row per claim/PR and never mutates the original ledger row. `verify-claims` marks
+  `users.claims_checked_at` in `finally` even on per-user failure so rotation advances;
+  rate-limit signals are rethrown as `RateLimitedSignal` so the runner can defer the job.
+  See `docs/CLAIM_FLOW.md` for qualification, status transitions and the race analysis.
+- **Multi-schedule queues:** a job config may use `schedules: [{ cron, key, data }]`
+  with distinct pg-boss schedule keys (used by `verify-claims` normal + fast lane);
+  single-`cron` configs remain unchanged.
 - **Rate limits:** typed `rate_limited`/`secondary_rate_limited` results become an
   internal deferral — the runner enqueues a replacement job with
   `startAfter = resetAt` (singleton-guarded) and records `deferred: true` instead
@@ -179,6 +195,11 @@ Per repo, steady state (summary already curated, CODEOWNERS found on 2nd try ave
 - **Maintainer parsing:** CODEOWNERS/MAINTAINERS lines keep individual
   `@login` owners only; org/team entries (`@org/team`) and emails are skipped
   (expanding teams needs a members API call — deferred).
+- **Claim polling:** webhooks are unavailable for repositories we do not own, so
+  contributor PRs are polled through `verify-claims` with the worker's own tokens
+  against public merged PRs only. No user OAuth token is ever available to the worker.
+  `detect-reversals` checks merged claims for 60 days; a capped timeline scan reports
+  `stats.truncated` and leaves the claim unchanged rather than guessing a reversal.
 
 ## Tests
 
@@ -201,4 +222,11 @@ and never resurrecting dismissed/removed rows, `schedule-sync` draining the
 outbox in request order and marking ineligible rows processed, rating-state
 transitions (`pending`/`rated`/`rating_failed`/`manual_review`, low-confidence
 strict threshold, preservation of final source states), and `sync-issues`
-enqueueing `rate-ai` once per approved+listed repo.
+enqueueing `rate-ai` once per approved+listed repo. Part 07 coverage
+(`src/jobs/claims.integration.test.ts`): three concurrent verifies emit exactly one
+ledger row and frozen points survive issue edits, unknown `mergedBy` rejects,
+fast-lane selection, burst-farming and reciprocal-pair flags without banning,
+`detect-reversals` idempotent negative rows for reverted PRs, reopened issues and
+force-closed PRs with per-item error isolation, `expire-claims` boundary/idempotency,
+per-user failure continuation, and rate-limit signal bubbling; `src/schedule.test.ts`
+covers multi-schedule registration and payload validation.

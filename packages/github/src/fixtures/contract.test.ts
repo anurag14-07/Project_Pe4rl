@@ -12,9 +12,12 @@ import {
   restContributorsSchema,
   restErrorSchema,
   restFileSchema,
+  restIssueStateSchema,
   restIssuesSchema,
+  restPullRequestStateSchema,
   restRepoSchema,
   restSearchRepositoriesSchema,
+  restTimelineSchema,
 } from "../schemas/rest";
 
 function fixture(relativePath: string): unknown {
@@ -37,6 +40,12 @@ const REST_CONTRACTS: readonly (readonly [string, z.ZodType])[] = [
   ["./rest/issues-page-2.json", restIssuesSchema],
   ["./rest/issues-page-3.json", restIssuesSchema],
   ["./rest/search-repositories.json", restSearchRepositoriesSchema],
+  ["./rest/pull-request-merged.json", restPullRequestStateSchema],
+  ["./rest/pull-request-unmerged.json", restPullRequestStateSchema],
+  ["./rest/issue-state-open.json", restIssueStateSchema],
+  ["./rest/issue-state-closed.json", restIssueStateSchema],
+  ["./rest/timeline-reverted.json", restTimelineSchema],
+  ["./rest/timeline-clean.json", restTimelineSchema],
 ];
 
 const GRAPHQL_CONTRACTS: readonly (readonly [string, z.ZodType])[] = [

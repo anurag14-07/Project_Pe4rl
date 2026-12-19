@@ -31,12 +31,25 @@ Source of truth: `packages/db/src/schema/*.ts` (Drizzle ORM). Migrations live in
   now())`, while `hidden` rows stay `pending`; existing issues stay `rated`. Adds review,
   approval-metadata, dismissal-reason, evidence-shape and FK constraints plus the new
   public/review indexes.
+- `0006_claims_verification.sql` — adds `claims.resolved_pr_url`, `claims.resolved_pr_number`
+  (`NULL OR > 0`) and `claims.status_reason` (`NULL OR non-empty`), plus
+  `users.claims_checked_at`, `users.abuse_flagged_at` and `users.abuse_flag_reason` with a
+  paired-null CHECK (`abuse_flagged_at` and `abuse_flag_reason` are either both null or both
+  present) and a non-empty reason CHECK; adds `claims_user_claimed_at_idx`,
+  `claims_status_claimed_at_idx`, `claims_status_updated_at_idx` and
+  `users_claims_checked_at_idx`. No backfill (existing rows stay valid); the generated SQL
+  was hand-edited only to remove a spurious drop/re-add of the unchanged
+  `repos_review_metadata_check`.
 
 The typed query helpers in `packages/db/src/queries/` are the supported read/write API
 for other packages (`listRepos`, `listIssues`, `getRepoWithIssues`, `getLeaderboard`,
-`getUserTotals`, `refreshLeaderboards`, and the admin review helpers `listReviewQueue`,
+`getUserTotals`, `refreshLeaderboards`, the admin review helpers `listReviewQueue`,
 `getRepoForReview`, `approveRepo`, `dismissRepo`, `deferRepo`, `overrideRepo`,
-`listRepoReviewAudit`). All inputs are validated with zod at the boundary and all
+`listRepoReviewAudit`, the claim helpers `startClaim`, `abandonClaim`, `listActiveClaimIssueIds`,
+`listUserClaims`, and the worker verification helpers `listVerificationUsers`,
+`listActiveClaimsForUser`, `markUserClaimsChecked`, `awardMergedClaim`, `rejectClaim`,
+`expireStaleClaims`, `listReversalCandidates`, `reverseAwardForClaim`,
+`listMergeEventsForAbuse` and `recordAbuseFlag`). All inputs are validated with zod at the boundary and all
 pagination is keyset (cursor) based. Public repo/issue queries only return
 `review_state = 'approved' AND status = 'listed'` repos and publicly eligible issues
 (`rating_state = 'rated'`, or `pending`/`rating_failed` strictly older than the 24h
@@ -80,6 +93,9 @@ erDiagram
         timestamptz created_at
         timestamptz updated_at
         timestamptz banned_at
+        timestamptz claims_checked_at "nullable, verify-claims cursor"
+        timestamptz abuse_flagged_at "nullable"
+        text abuse_flag_reason "nullable, paired with abuse_flagged_at"
     }
 
     accounts {
@@ -213,6 +229,9 @@ erDiagram
         timestamptz claimed_at
         claim_status status
         text resolved_pr_node_id
+        text resolved_pr_url "nullable"
+        int resolved_pr_number "nullable, > 0"
+        text status_reason "nullable, non-empty"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -448,7 +467,27 @@ Materialized views (not shown as entities; derived read models over `point_event
   three-tier system keep their historical frozen points (10/30/80),
   `difficulty_at_claim` and `rating_at_claim` 600/1200/2000.
 - Check `status <> 'merged' OR resolved_pr_node_id IS NOT NULL`: a merged claim must name
-  the PR that resolved it.
+  the PR that resolved it. `resolved_pr_url`/`resolved_pr_number` are nullable (`NULL` or
+  positive number) and recorded with the resolved PR; `status_reason` (`NULL` or non-empty)
+  stores machine-readable rejection/expiry codes (`merged_by_unknown`,
+  `stale_no_linked_pr`, or a core award block code) on `rejected`/`expired` claims only.
+- Worker verification persistence (`packages/db/src/queries/claim-verification.ts`):
+  `awardMergedClaim` locks the claim `FOR UPDATE`, re-checks active status/ban, sums the
+  user's current UTC-month repo usage from `point_events`, calls core `awardForMergedPr`
+  with frozen `points_at_claim`, inserts the `merged_pr` ledger row with
+  `ON CONFLICT (user_id, pr_node_id, reason) DO NOTHING`, and marks the claim `merged` with
+  resolved PR fields in the same transaction (conflict treated as `already_awarded`); a
+  core block marks it `rejected` with the block code and an `audit_log` `claim.rejected` row
+  and no ledger row. `rejectClaim` marks `rejected` with `merged_by_unknown` + audit.
+  `expireStaleClaims` is one conditional UPDATE of `active` claims with
+  `claimed_at <= now - 30 days` to `expired` (`stale_no_linked_pr`). `reverseAwardForClaim`
+  locks the claim and inserts one negative `revert` ledger row for the original award's
+  actual points (`ON CONFLICT DO NOTHING`, audit `claim.award_reversed`) without changing
+  the claim's `merged` status. `listReversalCandidates` keyset-paginates `(updated_at DESC,
+  id DESC)` merged claims updated within 60 days that have no `revert` row.
+  `recordAbuseFlag` locks the user and accumulates distinct `;`-joined reasons in
+  `users.abuse_flag_reason` while preserving the first `abuse_flagged_at` (audit
+  `user.abuse_flagged`); it never bans.
 - Foreign keys `user_id` / `issue_id` use `ON DELETE RESTRICT` so a user or issue with
   claim history cannot be silently removed.
 
@@ -530,7 +569,11 @@ Materialized views (not shown as entities; derived read models over `point_event
 | `issues_labels_gin_idx` | GIN `(labels)` | `listIssues({ label })` (`labels @> ARRAY[$1]`). |
 | `repo_ingestion_queue_pending_idx` | partial `(requested_at, repo_id) WHERE processed_at IS NULL` | Drains pending approval outbox rows in `schedule-sync` ordered by `(requested_at, repo_id)`. |
 | `claims_user_status_idx` | `(user_id, status)` | A user's active/merged claims (profile, claim checks). |
+| `claims_user_claimed_at_idx` | `(user_id, claimed_at, id)` | Keyset-paginated "My claims" `listUserClaims` (`claimed_at DESC, id DESC`, optional status filter). |
 | `claims_issue_id_idx` | `(issue_id)` | Claims for an issue (verification/winner resolution). |
+| `claims_status_claimed_at_idx` | `(status, claimed_at)` | `claims_checked_at` selection/expiry: active claims claimed since a cutoff, expired/active counts. |
+| `claims_status_updated_at_idx` | `(status, updated_at)` | `listReversalCandidates`: merged claims updated within the 60-day recheck window ordered `(updated_at DESC, id DESC)`. |
+| `users_claims_checked_at_idx` | `(claims_checked_at)` | `listVerificationUsers` rotation ordered `claims_checked_at ASC NULLS FIRST` (userId tiebreak). |
 | `point_events_user_id_created_at_idx` | `(user_id, created_at)` | `getUserTotals(userId)`: per-user all-time sum and current-UTC-month `FILTER`; also per-user ledger history. |
 | `point_events_user_id_pr_node_id_reason_key` | unique btree | Idempotent award/ON CONFLICT target on `(user_id, pr_node_id, reason)`. |
 | `point_events_created_at_idx` | `(created_at)` | Global ledger/monthly aggregates and ordering. |
@@ -660,20 +703,25 @@ leaderboard queries read the materialized views with their unique indexes.
   re-migrates), run serially, and cover: migrations from empty + second run no-op,
   upgrading previous schemas with legacy issues/claims backfilled by migration 0002 and
   0004, upgrading 0004 → 0005 with repo review/approval backfill (`listed`/`removed` →
-  approved, `hidden` → pending) and existing issues defaulted to `rated`, unique/check/
-  partial-index constraint violations (including review/approval checks, outbox reason
-  check and cascade, rating-state and discovery-evidence shape), `accounts` token columns
-  absent and no token values stored, review queue keyset ordering and audit trail,
-  approve/dismiss/defer/override transitions and outbox queueing, public query no-leak
-  guarantees (non-approved/unlisted repos and `manual_review`/fresh `pending`/
-  `rating_failed` issues hidden, grace boundary included), auth/claims integration,
-  multiple active claims per issue allowed, duplicate
-  `(user_id, pr_node_id, reason)` blocked with `ON CONFLICT DO NOTHING` proven, ledger
-  append-only UPDATE/DELETE/TRUNCATE rejection, `updated_at` trigger, keyset pagination
-  stability on ties and mid-pagination inserts, filters (language/topic/search/labels),
-  materialized-view refresh and leaderboards (all-time and UTC monthly), issue rating
-  filters (`minRating`/`maxRating`) alongside retained legacy points filters, and exact
-  ledger totals. Destructive test helpers accept only handles opened by
+  approved, `hidden` → pending) and existing issues defaulted to `rated`, upgrading
+  0005 → 0006 preserving existing claims/users while adding the new columns/checks/indexes
+  and enforcing the abuse paired-null/non-empty and PR number/status-reason checks,
+  unique/check/partial-index constraint violations (including review/approval checks,
+  outbox reason check and cascade, rating-state and discovery-evidence shape), `accounts`
+  token columns absent and no token values stored, review queue keyset ordering and audit
+  trail, approve/dismiss/defer/override transitions and outbox queueing, public query
+  no-leak guarantees (non-approved/unlisted repos and `manual_review`/fresh `pending`/
+  `rating_failed` issues hidden, grace boundary included), auth/claims integration
+  (`claim-verification.integration.test.ts` covers concurrent verifies emitting exactly
+  one ledger row, frozen points surviving issue edits, core-block rejection with audit,
+  ban recheck, expiry/reversal/abuse idempotency and reruns), multiple active claims per
+  issue allowed, duplicate `(user_id, pr_node_id, reason)` blocked with
+  `ON CONFLICT DO NOTHING` proven, ledger append-only UPDATE/DELETE/TRUNCATE rejection,
+  `updated_at` trigger, keyset pagination stability on ties and mid-pagination inserts,
+  filters (language/topic/search/labels), materialized-view refresh and leaderboards
+  (all-time and UTC monthly), issue rating filters (`minRating`/`maxRating`) alongside
+  retained legacy points filters, and exact ledger totals. Destructive test helpers accept
+  only handles opened by
   `openTestDatabase()` (tracked in a module-private `WeakSet`); a handle created directly
   with `createDb()` is rejected before any connection or SQL runs. The test database URL
   is resolved only from `TEST_DATABASE_URL` (env or git-ignored `.env.test.local`), with

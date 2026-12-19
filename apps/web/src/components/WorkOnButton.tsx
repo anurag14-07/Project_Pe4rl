@@ -9,9 +9,12 @@ interface WorkOnButtonProps {
 }
 
 /**
- * Primary claim action. Links to /api/claims/start?issue={id} (501 until Part 07).
- * Clicking switches to a loading label; disabled state explains itself via title
- * and an adjacent note rendered by the parent.
+ * Primary claim action. Links to /api/claims/start?issue={id}, which sends
+ * signed-out visitors through the /login interstitial (same-origin
+ * callbackUrl preserves this exact URL), records the claim server-side, and
+ * only then redirects to the GitHub issue. Clicking switches to a loading
+ * label; disabled state explains itself via title and an adjacent note
+ * rendered by the parent.
  */
 export function WorkOnButton({ issueId, disabled = false, disabledReason }: WorkOnButtonProps) {
   const [pending, setPending] = useState(false);

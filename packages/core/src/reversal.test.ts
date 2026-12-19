@@ -112,6 +112,13 @@ describe("reverseAward", () => {
     expect(result.reasons.join(" ")).toContain("-30");
   });
 
+  it("reverses a reopened closing issue with the reopened cause", () => {
+    const result = reverseAward(reversal({ cause: "reopened" }));
+    expect(result.points).toBe(-30);
+    expect(result.meta.cause).toBe("reopened");
+    expect(result.reason).toBe("revert");
+  });
+
   it("trims non-empty text fields", () => {
     const result = reverseAward(reversal({ prNodeId: "  PR_1  ", claimId: "  claim-1  " }));
 

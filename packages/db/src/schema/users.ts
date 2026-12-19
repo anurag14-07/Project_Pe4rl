@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  check,
   index,
   pgTable,
   primaryKey,
@@ -36,11 +37,24 @@ export const users = pgTable(
     createdAt: timestamptz("created_at"),
     updatedAt: timestamptz("updated_at"),
     bannedAt: timestamp("banned_at", { withTimezone: true, mode: "date" }),
+    /** Oldest-checked-first cursor for verify-claims. */
+    claimsCheckedAt: timestamp("claims_checked_at", { withTimezone: true, mode: "date" }),
+    abuseFlaggedAt: timestamp("abuse_flagged_at", { withTimezone: true, mode: "date" }),
+    abuseFlagReason: text("abuse_flag_reason"),
   },
   (table) => [
     uniqueIndex("users_github_id_key").on(table.githubId),
     uniqueIndex("users_login_key").on(table.login),
     uniqueIndex("users_email_key").on(table.email).where(sql`${table.email} IS NOT NULL`),
+    index("users_claims_checked_at_idx").on(table.claimsCheckedAt),
+    check(
+      "users_abuse_flag_check",
+      sql`(${table.abuseFlaggedAt} IS NULL) = (${table.abuseFlagReason} IS NULL)`,
+    ),
+    check(
+      "users_abuse_flag_reason_check",
+      sql`${table.abuseFlagReason} IS NULL OR length(btrim(${table.abuseFlagReason})) > 0`,
+    ),
   ],
 );
 

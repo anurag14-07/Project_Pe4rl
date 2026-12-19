@@ -105,8 +105,55 @@ export const restErrorSchema = z
   })
   .catchall(z.unknown());
 
+/** GET /repos/{owner}/{repo}/pulls/{pull_number} subset used by detect-reversals. */
+export const restPullRequestStateSchema = z.object({
+  number: positiveIntSchema,
+  node_id: z.string(),
+  html_url: z.string(),
+  state: z.enum(["open", "closed"]),
+  merged: z.boolean(),
+  merged_at: isoDateSchema.nullable(),
+});
+
+/** GET /repos/{owner}/{repo}/issues/{issue_number} subset used by detect-reversals. */
+export const restIssueStateSchema = z.object({
+  number: positiveIntSchema,
+  state: z.enum(["open", "closed"]),
+  state_reason: z.string().nullable().optional(),
+});
+
+const restTimelineSourceIssueSchema = z.object({
+  number: positiveIntSchema,
+  title: z.string(),
+  body: z.string().nullable().optional(),
+  html_url: z.string(),
+  repository: z.object({ full_name: z.string() }).optional(),
+  pull_request: z
+    .object({
+      merged_at: isoDateSchema.nullable(),
+      html_url: z.string().nullable().optional(),
+    })
+    .optional(),
+});
+
+/** GET /repos/{owner}/{repo}/issues/{issue_number}/timeline normalized subset. */
+export const restTimelineEventSchema = z.object({
+  event: z.string(),
+  source: z
+    .object({
+      type: z.string().optional(),
+      issue: restTimelineSourceIssueSchema.optional(),
+    })
+    .optional(),
+});
+
+export const restTimelineSchema = z.array(restTimelineEventSchema);
+
 export type RestRepo = z.output<typeof restRepoSchema>;
 export type RestContributor = z.output<typeof restContributorSchema>;
 export type RestFile = z.output<typeof restFileSchema>;
 export type RestIssue = z.output<typeof restIssueSchema>;
 export type RestSearchRepositories = z.output<typeof restSearchRepositoriesSchema>;
+export type RestPullRequestState = z.output<typeof restPullRequestStateSchema>;
+export type RestIssueState = z.output<typeof restIssueStateSchema>;
+export type RestTimelineEvent = z.output<typeof restTimelineEventSchema>;

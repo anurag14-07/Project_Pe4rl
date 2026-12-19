@@ -2,7 +2,7 @@ import { PgBoss } from "pg-boss";
 import type { Logger } from "pino";
 import type { JobName } from "./payloads";
 import type { JobRunner } from "./runner";
-import { deadLetterQueueName, JOB_SCHEDULES } from "./schedule";
+import { deadLetterQueueName, JOB_SCHEDULES, type JobScheduleEntry } from "./schedule";
 
 /** pg-boss must use the DIRECT Neon endpoint; pooled (-pooler) hosts break polling/session assumptions. */
 export function assertDirectDatabaseUrl(databaseUrl: string): void {
@@ -88,9 +88,21 @@ export async function registerBoss(
         }
       },
     );
-    if (config.cron !== undefined) {
-      await boss.schedule(name, config.cron, {}, { tz: "UTC" });
+    const entries: readonly JobScheduleEntry[] =
+      config.schedules ?? (config.cron !== undefined ? [{ cron: config.cron, data: {} }] : []);
+    for (const entry of entries) {
+      await boss.schedule(name, entry.cron, entry.data ?? {}, {
+        tz: "UTC",
+        ...(entry.key !== undefined ? { key: entry.key } : {}),
+      });
     }
-    logger.info({ job: name, cron: config.cron ?? null }, "queue registered");
+    logger.info(
+      {
+        job: name,
+        crons: entries.map((entry) => entry.cron),
+        cron: config.cron ?? null,
+      },
+      "queue registered",
+    );
   }
 }

@@ -2,8 +2,18 @@ import type { QueueOptions } from "pg-boss";
 import { JOB_NAMES, type JobName } from "./payloads";
 
 /** All cron times, concurrency and retry policy live here (see AGENTS.md). */
+export interface JobScheduleEntry {
+  readonly cron: string;
+  /** Distinct pg-boss schedule key when a queue has more than one cron. */
+  readonly key?: string;
+  /** Scheduled job payload; defaults to `{}`. */
+  readonly data?: Record<string, unknown>;
+}
+
 export interface JobScheduleConfig {
   readonly cron?: string;
+  /** Multiple cron entries on the same queue (each needs its own `key`). */
+  readonly schedules?: readonly JobScheduleEntry[];
   readonly localConcurrency: number;
   readonly queue: Pick<
     QueueOptions,
@@ -52,6 +62,26 @@ export const JOB_SCHEDULES: Readonly<Record<JobName, JobScheduleConfig>> = Objec
   "rate-ai": {
     localConcurrency: 1,
     queue: { ...BASE_QUEUE, expireInSeconds: 3600 },
+  },
+  // Part 07: 10-minute verification for all active claims plus a 2-minute fast
+  // lane for claims created in the last 24 hours. Two schedules share the queue.
+  "verify-claims": {
+    schedules: [
+      { cron: "*/10 * * * *", key: "normal", data: {} },
+      { cron: "*/2 * * * *", key: "fast-lane", data: { fastLane: true } },
+    ],
+    localConcurrency: 1,
+    queue: { ...BASE_QUEUE, expireInSeconds: 1800 },
+  },
+  "detect-reversals": {
+    cron: "0 4 * * *",
+    localConcurrency: 1,
+    queue: { ...BASE_QUEUE, expireInSeconds: 3600 },
+  },
+  "expire-claims": {
+    cron: "0 * * * *",
+    localConcurrency: 1,
+    queue: BASE_QUEUE,
   },
 });
 

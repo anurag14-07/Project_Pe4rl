@@ -12,7 +12,9 @@ export default defineConfig({
     ? {}
     : {
         webServer: {
-          command: `pnpm build && pnpm exec next start -p ${PORT}`,
+          // The mock preload intercepts server-side GitHub OAuth token/userinfo
+          // calls for the mocked-OAuth claim E2E (tests/mock-github-fetch.mjs).
+          command: `pnpm build && pnpm exec node --import ./tests/mock-github-fetch.mjs node_modules/next/dist/bin/next start -p ${PORT}`,
           url: baseURL,
           reuseExistingServer: true,
           timeout: 600_000,

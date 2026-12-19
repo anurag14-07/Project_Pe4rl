@@ -18,9 +18,12 @@ import {
   restContentSchema,
   restContributorsSchema,
   restFileSchema,
+  restIssueStateSchema,
   restIssuesSchema,
+  restPullRequestStateSchema,
   restRepoSchema,
   restSearchRepositoriesSchema,
+  restTimelineSchema,
 } from "./schemas/rest";
 import type {
   ContributorFacts,
@@ -28,7 +31,10 @@ import type {
   GetReadmeResult,
   GetRepoResult,
   IssueFacts,
+  IssueStateFacts,
   ListContributorsResult,
+  PullRequestStateFacts,
+  RevertDetectionFacts,
   SearchRepositoriesResult,
 } from "./types";
 
@@ -37,6 +43,10 @@ export const DEFAULT_ISSUES_PER_PAGE = 100;
 export const DEFAULT_SEARCH_PER_PAGE = 30;
 export const MAX_SEARCH_QUERY_LENGTH = 256;
 export const MAX_SEARCH_BOOLEAN_OPERATORS = 5;
+/** GitHub timelines can be long; 5 pages of 100 events covers ordinary PRs. */
+export const DEFAULT_TIMELINE_MAX_PAGES = 5;
+export const DEFAULT_TIMELINE_PER_PAGE = 100;
+export const MAX_TIMELINE_MAX_PAGES = 20;
 
 function encodePath(value: string): string {
   return encodeURIComponent(value);
@@ -144,6 +154,42 @@ export interface GetFileContentOptions {
 export interface ListOpenIssuesOptions {
   readonly since?: Date;
   readonly perPage?: number;
+}
+
+export interface DetectRevertOptions {
+  readonly maxPages?: number;
+  readonly perPage?: number;
+}
+
+export interface RevertPullRequestMatcherInput {
+  readonly owner: string;
+  readonly repo: string;
+  readonly pullRequestNumber: number;
+  readonly title: string;
+  readonly body: string | null;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Documented fallback for revert detection: GitHub has no "is reverted" API
+ * flag. A merged cross-referenced PR counts as a revert when its title starts
+ * with `Revert "` or its body contains `Reverts <owner>/<repo>#<n>` (or the
+ * documented shorthand `Reverts #<n>`). Reversal cause is recorded as
+ * `reverted` on the negative ledger row.
+ */
+export function isRevertPullRequest(input: RevertPullRequestMatcherInput): boolean {
+  if (/^Revert\s+"/i.test(input.title.trim())) {
+    return true;
+  }
+  if (input.body === null) {
+    return false;
+  }
+  const qualified = `${escapeRegExp(input.owner)}/${escapeRegExp(input.repo)}#${input.pullRequestNumber}`;
+  const shorthand = `#${input.pullRequestNumber}`;
+  return new RegExp(`\\bReverts\\s+(?:${qualified}|${shorthand})(?![0-9])`, "i").test(input.body);
 }
 
 /** REST helpers. All responses are zod-validated and normalized. */
@@ -319,6 +365,184 @@ export class RestApi {
     return ok({
       notModified: false,
       file: normalizeRestFile(parsed.value, options.maxChars),
+    });
+  }
+
+  async getPullRequestState(
+    owner: string,
+    repo: string,
+    pullNumber: number,
+  ): Promise<Result<PullRequestStateFacts, GitHubError>> {
+    const url = `${repoBase(owner, repo)}/pulls/${pullNumber}`;
+    if (!Number.isInteger(pullNumber) || pullNumber < 1) {
+      return err(inputError("GET", url, "pullNumber must be a positive integer"));
+    }
+    const response = await this.#http.request({
+      method: "GET",
+      url,
+      resource: "core",
+    });
+    if (!response.ok) {
+      return err(response.error);
+    }
+    const parsed = parseWithSchema(restPullRequestStateSchema, response.value.body, {
+      method: "GET",
+      url,
+      status: response.value.status,
+      requestId: requestIdOf(response.value.headers),
+    });
+    if (!parsed.ok) {
+      return err(parsed.error);
+    }
+    return ok({
+      number: parsed.value.number,
+      nodeId: parsed.value.node_id,
+      url: parsed.value.html_url,
+      state: parsed.value.state,
+      merged: parsed.value.merged,
+      mergedAt: parsed.value.merged_at,
+    });
+  }
+
+  async getIssueState(
+    owner: string,
+    repo: string,
+    issueNumber: number,
+  ): Promise<Result<IssueStateFacts, GitHubError>> {
+    const url = `${repoBase(owner, repo)}/issues/${issueNumber}`;
+    if (!Number.isInteger(issueNumber) || issueNumber < 1) {
+      return err(inputError("GET", url, "issueNumber must be a positive integer"));
+    }
+    const response = await this.#http.request({
+      method: "GET",
+      url,
+      resource: "core",
+    });
+    if (!response.ok) {
+      return err(response.error);
+    }
+    const parsed = parseWithSchema(restIssueStateSchema, response.value.body, {
+      method: "GET",
+      url,
+      status: response.value.status,
+      requestId: requestIdOf(response.value.headers),
+    });
+    if (!parsed.ok) {
+      return err(parsed.error);
+    }
+    return ok({
+      number: parsed.value.number,
+      state: parsed.value.state,
+      stateReason: parsed.value.state_reason ?? null,
+    });
+  }
+
+  /**
+   * Scan the timeline of a pull request (every PR is an issue) for a merged
+   * cross-referenced pull request that reverts it. Pagination follows GitHub
+   * Link headers up to `maxPages`; `truncated` reports a capped scan.
+   */
+  async detectRevertPullRequest(
+    owner: string,
+    repo: string,
+    pullRequestNumber: number,
+    options: DetectRevertOptions = {},
+  ): Promise<Result<RevertDetectionFacts, GitHubError>> {
+    const baseUrl = `${repoBase(owner, repo)}/issues/${pullRequestNumber}/timeline`;
+    const maxPages = options.maxPages ?? DEFAULT_TIMELINE_MAX_PAGES;
+    const perPage = options.perPage ?? DEFAULT_TIMELINE_PER_PAGE;
+    if (!Number.isInteger(pullRequestNumber) || pullRequestNumber < 1) {
+      return err(inputError("GET", baseUrl, "pullRequestNumber must be a positive integer"));
+    }
+    if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > MAX_TIMELINE_MAX_PAGES) {
+      return err(
+        inputError(
+          "GET",
+          baseUrl,
+          `maxPages must be an integer between 1 and ${MAX_TIMELINE_MAX_PAGES}`,
+        ),
+      );
+    }
+    if (!Number.isInteger(perPage) || perPage < 1 || perPage > 100) {
+      return err(inputError("GET", baseUrl, "perPage must be an integer between 1 and 100"));
+    }
+
+    const targetRepo = `${owner}/${repo}`.toLowerCase();
+    let nextUrl: string | null = baseUrl;
+    let page = 0;
+    let truncated = false;
+    while (nextUrl !== null) {
+      if (page >= maxPages) {
+        truncated = true;
+        break;
+      }
+      const url = nextUrl;
+      const response = await this.#http.request({
+        method: "GET",
+        url,
+        resource: "core",
+        ...(page === 0 ? { query: { per_page: perPage } } : {}),
+      });
+      if (!response.ok) {
+        return err(response.error);
+      }
+      const parsed = parseWithSchema(restTimelineSchema, response.value.body, {
+        method: "GET",
+        url,
+        status: response.value.status,
+        requestId: requestIdOf(response.value.headers),
+      });
+      if (!parsed.ok) {
+        return err(parsed.error);
+      }
+      for (const event of parsed.value) {
+        if (event.event !== "cross-referenced") {
+          continue;
+        }
+        const source = event.source?.issue;
+        if (source === undefined) {
+          continue;
+        }
+        const pullRequest = source.pull_request;
+        if (pullRequest === undefined || pullRequest.merged_at === null) {
+          continue;
+        }
+        if (source.number === pullRequestNumber) {
+          continue;
+        }
+        const sourceRepo = source.repository?.full_name;
+        if (sourceRepo !== undefined && sourceRepo.toLowerCase() !== targetRepo) {
+          continue;
+        }
+        if (
+          !isRevertPullRequest({
+            owner,
+            repo,
+            pullRequestNumber,
+            title: source.title,
+            body: source.body ?? null,
+          })
+        ) {
+          continue;
+        }
+        return ok({
+          reverted: true,
+          revertPrNumber: source.number,
+          revertPrUrl: pullRequest.html_url ?? source.html_url,
+          truncated: false,
+        });
+      }
+      page += 1;
+      nextUrl = parseNextLink(response.value.headers.get("link"));
+      if (nextUrl !== null && !isGitHubApiUrl(nextUrl)) {
+        return err(inputError("GET", url, "GitHub Link header pointed to a non-GitHub URL"));
+      }
+    }
+    return ok({
+      reverted: false,
+      revertPrNumber: null,
+      revertPrUrl: null,
+      truncated,
     });
   }
 

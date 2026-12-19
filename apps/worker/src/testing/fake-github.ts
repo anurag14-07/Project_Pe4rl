@@ -5,10 +5,15 @@ import type {
   GetReadmeResult,
   GetRepoResult,
   IssueFacts,
+  IssueStateFacts,
   IssuesPageResult,
   ListContributorsResult,
+  MergedPrFacts,
+  PullRequestStateFacts,
   RepoFacts,
+  RevertDetectionFacts,
   SearchRepositoriesResult,
+  UserMergedPullRequestsResult,
 } from "@osquest/github";
 import {
   GitHubCallError,
@@ -90,6 +95,81 @@ export function makeContributor(login: string, contributions = 10): ContributorF
   };
 }
 
+export function makeMergedPrFacts(overrides: Partial<MergedPrFacts> = {}): MergedPrFacts {
+  const repoFullName = overrides.repository?.fullName ?? "octocat/Hello-World";
+  const slash = repoFullName.indexOf("/");
+  const ownerLogin = slash === -1 ? repoFullName : repoFullName.slice(0, slash);
+  const name = slash === -1 ? "Hello-World" : repoFullName.slice(slash + 1);
+  const number = overrides.number ?? 12;
+  return {
+    nodeId: `PR_kwDOFake${number}`,
+    number,
+    title: `PR #${number}`,
+    url: `https://github.com/${repoFullName}/pull/${number}`,
+    authorLogin: "alice",
+    mergedAt: new Date("2026-12-10T10:00:00Z"),
+    mergedByLogin: "maintainer",
+    additions: 20,
+    deletions: 5,
+    changedFiles: 2,
+    repository: {
+      githubId: 1296269n,
+      nodeId: "R_kgDOFake",
+      databaseId: 1296269,
+      fullName: repoFullName,
+      ownerLogin,
+      name,
+    },
+    closingIssues: [],
+    testsTouched: "yes",
+    filesTruncated: false,
+    updatedAt: new Date("2026-12-10T10:00:00Z"),
+    ...overrides,
+  };
+}
+
+export function makeMergedPrsResult(
+  pullRequests: readonly MergedPrFacts[],
+): UserMergedPullRequestsResult {
+  return { pullRequests, truncated: false, nextCursor: null, pagesFetched: 1 };
+}
+
+export function makePullRequestState(
+  overrides: Partial<PullRequestStateFacts> = {},
+): PullRequestStateFacts {
+  const number = overrides.number ?? 12;
+  return {
+    number,
+    nodeId: overrides.nodeId ?? `PR_kwDOFake${number}`,
+    url: overrides.url ?? `https://github.com/octocat/Hello-World/pull/${number}`,
+    state: "closed",
+    merged: true,
+    mergedAt: new Date("2026-12-10T10:00:00Z"),
+    ...overrides,
+  };
+}
+
+export function makeIssueState(overrides: Partial<IssueStateFacts> = {}): IssueStateFacts {
+  return {
+    number: overrides.number ?? 101,
+    state: "closed",
+    stateReason: "completed",
+    ...overrides,
+  };
+}
+
+export function makeRevertDetection(
+  overrides: Partial<RevertDetectionFacts> = {},
+): RevertDetectionFacts {
+  return {
+    reverted: false,
+    revertPrNumber: null,
+    revertPrUrl: null,
+    truncated: false,
+    ...overrides,
+  };
+}
+
 export function fileEntry(path: string, content: string | null): FileEntryFacts {
   return {
     kind: "file",
@@ -118,10 +198,22 @@ export class FakeGitHub implements GitHubPort {
   files = new Map<string, FileEntryFacts | Error>();
   readmes = new Map<string, string | Error | { notModified: true }>();
   issuePages = new Map<string, Array<IssuesPageResult | Error>>();
+  /** Keyed by lowercased login. Missing logins return an empty result. */
+  mergedPullRequests = new Map<string, UserMergedPullRequestsResult | Error>();
+  /** Keyed by `owner/repo#number` lowercased. Missing keys throw notFound. */
+  pullRequestStates = new Map<string, PullRequestStateFacts | Error>();
+  /** Keyed by `owner/repo#number` lowercased. Missing keys throw notFound. */
+  issueStates = new Map<string, IssueStateFacts | Error>();
+  /** Keyed by `owner/repo#number` lowercased. Missing keys mean not reverted. */
+  revertDetections = new Map<string, RevertDetectionFacts | Error>();
   quota: QuotaSnapshot | null = { limit: 5000, remaining: 4999 };
 
   #key(owner: string, repo: string): string {
     return `${owner}/${repo}`.toLowerCase();
+  }
+
+  #numberKey(owner: string, repo: string, number: number): string {
+    return `${this.#key(owner, repo)}#${number}`;
   }
 
   async getRepo(owner: string, repo: string): Promise<GetRepoResult> {
@@ -204,6 +296,54 @@ export class FakeGitHub implements GitHubPort {
     }
     if (first instanceof Error) throw first;
     return first;
+  }
+
+  async userMergedPullRequests(
+    login: string,
+    _options: {
+      readonly mergedSince: Date;
+      readonly maxPages?: number;
+      readonly pageSize?: number;
+    },
+  ): Promise<UserMergedPullRequestsResult> {
+    this.calls.push(`userMergedPullRequests:${login}`);
+    const found = this.mergedPullRequests.get(login.toLowerCase());
+    if (found === undefined) return makeMergedPrsResult([]);
+    if (found instanceof Error) throw found;
+    return found;
+  }
+
+  async getPullRequestState(
+    owner: string,
+    repo: string,
+    pullNumber: number,
+  ): Promise<PullRequestStateFacts> {
+    this.calls.push(`getPullRequestState:${owner}/${repo}#${pullNumber}`);
+    const found = this.pullRequestStates.get(this.#numberKey(owner, repo, pullNumber));
+    if (found === undefined) throw notFoundCallError();
+    if (found instanceof Error) throw found;
+    return found;
+  }
+
+  async getIssueState(owner: string, repo: string, issueNumber: number): Promise<IssueStateFacts> {
+    this.calls.push(`getIssueState:${owner}/${repo}#${issueNumber}`);
+    const found = this.issueStates.get(this.#numberKey(owner, repo, issueNumber));
+    if (found === undefined) throw notFoundCallError();
+    if (found instanceof Error) throw found;
+    return found;
+  }
+
+  async detectRevertPullRequest(
+    owner: string,
+    repo: string,
+    pullRequestNumber: number,
+    _options?: { readonly maxPages?: number; readonly perPage?: number },
+  ): Promise<RevertDetectionFacts> {
+    this.calls.push(`detectRevertPullRequest:${owner}/${repo}#${pullRequestNumber}`);
+    const found = this.revertDetections.get(this.#numberKey(owner, repo, pullRequestNumber));
+    if (found === undefined) return makeRevertDetection();
+    if (found instanceof Error) throw found;
+    return found;
   }
 
   coreQuota(): QuotaSnapshot | null {

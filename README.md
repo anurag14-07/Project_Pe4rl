@@ -136,9 +136,10 @@ missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order,
 
 ## Current scope
 
-- Parts 01-06 are implemented: foundation, schema/migrations/seed, pure core rules, GitHub
-  client, ingestion/AI-rating worker, and the public catalog website (`/`, `/repos`,
-  `/repos/[owner]/[name]`, `/issues`, `/about`, `/how-points-work`, `/privacy`).
+- Parts 01-07 are implemented: foundation, schema/migrations/seed, pure core rules, GitHub
+  client, ingestion/AI-rating worker, the public catalog website (`/`, `/repos`,
+  `/repos/[owner]/[name]`, `/issues`, `/about`, `/how-points-work`, `/privacy`), and the
+  contributor claim/verification loop.
 - Phase 1 (repo discovery/review/publication and issue rating state) is wired: migration
   `0005_repo_review_rating_state.sql` adds repo review/approval/evidence/quality-gate state,
   issue `rating_state` and the durable `repo_ingestion_queue` outbox; `@osquest/core` adds
@@ -150,12 +151,20 @@ missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order,
   discovery evidence for pending candidates, and tracks rating states; public queries expose
   only approved+listed repos and eligible rated issues. `pnpm worker:add-repo` and
   `pnpm worker:list-candidates` remain available for manual operations.
-- Part 07 is in progress: `@osquest/db` has race-safe claim helpers
-  (`startClaim`/`abandonClaim`) implementing the milestone ladder and rating gate, but the
-  public claim endpoint (`/api/claims/start` still returns 501) and worker PR
-  verification/awarding/reversal jobs are not wired yet.
-- Not built yet: public leaderboards/milestones UI, submissions review, seasons, and the
-  GITFORGE visual redesign (existing dark emerald styling stays until that work starts).
+- Part 07 (auth, claims, PR verification and awarding) is wired: `/login` signs in with
+  GitHub through Auth.js database sessions (no persisted OAuth tokens); `GET /api/claims/start`,
+  `POST /api/claims`, `POST /api/claims/abandon` and `/claims` record/abandon claims
+  (max 5 active, 30-day expiry, same-origin CSRF checks, per-IP/user rate limits, same-origin
+  callback validation) and redirect to github.com only after the claim commits. Migration
+  `0006_claims_verification.sql` adds resolved PR/status-reason fields, verification cursor
+  and abuse-flag columns. The worker adds `verify-claims` (10-minute schedule plus 2-minute
+  fast lane for new claims, polling public merged PRs, frozen-point awarding with
+  `ON CONFLICT DO NOTHING`, anti-abuse flags), `detect-reversals` (daily, 60-day recheck,
+  negative `revert` ledger rows) and `expire-claims` (hourly). Rules, transitions and race
+  analysis are in [docs/CLAIM_FLOW.md](docs/CLAIM_FLOW.md).
+- Not built yet: public leaderboards/milestones UI, submissions review, seasons, account
+  deletion UI (design documented in `docs/CLAIM_FLOW.md`), and the GITFORGE visual redesign
+  (existing dark emerald styling stays until that work starts).
 - No UI library or Radix is used: a single hand-written CSS-variables stylesheet plus
   native form controls keeps the public site's JS tiny. Tailwind, if introduced by the
   GITFORGE redesign, needs approval and a documented decision.

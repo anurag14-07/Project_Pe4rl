@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { InMemoryETagStore } from "./etag-store";
 import { type FetchLike, GitHubHttp } from "./http";
 import { classifyTestsTouched, isTestPath, normalizeRestIssue, truncateBody } from "./normalizers";
-import { parseNextLink, RestApi } from "./rest";
+import { isRevertPullRequest, parseNextLink, RestApi } from "./rest";
 
 function fixture(name: string): unknown {
   const raw = readFileSync(new URL(`./fixtures/rest/${name}`, import.meta.url), "utf8");
@@ -414,5 +414,222 @@ describe("test path classifier", () => {
     expect(classifyTestsTouched(["src/index.ts", "src/foo.test.ts"], false)).toBe("yes");
     expect(classifyTestsTouched(["src/index.ts"], false)).toBe("no");
     expect(classifyTestsTouched(["src/index.ts"], true)).toBe("unknown");
+  });
+});
+
+describe("getPullRequestState", () => {
+  it("returns merged PR state with a Date mergedAt", async () => {
+    const ctx = setup(() => jsonResponse(200, fixture("pull-request-merged.json")));
+    const result = await ctx.api.getPullRequestState("octocat", "Hello-World", 42);
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        number: 42,
+        nodeId: "PR_kwDOExample42",
+        url: "https://github.com/octocat/Hello-World/pull/42",
+        state: "closed",
+        merged: true,
+        mergedAt: new Date("2026-12-10T10:00:00Z"),
+      },
+    });
+    expect(ctx.calls[0]?.url).toBe("https://api.github.com/repos/octocat/Hello-World/pulls/42");
+  });
+
+  it("returns unmerged state with null mergedAt", async () => {
+    const ctx = setup(() => jsonResponse(200, fixture("pull-request-unmerged.json")));
+    const result = await ctx.api.getPullRequestState("octocat", "Hello-World", 43);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value).toMatchObject({
+        number: 43,
+        nodeId: "PR_kwDOExample43",
+        state: "closed",
+        merged: false,
+        mergedAt: null,
+      });
+    }
+  });
+
+  it("validates pull numbers before making a request", async () => {
+    const ctx = setup(() => jsonResponse(200, fixture("pull-request-merged.json")));
+    const zero = await ctx.api.getPullRequestState("octocat", "Hello-World", 0);
+    expect(zero.ok).toBe(false);
+    if (!zero.ok) {
+      expect(zero.error.kind).toBe("forbidden");
+      expect(zero.error.status).toBe(422);
+    }
+    expect(ctx.calls).toHaveLength(0);
+  });
+});
+
+describe("getIssueState", () => {
+  it("returns open and closed issue states", async () => {
+    const open = setup(() => jsonResponse(200, fixture("issue-state-open.json")));
+    const openResult = await open.api.getIssueState("octocat", "Hello-World", 101);
+    expect(openResult).toEqual({
+      ok: true,
+      value: { number: 101, state: "open", stateReason: null },
+    });
+    expect(open.calls[0]?.url).toBe("https://api.github.com/repos/octocat/Hello-World/issues/101");
+
+    const closed = setup(() => jsonResponse(200, fixture("issue-state-closed.json")));
+    const closedResult = await closed.api.getIssueState("octocat", "Hello-World", 101);
+    expect(closedResult).toEqual({
+      ok: true,
+      value: { number: 101, state: "closed", stateReason: "reopened" },
+    });
+  });
+
+  it("rejects invalid issue numbers without a request", async () => {
+    const ctx = setup(() => jsonResponse(200, fixture("issue-state-open.json")));
+    const result = await ctx.api.getIssueState("octocat", "Hello-World", -1);
+    expect(result.ok).toBe(false);
+    expect(ctx.calls).toHaveLength(0);
+  });
+});
+
+describe("isRevertPullRequest", () => {
+  const base = {
+    owner: "octocat",
+    repo: "Hello-World",
+    pullRequestNumber: 42,
+    body: null,
+  };
+
+  it("recognizes generated revert titles and explicit Reverts references", () => {
+    expect(isRevertPullRequest({ ...base, title: 'Revert "Add JSON output flag"' })).toBe(true);
+    expect(
+      isRevertPullRequest({
+        ...base,
+        title: "Feature",
+        body: "Reverts octocat/Hello-World#42\n\nThis reverts the change.",
+      }),
+    ).toBe(true);
+    expect(isRevertPullRequest({ ...base, title: "Feature", body: "reverts #42" })).toBe(true);
+    expect(isRevertPullRequest({ ...base, title: 'revert   "x"', body: null })).toBe(true);
+  });
+
+  it("does not match unrelated titles, other repos, other numbers or null bodies", () => {
+    expect(isRevertPullRequest({ ...base, title: "Fix JSON output", body: null })).toBe(false);
+    expect(
+      isRevertPullRequest({ ...base, title: "Unrelated", body: "Reverts other/repo#42" }),
+    ).toBe(false);
+    expect(
+      isRevertPullRequest({ ...base, title: "Unrelated", body: "Reverts octocat/Hello-World#420" }),
+    ).toBe(false);
+    expect(isRevertPullRequest({ ...base, title: "Unrelated", body: "Reverts #420" })).toBe(false);
+    expect(
+      isRevertPullRequest({ ...base, title: "Unrelated", body: "See octocat/Hello-World#42" }),
+    ).toBe(false);
+  });
+});
+
+describe("detectRevertPullRequest", () => {
+  it("detects a merged revert PR cross-referenced from the original PR timeline", async () => {
+    const ctx = setup(() => jsonResponse(200, fixture("timeline-reverted.json")));
+    const result = await ctx.api.detectRevertPullRequest("octocat", "Hello-World", 42);
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        reverted: true,
+        revertPrNumber: 77,
+        revertPrUrl: "https://github.com/octocat/Hello-World/pull/77",
+        truncated: false,
+      },
+    });
+    const url = new URL(ctx.calls[0]?.url ?? "");
+    expect(url.pathname).toBe("/repos/octocat/Hello-World/issues/42/timeline");
+    expect(url.searchParams.get("per_page")).toBe("100");
+  });
+
+  it("ignores ordinary references and unmerged revert PRs", async () => {
+    const ctx = setup(() => jsonResponse(200, fixture("timeline-clean.json")));
+    const result = await ctx.api.detectRevertPullRequest("octocat", "Hello-World", 42);
+    expect(result).toEqual({
+      ok: true,
+      value: { reverted: false, revertPrNumber: null, revertPrUrl: null, truncated: false },
+    });
+  });
+
+  it("follows Link pagination and reports truncation at maxPages", async () => {
+    const page2 =
+      "https://api.github.com/repos/octocat/Hello-World/issues/42/timeline?per_page=100&page=2";
+    const ctx = setup((_call, index) =>
+      index === 0
+        ? jsonResponse(200, fixture("timeline-clean.json"), {
+            link: `<${page2}>; rel="next"`,
+          })
+        : jsonResponse(200, fixture("timeline-reverted.json")),
+    );
+    const result = await ctx.api.detectRevertPullRequest("octocat", "Hello-World", 42);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value).toMatchObject({ reverted: true, revertPrNumber: 77 });
+    }
+    expect(ctx.calls.map((call) => call.url)).toEqual([
+      "https://api.github.com/repos/octocat/Hello-World/issues/42/timeline?per_page=100",
+      page2,
+    ]);
+
+    const capped = setup(() =>
+      jsonResponse(200, fixture("timeline-clean.json"), {
+        link: `<${page2}>; rel="next"`,
+      }),
+    );
+    const cappedResult = await capped.api.detectRevertPullRequest("octocat", "Hello-World", 42, {
+      maxPages: 1,
+    });
+    expect(cappedResult).toEqual({
+      ok: true,
+      value: { reverted: false, revertPrNumber: null, revertPrUrl: null, truncated: true },
+    });
+    expect(capped.calls).toHaveLength(1);
+  });
+
+  it("rejects non-GitHub next links and invalid options", async () => {
+    const badLink = setup(() =>
+      jsonResponse(200, [], { link: '<https://evil.example/timeline?page=2>; rel="next"' }),
+    );
+    const bad = await badLink.api.detectRevertPullRequest("octocat", "Hello-World", 42);
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) {
+      expect(bad.error.kind).toBe("forbidden");
+      expect(bad.error.status).toBe(422);
+    }
+
+    const ctx = setup(() => jsonResponse(200, fixture("timeline-clean.json")));
+    const invalid = await ctx.api.detectRevertPullRequest("octocat", "Hello-World", 42, {
+      maxPages: 0,
+    });
+    expect(invalid.ok).toBe(false);
+    expect(ctx.calls).toHaveLength(0);
+  });
+
+  it("skips revert-shaped PRs cross-referenced from a different repository", async () => {
+    const body = [
+      {
+        event: "cross-referenced",
+        source: {
+          type: "issue",
+          issue: {
+            number: 88,
+            title: 'Revert "Add JSON output flag"',
+            body: "Reverts octocat/Hello-World#42",
+            html_url: "https://github.com/other/repo/pull/88",
+            repository: { full_name: "other/repo" },
+            pull_request: {
+              merged_at: "2026-12-12T10:00:00Z",
+              html_url: "https://github.com/other/repo/pull/88",
+            },
+          },
+        },
+      },
+    ];
+    const ctx = setup(() => jsonResponse(200, body));
+    const result = await ctx.api.detectRevertPullRequest("octocat", "Hello-World", 42);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.reverted).toBe(false);
+    }
   });
 });

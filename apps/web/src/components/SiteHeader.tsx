@@ -7,6 +7,7 @@ const NAV = [
   { href: "/repos", label: "Repos" },
   { href: "/issues", label: "Issues" },
   { href: "/how-points-work", label: "How points work" },
+  { href: "/claims", label: "My claims" },
   { href: "/about", label: "About" },
 ] as const;
 

@@ -59,6 +59,9 @@ numbers; only safe integers are accepted, otherwise the response fails with
 | `getReadme(owner, repo, { ref, maxChars })` | `GET /repos/{owner}/{repo}/readme?ref=...` ([docs](https://docs.github.com/en/rest/repos/contents?apiVersion=2022-11-28#get-a-repository-readme)) | Core bucket, 1 request. Conditional. | Missing README -> `NotFound`. Decodes base64 and supports `maxChars`. |
 | `listOpenIssues(owner, repo, { since, perPage })` | `GET /repos/{owner}/{repo}/issues?state=open&per_page=N&since=ISO` ([docs](https://docs.github.com/en/rest/issues/issues?apiVersion=2022-11-28#list-repository-issues)) | Core bucket, 1 request per page (default 100/page). | Follows `Link: rel="next"` until absent, validating that each next URL is `https://api.github.com`. Entries containing a `pull_request` object are excluded. `since` is passed as an ISO timestamp to limit results to recently updated items. No conditional requests or local cursor; pages are paginated via GitHub `Link` headers. `since` must be a valid Date, `perPage` 1-100. |
 | `searchRepositories(query, { sort, order, perPage, page })` | `GET /search/repositories?q=...&sort=...&order=...&per_page=...&page=...` ([docs](https://docs.github.com/en/rest/search/search?apiVersion=2022-11-28#search-repositories)) | Search bucket, stricter limit: authenticated 30 requests/minute per token. `SearchLimiter` enforces a per-token 60s sliding window of 30; when full, waits until a slot opens by default (or returns `RateLimited` with `resource: "search"` if waiting is disabled or cycles are exhausted). | Query is trimmed and must be 1-256 chars with at most 5 `AND`/`OR`/`NOT` boolean operators (our boundary guard); `perPage` 1-100; `page >= 1`. `incomplete_results` is exposed. `403`/`429` uses the same rate-limit/secondary handling. |
+| `getPullRequestState(owner, repo, pullNumber)` | `GET /repos/{owner}/{repo}/pulls/{pull_number}` ([docs](https://docs.github.com/en/rest/pulls/pulls?apiVersion=2022-11-28#get-a-pull-request)) | Core bucket, 1 request, not conditional. | `pullNumber` must be a positive integer (local input error before any request). Normalized to `{ number, nodeId, url, state: "open" \| "closed", merged, mergedAt }`. `404`/`410` → `NotFound`; `403`/`429` rate-limit handling; bad shape → `SchemaMismatch`. Used by `detect-reversals` to detect force-closed/unmerged awards. |
+| `getIssueState(owner, repo, issueNumber)` | `GET /repos/{owner}/{repo}/issues/{issue_number}` ([docs](https://docs.github.com/en/rest/issues/issues?apiVersion=2022-11-28#get-an-issue)) | Core bucket, 1 request, not conditional. | `issueNumber` must be a positive integer. Normalized to `{ number, state: "open" \| "closed", stateReason: string \| null }`. `404`/`410` → `NotFound`; bad shape → `SchemaMismatch`. Used by `detect-reversals` to detect a reopened closing issue. |
+| `detectRevertPullRequest(owner, repo, pullNumber, { maxPages, perPage })` | `GET /repos/{owner}/{repo}/issues/{pull_number}/timeline?per_page=...` ([docs](https://docs.github.com/en/rest/issues/timeline?apiVersion=2022-11-28#list-timeline-events-for-an-issue)) | Core bucket, 1 request per timeline page; default 5 pages × 100 events, `maxPages` 1–20, `perPage` 1–100. | Scans `cross-referenced` events for a merged (`source.issue.pull_request.merged_at != null`) same-repository pull request that is not the PR itself and matches `isRevertPullRequest` (title starts `Revert "` case-insensitively, or body contains `Reverts <owner>/<repo>#<n>` / `Reverts #<n>`). Follows `Link: rel="next"` only to `https://api.github.com`; a non-GitHub link → `Forbidden` without fetching. Returns `{ reverted, revertPrNumber, revertPrUrl, truncated }`; hitting `maxPages` sets `truncated: true` with `reverted: false`. Bad shape → `SchemaMismatch`. Fixtures: `timeline-reverted.json`, `timeline-clean.json`. |
 
 Pagination docs used for `Link` behavior:
 <https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api>.
@@ -188,8 +191,9 @@ Every helper returns `Result<T, GitHubError>`; errors have `kind`, `retryable`, 
   would leave the caller with no data to use. The validator store cannot detect this on
   its own.
 - Conditional requests are used for `getRepo`, `listContributors` (first page),
-  `getFileContent`, and `getReadme`. `listOpenIssues` and `searchRepositories` are not
-  conditional because result sets change frequently and pagination/search cursors do
+  `getFileContent`, and `getReadme`. `listOpenIssues`, `searchRepositories`,
+  `getPullRequestState`, `getIssueState` and `detectRevertPullRequest` are not
+  conditional because result sets change frequently or pagination/search cursors do
   not map cleanly to a single cached row.
 - Validator get/set failures are best-effort and never fail the GitHub request. A `304`
   refreshes the validator's `fetchedAt` and any new validator headers while keeping the
@@ -215,6 +219,15 @@ Every helper returns `Result<T, GitHubError>`; errors have `kind`, `retryable`, 
   must treat it as false (no bonus). Fetching the remaining files is not implemented in
   v1.
 - Documented fallbacks (not implemented in v1, record here for later):
+  - Revert detection (`detectRevertPullRequest`): GitHub exposes no "is reverted" PR
+    flag. A merged revert is detected from the original PR's timeline
+    (`/issues/{n}/timeline`, since every PR is an issue): a `cross-referenced` event
+    from a merged same-repo PR whose title starts `Revert "` (case-insensitive) or whose
+    body contains `Reverts <owner>/<repo>#<n>` (or shorthand `Reverts #<n>`). The scan
+    follows GitHub `Link` pagination up to 5 pages × 100 events by default (max 20);
+    when capped it returns `truncated: true` and the worker leaves the claim unchanged
+    (reported in `stats.truncated`) rather than guessing. A reverted PR with no
+    cross-reference timeline event or a non-matching revert message is not detected.
   - For closing issues, GitHub's GraphQL `Issue.closedByPullRequestsReferences(includeClosedPrs: true)`
     can be queried from the issue side if `PullRequest.closingIssuesReferences` is
     insufficient or capped.

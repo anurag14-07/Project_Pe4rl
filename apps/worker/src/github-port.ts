@@ -1,15 +1,21 @@
 import type {
+  DetectRevertOptions,
   GetFileContentOptions,
   GetFileContentResult,
   GetReadmeResult,
   GetRepoResult,
   GitHubClient,
   GitHubError,
+  IssueStateFacts,
   IssuesPageResult,
   ListContributorsResult,
+  PullRequestStateFacts,
   Result,
+  RevertDetectionFacts,
   SearchRepositoriesOptions,
   SearchRepositoriesResult,
+  UserMergedPullRequestsOptions,
+  UserMergedPullRequestsResult,
 } from "@osquest/github";
 
 export interface QuotaSnapshot {
@@ -42,6 +48,23 @@ export interface GitHubPort {
     cursor: string | null,
     options?: { readonly pageSize?: number },
   ): Promise<IssuesPageResult>;
+  /** Public merged PRs authored by `login`, merged at/after options.mergedSince. */
+  userMergedPullRequests(
+    login: string,
+    options: UserMergedPullRequestsOptions,
+  ): Promise<UserMergedPullRequestsResult>;
+  getPullRequestState(
+    owner: string,
+    repo: string,
+    pullNumber: number,
+  ): Promise<PullRequestStateFacts>;
+  getIssueState(owner: string, repo: string, issueNumber: number): Promise<IssueStateFacts>;
+  detectRevertPullRequest(
+    owner: string,
+    repo: string,
+    pullRequestNumber: number,
+    options?: DetectRevertOptions,
+  ): Promise<RevertDetectionFacts>;
   coreQuota(): QuotaSnapshot | null;
 }
 
@@ -135,6 +158,32 @@ export class RealGitHubAdapter implements GitHubPort {
   ): Promise<IssuesPageResult> {
     return unwrap(await this.#client.graphql.issuesPage(owner, repo, cursor, options));
   }
+  async userMergedPullRequests(
+    login: string,
+    options: UserMergedPullRequestsOptions,
+  ): Promise<UserMergedPullRequestsResult> {
+    return unwrap(await this.#client.graphql.userMergedPullRequests(login, options));
+  }
+  async getPullRequestState(
+    owner: string,
+    repo: string,
+    pullNumber: number,
+  ): Promise<PullRequestStateFacts> {
+    return unwrap(await this.#client.rest.getPullRequestState(owner, repo, pullNumber));
+  }
+  async getIssueState(owner: string, repo: string, issueNumber: number): Promise<IssueStateFacts> {
+    return unwrap(await this.#client.rest.getIssueState(owner, repo, issueNumber));
+  }
+  async detectRevertPullRequest(
+    owner: string,
+    repo: string,
+    pullRequestNumber: number,
+    options?: DetectRevertOptions,
+  ): Promise<RevertDetectionFacts> {
+    return unwrap(
+      await this.#client.rest.detectRevertPullRequest(owner, repo, pullRequestNumber, options),
+    );
+  }
   coreQuota(): QuotaSnapshot | null {
     const snap = this.#client.pool.snapshot(0, "core");
     if (snap === null) {
@@ -197,6 +246,19 @@ export function countingPort(port: GitHubPort, stats: JobStats): GitHubPort {
     issuesPage: wrap(
       (owner: string, repo: string, cursor: string | null, options?: { pageSize?: number }) =>
         port.issuesPage(owner, repo, cursor, options),
+    ),
+    userMergedPullRequests: wrap((login: string, options: UserMergedPullRequestsOptions) =>
+      port.userMergedPullRequests(login, options),
+    ),
+    getPullRequestState: wrap((owner: string, repo: string, pullNumber: number) =>
+      port.getPullRequestState(owner, repo, pullNumber),
+    ),
+    getIssueState: wrap((owner: string, repo: string, issueNumber: number) =>
+      port.getIssueState(owner, repo, issueNumber),
+    ),
+    detectRevertPullRequest: wrap(
+      (owner: string, repo: string, pullRequestNumber: number, options?: DetectRevertOptions) =>
+        port.detectRevertPullRequest(owner, repo, pullRequestNumber, options),
     ),
     coreQuota: () => port.coreQuota(),
   };

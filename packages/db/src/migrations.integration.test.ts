@@ -534,6 +534,21 @@ describe("migrations", () => {
            now(), now(), 600, 'heuristic', 60)`,
         [listedId],
       );
+      const legacyUser = await client.query<{ id: string }>(
+        "INSERT INTO users (github_id, login) VALUES (950099, 'legacy-claimer') RETURNING id",
+      );
+      const legacyUserId = legacyUser.rows[0]?.id;
+      const legacyIssueId = (
+        await client.query<{ id: string }>("SELECT id FROM issues WHERE github_id = 950011")
+      ).rows[0]?.id;
+      if (legacyUserId === undefined || legacyIssueId === undefined) {
+        throw new Error("Legacy claim fixtures missing");
+      }
+      await client.query(
+        `INSERT INTO claims (user_id, issue_id, rating_at_claim, points_at_claim, status)
+         VALUES ($1, $2, 600, 60, 'active')`,
+        [legacyUserId, legacyIssueId],
+      );
 
       await migrate(drizzle(client), { migrationsFolder });
 
@@ -622,6 +637,58 @@ describe("migrations", () => {
         "SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'repo_ingestion_queue'",
       );
       expect(queueTable.rows).toHaveLength(1);
+
+      const upgradedClaim = await client.query<{
+        status_reason: string | null;
+        resolved_pr_url: string | null;
+        resolved_pr_number: number | null;
+      }>(
+        `SELECT status_reason, resolved_pr_url, resolved_pr_number
+         FROM claims WHERE user_id = $1 AND issue_id = $2`,
+        [legacyUserId, legacyIssueId],
+      );
+      expect(upgradedClaim.rows).toEqual([
+        { status_reason: null, resolved_pr_url: null, resolved_pr_number: null },
+      ]);
+
+      const upgradedUser = await client.query<{
+        claims_checked_at: Date | null;
+        abuse_flagged_at: Date | null;
+        abuse_flag_reason: string | null;
+      }>(
+        `SELECT claims_checked_at, abuse_flagged_at, abuse_flag_reason
+         FROM users WHERE id = $1`,
+        [legacyUserId],
+      );
+      expect(upgradedUser.rows).toEqual([
+        { claims_checked_at: null, abuse_flagged_at: null, abuse_flag_reason: null },
+      ]);
+
+      const claimVerificationIndexes = await client.query<{ indexname: string }>(
+        `SELECT indexname FROM pg_indexes WHERE schemaname = 'public'
+           AND indexname IN (
+             'claims_user_claimed_at_idx',
+             'claims_status_claimed_at_idx',
+             'claims_status_updated_at_idx',
+             'users_claims_checked_at_idx'
+           ) ORDER BY indexname`,
+      );
+      expect(claimVerificationIndexes.rows.map((row) => row.indexname)).toEqual([
+        "claims_status_claimed_at_idx",
+        "claims_status_updated_at_idx",
+        "claims_user_claimed_at_idx",
+        "users_claims_checked_at_idx",
+      ]);
+
+      let abuseFlagViolation: unknown;
+      try {
+        await client.query("UPDATE users SET abuse_flag_reason = 'burst' WHERE id = $1", [
+          legacyUserId,
+        ]);
+      } catch (error) {
+        abuseFlagViolation = error;
+      }
+      expect(errorCode(abuseFlagViolation)).toBe("23514");
 
       let violation: unknown;
       try {

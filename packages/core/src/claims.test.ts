@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { claimRatingGate } from "./claims";
-import { PROVISIONAL_GRACE_HOURS, PROVISIONAL_GRACE_MS } from "./constants";
+import { claimRatingGate, isClaimExpired } from "./claims";
+import {
+  CLAIM_EXPIRY_DAYS,
+  CLAIM_EXPIRY_MS,
+  PROVISIONAL_GRACE_HOURS,
+  PROVISIONAL_GRACE_MS,
+} from "./constants";
 
 const NOW = 1_700_000_000_000;
 const SOURCES = ["heuristic", "label", "manual", "ai", "calibrated"] as const;
@@ -215,5 +220,35 @@ describe("claimRatingGate", () => {
         nowMs: NOW,
       }),
     ).toThrow();
+  });
+});
+
+describe("isClaimExpired", () => {
+  it("uses the named 30-day expiry window", () => {
+    expect(CLAIM_EXPIRY_DAYS).toBe(30);
+    expect(CLAIM_EXPIRY_MS).toBe(30 * 24 * 60 * 60 * 1000);
+  });
+
+  const cases: Array<{ name: string; nowMs: number; expired: boolean }> = [
+    { name: "fresh claim is active", nowMs: NOW + 1_000, expired: false },
+    {
+      name: "one millisecond before expiry is active",
+      nowMs: NOW + CLAIM_EXPIRY_MS - 1,
+      expired: false,
+    },
+    { name: "exactly at 30 days is expired", nowMs: NOW + CLAIM_EXPIRY_MS, expired: true },
+    { name: "well after 30 days is expired", nowMs: NOW + CLAIM_EXPIRY_MS * 3, expired: true },
+    { name: "future claim timestamp is not expired", nowMs: NOW - 1_000, expired: false },
+  ];
+
+  it.each(cases)("$name", ({ nowMs, expired }) => {
+    const result = isClaimExpired({ claimedAtMs: NOW, nowMs });
+    expect(result.expired).toBe(expired);
+    expect(result.ageMs).toBe(nowMs - NOW);
+    expect(result.reasons.length).toBeGreaterThan(0);
+  });
+
+  it("validates timestamps as integers", () => {
+    expect(() => isClaimExpired({ claimedAtMs: 1.5, nowMs: NOW })).toThrow();
   });
 });

@@ -11,8 +11,10 @@ import {
   getAuthUserByAccount,
   getAuthUserByEmail,
   getAuthUserById,
+  InvalidCursorError,
   linkAccount,
   listActiveClaimIssueIds,
+  listUserClaims,
   QueryInputError,
   startClaim,
   updateAuthSession,
@@ -483,6 +485,81 @@ describe("claim persistence helpers", () => {
     ).toBe("duplicate_inactive");
     expect((await abandonClaim(handle.db, { userId: user.id, issueId: issue.id })).kind).toBe(
       "conflict",
+    );
+  });
+
+  it("lists a user's claims newest first with keyset pagination and status filter", async () => {
+    const user = await createUser(handle);
+    const other = await createUser(handle);
+    const repo = await createRepo(handle);
+    const issues3 = await Promise.all([
+      createIssue(handle, repo.id, { number: 1, title: "First issue" }),
+      createIssue(handle, repo.id, { number: 2, title: "Second issue" }),
+      createIssue(handle, repo.id, { number: 3, title: "Third issue" }),
+    ]);
+    const base = new Date("2026-12-10T10:00:00.000Z");
+    const claimIds: string[] = [];
+    for (let index = 0; index < issues3.length; index += 1) {
+      const issue = issues3[index];
+      if (issue === undefined) throw new Error("missing issue");
+      const started = await startClaim(handle.db, {
+        userId: user.id,
+        issueId: issue.id,
+        aiRatingEnabled: false,
+        now: new Date(base.getTime() + index * 60_000),
+      });
+      if (started.kind !== "created") throw new Error("expected created claim");
+      claimIds.push(started.claim.id);
+    }
+    const otherIssue = await createIssue(handle, repo.id, { number: 4, title: "Other claim" });
+    await startClaim(handle.db, {
+      userId: other.id,
+      issueId: otherIssue.id,
+      aiRatingEnabled: false,
+      now: base,
+    });
+
+    const first = await listUserClaims(handle.db, { userId: user.id, limit: 2 });
+    expect(first.items.map((item) => item.id)).toEqual([claimIds[2], claimIds[1]]);
+    expect(first.items[0]).toMatchObject({
+      status: "active",
+      statusReason: null,
+      issueNumber: 3,
+      issueTitle: "Third issue",
+      issueState: "open",
+      pointsAtClaim: 120,
+      ratingAtClaim: 1200,
+      resolvedPrNodeId: null,
+      resolvedPrUrl: null,
+      resolvedPrNumber: null,
+      repoFullName: `${repo.owner}/${repo.name}`,
+      issueUrl: `https://github.com/${repo.owner}/${repo.name}/issues/3`,
+    });
+    expect(first.nextCursor).not.toBeNull();
+
+    const second = await listUserClaims(handle.db, {
+      userId: user.id,
+      limit: 2,
+      cursor: first.nextCursor ?? undefined,
+    });
+    expect(second.items.map((item) => item.id)).toEqual([claimIds[0]]);
+    expect(second.nextCursor).toBeNull();
+
+    // Status filter excludes other statuses; the other user's claim never leaks in.
+    await abandonClaim(handle.db, { userId: user.id, issueId: issues3[0]?.id ?? "" });
+    const activeOnly = await listUserClaims(handle.db, { userId: user.id, status: "active" });
+    expect(activeOnly.items.map((item) => item.id)).toEqual([claimIds[2], claimIds[1]]);
+    const abandonedOnly = await listUserClaims(handle.db, { userId: user.id, status: "abandoned" });
+    expect(abandonedOnly.items.map((item) => item.id)).toEqual([claimIds[0]]);
+    expect((await listUserClaims(handle.db, { userId: user.id, status: "merged" })).items).toEqual(
+      [],
+    );
+
+    await expect(
+      listUserClaims(handle.db, { userId: user.id, cursor: "not-a-cursor" }),
+    ).rejects.toBeInstanceOf(InvalidCursorError);
+    await expect(listUserClaims(handle.db, { userId: "not-a-uuid" })).rejects.toBeInstanceOf(
+      QueryInputError,
     );
   });
 });

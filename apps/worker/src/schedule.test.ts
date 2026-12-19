@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { parseJobPayload } from "./payloads";
+import { JOB_SCHEDULES } from "./schedule";
+
+describe("Part 07 job schedules", () => {
+  it("registers verify-claims every 10 minutes plus a 2-minute fast lane", () => {
+    const config = JOB_SCHEDULES["verify-claims"];
+    expect(config.schedules).toEqual([
+      { cron: "*/10 * * * *", key: "normal", data: {} },
+      { cron: "*/2 * * * *", key: "fast-lane", data: { fastLane: true } },
+    ]);
+    expect(new Set(config.schedules?.map((entry) => entry.key)).size).toBe(2);
+    expect(config.localConcurrency).toBe(1);
+  });
+
+  it("registers detect-reversals daily and expire-claims hourly", () => {
+    expect(JOB_SCHEDULES["detect-reversals"].cron).toBe("0 4 * * *");
+    expect(JOB_SCHEDULES["expire-claims"].cron).toBe("0 * * * *");
+    expect(JOB_SCHEDULES["detect-reversals"].localConcurrency).toBe(1);
+    expect(JOB_SCHEDULES["expire-claims"].localConcurrency).toBe(1);
+  });
+
+  it("validates Part 07 payloads at the queue boundary", () => {
+    expect(parseJobPayload("verify-claims", {})).toEqual({});
+    expect(parseJobPayload("verify-claims", { fastLane: true, limit: 5 })).toEqual({
+      fastLane: true,
+      limit: 5,
+    });
+    expect(parseJobPayload("detect-reversals", { limit: 10 })).toEqual({ limit: 10 });
+    expect(parseJobPayload("expire-claims", {})).toEqual({});
+    expect(() => parseJobPayload("verify-claims", { limit: 0 })).toThrow(/Invalid payload/);
+    expect(() => parseJobPayload("verify-claims", { fastLane: "yes" })).toThrow(/Invalid payload/);
+    expect(() => parseJobPayload("detect-reversals", { extra: true })).toThrow(/Invalid payload/);
+  });
+});

@@ -1,0 +1,25 @@
+[
+  {
+    "event": "commented",
+    "body": "Thanks for the fix!"
+  },
+  {
+    "event": "cross-referenced",
+    "source": {
+      "type": "issue",
+      "issue": {
+        "number": 77,
+        "title": "Revert \"Add JSON output flag\"",
+        "body": "Reverts octocat/Hello-World#42",
+        "html_url": "https://github.com/octocat/Hello-World/pull/77",
+        "repository": {
+          "full_name": "octocat/Hello-World"
+        },
+        "pull_request": {
+          "merged_at": "2026-12-12T10:00:00Z",
+          "html_url": "https://github.com/octocat/Hello-World/pull/77"
+        }
+      }
+    }
+  }
+]

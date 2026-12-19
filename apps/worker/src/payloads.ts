@@ -11,6 +11,9 @@ export const JOB_NAMES = [
   "revalidate-web",
   "rerate-issues",
   "rate-ai",
+  "verify-claims",
+  "detect-reversals",
+  "expire-claims",
 ] as const;
 
 export type JobName = (typeof JOB_NAMES)[number];
@@ -78,6 +81,21 @@ export const rateAiPayloadSchema = z
   .strict();
 export type RateAiPayload = z.infer<typeof rateAiPayloadSchema>;
 
+export const verifyClaimsPayloadSchema = z
+  .object({
+    fastLane: z.boolean().optional(),
+    limit: z.number().int().min(1).max(500).optional(),
+  })
+  .strict();
+export type VerifyClaimsPayload = z.infer<typeof verifyClaimsPayloadSchema>;
+
+export const detectReversalsPayloadSchema = z
+  .object({
+    limit: z.number().int().min(1).max(500).optional(),
+  })
+  .strict();
+export type DetectReversalsPayload = z.infer<typeof detectReversalsPayloadSchema>;
+
 export const jobPayloadSchemas = {
   "discover-repos": discoverReposPayloadSchema,
   "sync-repo": repoJobPayloadSchema,
@@ -89,6 +107,9 @@ export const jobPayloadSchemas = {
   "revalidate-web": revalidateWebPayloadSchema,
   "rerate-issues": rerateIssuesPayloadSchema,
   "rate-ai": rateAiPayloadSchema,
+  "verify-claims": verifyClaimsPayloadSchema,
+  "detect-reversals": detectReversalsPayloadSchema,
+  "expire-claims": emptyPayloadSchema,
 } as const;
 
 export type JobPayload<TName extends JobName = JobName> = z.infer<

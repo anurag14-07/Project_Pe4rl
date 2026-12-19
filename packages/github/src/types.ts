@@ -167,3 +167,29 @@ export interface BatchRepoStatsItem {
   readonly repo: RepoFacts | null;
   readonly error: GitHubError | null;
 }
+
+/** State of one pull request, used by detect-reversals. */
+export interface PullRequestStateFacts {
+  readonly number: number;
+  readonly nodeId: string;
+  readonly url: string;
+  readonly state: "open" | "closed";
+  readonly merged: boolean;
+  readonly mergedAt: Date | null;
+}
+
+/** State of one issue, used to detect reopened closing issues. */
+export interface IssueStateFacts {
+  readonly number: number;
+  readonly state: "open" | "closed";
+  readonly stateReason: string | null;
+}
+
+/** Result of scanning a merged PR's timeline for a merged revert PR. */
+export interface RevertDetectionFacts {
+  readonly reverted: boolean;
+  readonly revertPrNumber: number | null;
+  readonly revertPrUrl: string | null;
+  /** True when the page cap stopped the scan before reaching the end of the timeline. */
+  readonly truncated: boolean;
+}

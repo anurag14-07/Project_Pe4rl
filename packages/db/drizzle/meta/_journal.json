@@ -43,6 +43,13 @@
       "when": 1797643037655,
       "tag": "0005_repo_review_rating_state",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797667359121,
+      "tag": "0006_claims_verification",
+      "breakpoints": true
     }
   ]
 }
