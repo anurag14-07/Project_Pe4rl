@@ -22,6 +22,29 @@ Only the worker (and server-side admin/submission code) may import this package.
 - Serialize worker calls where possible: GitHub recommends avoiding concurrent requests
   and pausing at least 1 second between mutative requests.
 
+## GitHub OAuth sign-in (Auth.js, web only)
+
+- `/admin` signs in through Auth.js GitHub OAuth using `AUTH_GITHUB_ID` /
+  `AUTH_GITHUB_SECRET` and `AUTH_SECRET` (database sessions). This uses the Auth.js
+  provider in `apps/web`, not `@osquest/github` or `GITHUB_TOKENS`, and the web app still
+  must not import the worker GitHub client.
+- The provider is configured with `authorization.params.scope: "read:user"` only.
+  `userinfo` is the string `https://api.github.com/user`, which replaces Auth.js's
+  default profile handler (and its `/user/emails` fallback), so sign-in calls `GET /user`
+  and does not request or fetch emails. Email is not used for account linking.
+- The GitHub profile is validated with zod: numeric `id` (safe integer or decimal string
+  normalized to a decimal string within PostgreSQL bigint range), `login` matching
+  `^[A-Za-z0-9][A-Za-z0-9-]{0,99}$`, `avatar_url` as an `http(s)` URL up to 1000 chars,
+  and `email` as a valid email or empty string mapped to `null`.
+- Accounts are keyed by GitHub's numeric user ID (`provider_account_id` holds the
+  decimal ID; `users.github_id` is the bigint identity). Sign-in refreshes login/avatar
+  and refuses banned users (`bannedAt` is checked in the Auth.js `signIn` callback and
+  adapter `createUser`).
+- The adapter drops OAuth token fields before persistence: `linkAccount` allowlists only
+  `provider`, `providerAccountId`, `userId`, `type: "oauth"` and `scope`. Access,
+  refresh and ID tokens are never stored or logged; Auth.js logging is limited to safe
+  warning codes / error names.
+
 ## REST endpoints
 
 All responses are validated with zod and normalized into domain types. REST IDs are JSON

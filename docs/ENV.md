@@ -127,14 +127,15 @@ variables that belong to the other runtime, so a runtime only ever receives what
 | --- | --- | --- | --- |
 | `DATABASE_URL` | required | required | `postgres://` or `postgresql://` URL. Local Docker default: `postgresql://osquest:osquest@localhost:5432/osquest_dev` (test database: `.../osquest_test` via `TEST_DATABASE_URL`). Hosted development uses Neon Postgres in the Singapore region; a non-loopback host makes `pnpm dev` skip Docker (see "Hosted development database"). |
 | `GITHUB_TOKENS` | not read | required | Comma-separated token pool, at least one token, no whitespace inside tokens, trimmed and deduplicated into `readonly string[]`. Never exposed to web code. |
-| `AUTH_SECRET` | required | not read | At least 32 characters. Generate with `openssl rand -base64 32`. Used by Auth.js. |
-| `AUTH_GITHUB_ID` | required | not read | GitHub OAuth app client ID. |
-| `AUTH_GITHUB_SECRET` | required | not read | GitHub OAuth app client secret. |
+| `AUTH_SECRET` | required | not read | At least 32 characters. Generate with `openssl rand -base64 32`. Used by Auth.js database sessions (`/api/auth/[...nextauth]`, `/admin` GitHub login). |
+| `AUTH_GITHUB_ID` | required | not read | GitHub OAuth app client ID for Auth.js sign-in (`read:user` scope). Never sent to the browser bundle. |
+| `AUTH_GITHUB_SECRET` | required | not read | GitHub OAuth app client secret for Auth.js sign-in. OAuth access/refresh/ID tokens are dropped by the adapter and never stored. |
 | `RESEND_API_KEY` | required | not read yet | Resend API key for transactional email. The worker does not load it until worker-side notifications need email. |
-| `ADMIN_GITHUB_IDS` | required | not read | Comma-separated numeric GitHub user IDs, at least one, trimmed and deduplicated. Kept as strings (never JS numbers) because GitHub IDs are bigint. |
+| `ADMIN_GITHUB_IDS` | required | not read | Comma-separated numeric GitHub user IDs, at least one, trimmed and deduplicated. Kept as strings (never JS numbers) because GitHub IDs are bigint. Enforced server-side on `/admin` and `/api/admin/review`: `getAdminActor` loads the fresh DB user, bootstraps the `admin` role for non-banned allow-listed users, and requires both `admin` role and allow-list membership (banned users are always rejected). |
 | `REVALIDATE_SECRET` | required | required | At least 32 characters. Shared by the web revalidation endpoint and the worker that calls it. |
 | `SITE_URL` | required | required | `http://` or `https://` URL. Trailing slashes are stripped. Local default: `http://localhost:3000`. |
 | `LOG_LEVEL` | optional | optional | `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `silent`. Defaults to `info`. |
+| `AI_RATING_ENABLED` | optional | not read | `true` or `false`, default `false`. Non-secret web flag telling claim gating whether the worker's AI rater is active (must match the worker AI configuration). Leave `false` when AI rating is unconfigured; with AI enabled, fresh provisional ratings wait up to `PROVISIONAL_GRACE_HOURS` (24h). `/api/claims/start` still returns 501, so the flag is validated and reserved but not yet read by a claim endpoint. |
 | `NODE_ENV` | not read | optional | `development`, `test`, or `production`. Defaults to `development`. The worker logs revalidate failures at debug level outside production. |
 | `WORKER_PORT` | not read | optional | Health server (`/healthz`) port, 1–65535. Defaults to `8081`. |
 | `WORKER_ONLY_JOBS` | not read | optional | Comma-separated job names to register in this process (also `--only=a,b` CLI flag). Unknown names fail startup. |
@@ -153,7 +154,11 @@ without echoing them.
 ### Why the split
 
 - `apps/web` must never call the GitHub API directly, so it cannot see `GITHUB_TOKENS`.
-- `apps/worker` has no auth, admin or email responsibilities yet, so it does not receive
+  Auth.js sign-in uses its own `AUTH_GITHUB_ID`/`AUTH_GITHUB_SECRET` OAuth app on the
+  server and persists only database sessions/accounts (no OAuth tokens). `getAuth()`
+  initializes lazily on first request, so importing route modules during build/test does
+  not validate web env or open a database connection early.
+- `apps/worker` has no auth, admin or email responsibilities, so it does not receive
   those secrets. If a later part needs one (for example worker-sent notification emails),
   update the worker schema, `.env.example`, and this document in the same commit.
 - Web-only variables are absent from the worker config and vice versa. A missing variable
@@ -219,4 +224,7 @@ In one commit:
   are tracked.
 - Secrets are server-only. Anything exposed to browser bundles must use the `NEXT_PUBLIC_`
   prefix and must never contain credentials.
-- Never store GitHub OAuth access tokens in the database (see root `AGENTS.md`).
+- Never store GitHub OAuth access tokens in the database (see root `AGENTS.md`). The
+  Auth.js adapter allowlists account columns (`provider`, `providerAccountId`, `userId`,
+  `type`, `scope`) and drops token fields; sessions are database rows and Auth.js logs
+  only safe warning codes/error names, never tokens.

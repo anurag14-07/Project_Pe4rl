@@ -5,8 +5,10 @@ browse without an account; contributors sign in with GitHub, claim an issue, and
 when their merged pull request closes it. Maintainers submit repositories, and the owner
 reviews them.
 
-This repository is the **foundation** (Part 01): the full monorepo, tooling, environment
-validation and local infrastructure are wired so later parts can plug in without rework.
+The repository is a pnpm/Turborepo monorepo: the public Next.js site (`apps/web`), the
+ingestion/rating worker (`apps/worker`), and the shared packages `@osquest/config`,
+`@osquest/core`, `@osquest/db` and `@osquest/github`. See [Current scope](#current-scope)
+for what is implemented and `docs/PLAN.md` for the ten-part build plan.
 
 ## Prerequisites
 
@@ -68,7 +70,9 @@ database from development; see [docs/ENV.md](docs/ENV.md).
 | `pnpm db:explain` | Manual 100k-repo `EXPLAIN (ANALYZE, BUFFERS)` check for the catalog query; runs only on the disposable test database from `TEST_DATABASE_URL`. Never part of `pnpm test`. |
 | `pnpm --filter @osquest/worker dev` | Runs only the worker using `.env` or shell env; does not start Postgres. |
 | `pnpm worker:rerate` | Re-rates heuristic/label issues for future claims (skips manual/AI/calibrated rows, never changes frozen claims) and enqueues `revalidate-web`. |
-| `pnpm worker:rate-ai [--dry-run] [--limit N]` | AI-rates issues in listed repos with optional preview and limit; counts every attempt against the daily DB-backed budget. |
+| `pnpm worker:rate-ai [--dry-run] [--limit N]` | AI-rates issues in approved+listed repos with optional preview and limit; counts every attempt against the daily DB-backed budget. |
+| `pnpm worker:add-repo owner/name [--hidden]` | Manual seed through GitHub: listed by default (marked approved), or `--hidden` as a pending candidate. Promotes hidden→listed by approving it, can re-list removed rows, never downgrades listed and refuses dismissed rows. |
+| `pnpm worker:list-candidates [--status=hidden\|listed\|removed] [--limit=50]` | Lists candidate rows with status, review state, quality gate, approval/review dates, deferral, reason and discovery evidence. |
 
 Individual packages also expose `typecheck`, `lint`, and `test` scripts, so
 `pnpm exec turbo run lint --filter=@osquest/config` works too.
@@ -104,7 +108,8 @@ environment, never `.env`) at `osquest_test`, both on `localhost:5432`. Required
 differ by runtime:
 
 - **Web:** `DATABASE_URL`, `AUTH_SECRET`, `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`,
-  `RESEND_API_KEY`, `ADMIN_GITHUB_IDS`, `REVALIDATE_SECRET`, `SITE_URL`; optional `LOG_LEVEL`.
+  `RESEND_API_KEY`, `ADMIN_GITHUB_IDS`, `REVALIDATE_SECRET`, `SITE_URL`; optional `LOG_LEVEL`,
+  `AI_RATING_ENABLED` (default `false`; must match whether the worker AI rater is configured).
 - **Worker:** `DATABASE_URL`, `GITHUB_TOKENS`, `REVALIDATE_SECRET`, `SITE_URL`; optional
   `LOG_LEVEL`. Optional AI ratings: set `AI_BASE_URL`, `AI_MODEL` and `AI_API_KEY` together
   to enable the worker AI rater; optional `AI_DAILY_CALL_BUDGET` (default 500 calls per
@@ -131,8 +136,29 @@ missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order,
 
 ## Current scope
 
-- No UI library or job queue is installed yet; those belong to later parts.
-- `packages/db` contains the Drizzle schema, migrations (`drizzle/`), typed query helpers (`src/queries/`), deterministic seed, integration tests and the manual `EXPLAIN` script. `packages/core` and `packages/github` contain only package markers and smoke tests until Parts 03-04.
+- Parts 01-06 are implemented: foundation, schema/migrations/seed, pure core rules, GitHub
+  client, ingestion/AI-rating worker, and the public catalog website (`/`, `/repos`,
+  `/repos/[owner]/[name]`, `/issues`, `/about`, `/how-points-work`, `/privacy`).
+- Phase 1 (repo discovery/review/publication and issue rating state) is wired: migration
+  `0005_repo_review_rating_state.sql` adds repo review/approval/evidence/quality-gate state,
+  issue `rating_state` and the durable `repo_ingestion_queue` outbox; `@osquest/core` adds
+  `issuePublicationEligibility` and extends `claimRatingGate` with `ratingState`. Auth.js
+  GitHub login (database sessions, no persisted OAuth tokens) backs `/admin`, where
+  allow-listed admins approve/dismiss/defer/override candidates through
+  `POST /api/admin/review` with audit logging. The worker gates `sync-repo`, `sync-issues`,
+  `rate-ai` and `schedule-sync` on approved+listed repos, drains the outbox, records
+  discovery evidence for pending candidates, and tracks rating states; public queries expose
+  only approved+listed repos and eligible rated issues. `pnpm worker:add-repo` and
+  `pnpm worker:list-candidates` remain available for manual operations.
+- Part 07 is in progress: `@osquest/db` has race-safe claim helpers
+  (`startClaim`/`abandonClaim`) implementing the milestone ladder and rating gate, but the
+  public claim endpoint (`/api/claims/start` still returns 501) and worker PR
+  verification/awarding/reversal jobs are not wired yet.
+- Not built yet: public leaderboards/milestones UI, submissions review, seasons, and the
+  GITFORGE visual redesign (existing dark emerald styling stays until that work starts).
+- No UI library or Radix is used: a single hand-written CSS-variables stylesheet plus
+  native form controls keeps the public site's JS tiny. Tailwind, if introduced by the
+  GITFORGE redesign, needs approval and a documented decision.
 - Integration tests use a **separate** database via `TEST_DATABASE_URL` (environment or git-ignored `.env.test.local`); the guard in `@osquest/config` refuses to run when it is missing or points at the same database as `DATABASE_URL`. Locally, Compose creates `osquest_test` next to `osquest_dev` (init script on first start; `pnpm db:reset:local` recreates both). CI uses one Postgres 16 service container with two databases (`osquest` and `osquest_test`).
 - `docker-compose.yml` is for local development only. Development may use a hosted Neon
   Postgres in the Singapore region via `.env`; production uses managed Postgres and
