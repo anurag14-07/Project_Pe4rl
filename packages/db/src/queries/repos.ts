@@ -39,7 +39,6 @@ export interface RepoListItem {
 export type RepoSort = "trending" | "stars" | "newest";
 
 const listReposSchema = z.object({
-  status: z.enum(["listed", "hidden", "removed"]).default("listed"),
   language: z.string().trim().min(1).max(100).optional(),
   topic: z.string().trim().min(1).max(100).optional(),
   license: z.string().trim().min(1).max(100).optional(),
@@ -75,16 +74,17 @@ const beginnerIssuesExist = sql`EXISTS (
 )`;
 
 /**
- * Catalog query. Ordered by (status, trending_score DESC, id DESC) so it is
- * served by repos_status_trending_idx. Keyset cursor = last row's
- * (trending_score, id), base64url-encoded.
+ * Public catalog query. Only repositories that are both approved in review and
+ * listed for publication are exposed. Ordered by (status, trending_score DESC,
+ * id DESC) so it is served by repos_review_status_trending_idx. Keyset cursor =
+ * last row's (trending_score, id), base64url-encoded.
  */
 export async function listRepos(
   db: Database,
   input: ListReposInput = {},
 ): Promise<Page<RepoListItem>> {
   const filters = parseInput(listReposSchema, input);
-  const conditions: SQL[] = [eq(repos.status, filters.status)];
+  const conditions: SQL[] = [eq(repos.status, "listed"), eq(repos.reviewState, "approved")];
 
   if (filters.language !== undefined) {
     conditions.push(eq(repos.primaryLanguage, filters.language));
@@ -137,7 +137,7 @@ export async function listRepos(
       );
     }
   } else {
-    // Default trending order matches repos_status_trending_idx (DESC NULLS LAST).
+    // Default trending order matches repos_review_status_trending_idx (DESC NULLS LAST).
     orderBy = [sql`${repos.trendingScore} desc nulls last`, sql`${repos.id} desc nulls last`];
     if (filters.cursor !== undefined) {
       const cursor = decodeCursor(filters.cursor, repoCursorSchema);
@@ -253,19 +253,19 @@ const facetValuesSchema = z.object({
   licenses: z.array(z.string()).nullable(),
 });
 
-/** Distinct filter values for listed repos in a single statement (capped). */
+/** Distinct filter values for approved+listed repos in a single statement (capped). */
 export async function getRepoFilterOptions(db: Database): Promise<RepoFilterOptions> {
   const rows = await db.execute(sql`
     SELECT
       (SELECT json_agg(value) FROM (
          SELECT DISTINCT primary_language AS value FROM repos
-         WHERE status = 'listed' AND primary_language IS NOT NULL ORDER BY 1 LIMIT 50) s) AS languages,
+         WHERE review_state = 'approved' AND status = 'listed' AND primary_language IS NOT NULL ORDER BY 1 LIMIT 50) s) AS languages,
       (SELECT json_agg(value) FROM (
          SELECT DISTINCT t AS value FROM repos r, unnest(r.topics) AS t
-         WHERE r.status = 'listed' ORDER BY 1 LIMIT 50) s) AS topics,
+         WHERE r.review_state = 'approved' AND r.status = 'listed' ORDER BY 1 LIMIT 50) s) AS topics,
       (SELECT json_agg(value) FROM (
          SELECT DISTINCT license_spdx AS value FROM repos
-         WHERE status = 'listed' AND license_spdx IS NOT NULL ORDER BY 1 LIMIT 50) s) AS licenses
+         WHERE review_state = 'approved' AND status = 'listed' AND license_spdx IS NOT NULL ORDER BY 1 LIMIT 50) s) AS licenses
   `);
   const rawRows = (rows as unknown as { rows: unknown[] }).rows;
   const parsed = facetValuesSchema.safeParse(rawRows[0] ?? {});

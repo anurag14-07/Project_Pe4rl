@@ -1,9 +1,28 @@
+import { PROVISIONAL_GRACE_HOURS } from "@osquest/core";
 import { and, eq, gte, lt, lte, or, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../client";
 import { issues, repos } from "../schema";
 import { decodeCursor, encodeCursor, InvalidCursorError, parseInput, UUID_REGEX } from "./cursor";
 import type { Page } from "./repos";
+
+/**
+ * Public visibility policy shared by every public issue query:
+ * - the owning repository must be approved in review AND listed;
+ * - `rated` issues are eligible immediately;
+ * - `manual_review` issues are never eligible;
+ * - `pending` / `rating_failed` issues are provisional and become eligible only
+ *   after the strict 24h grace window (`created_at < now() - interval '24h'`).
+ */
+const reposPublicVisibility = sql`(${repos.reviewState} = 'approved' AND ${repos.status} = 'listed')`;
+
+const issuesPublicEligibility = sql`(
+  ${issues.ratingState} = 'rated'
+  OR (
+    ${issues.ratingState} IN ('pending', 'rating_failed')
+    AND ${issues.createdAt} < now() - (${PROVISIONAL_GRACE_HOURS} * interval '1 hour')
+  )
+)`;
 
 export type IssueState = "open" | "closed";
 export type RatingSource = "heuristic" | "label" | "manual" | "ai" | "calibrated";
@@ -48,7 +67,6 @@ const listIssuesSchema = z
     minPoints: z.number().int().min(0).max(100_000).optional(),
     maxPoints: z.number().int().min(0).max(100_000).optional(),
     sort: z.enum(["updated", "newest", "discussed", "rating"]).default("updated"),
-    includeUnlisted: z.boolean().default(false),
     cursor: z.string().trim().min(1).optional(),
     limit: z.number().int().min(1).max(50).default(20),
   })
@@ -107,11 +125,8 @@ export async function listIssues(
   input: ListIssuesInput = {},
 ): Promise<Page<IssueListItem>> {
   const filters = parseInput(listIssuesSchema, input);
-  const conditions: SQL[] = [];
+  const conditions: SQL[] = [reposPublicVisibility, issuesPublicEligibility];
 
-  if (!filters.includeUnlisted) {
-    conditions.push(eq(repos.status, "listed"));
-  }
   if (filters.repoId !== undefined) {
     conditions.push(eq(issues.repoId, filters.repoId));
   }
@@ -213,7 +228,7 @@ export async function listIssues(
     })
     .from(issues)
     .innerJoin(repos, eq(issues.repoId, repos.id))
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .where(and(...conditions))
     .orderBy(...orderBy)
     .limit(filters.limit + 1);
 
@@ -328,7 +343,14 @@ export async function getRepoWithIssues(
       ), '[]'::json)`,
     })
     .from(repos)
-    .where(and(eq(repos.owner, filters.owner), eq(repos.name, filters.name)))
+    .where(
+      and(
+        eq(repos.owner, filters.owner),
+        eq(repos.name, filters.name),
+        eq(repos.reviewState, "approved"),
+        eq(repos.status, "listed"),
+      ),
+    )
     .limit(1);
   const found = repoRows[0];
   if (found === undefined) {
@@ -343,7 +365,6 @@ export async function getRepoWithIssues(
 
   const issueInput: ListIssuesInput = {
     repoId: repo.id,
-    includeUnlisted: true,
     limit: filters.limit,
     sort: filters.sort,
     ...(filters.state === undefined ? {} : { state: filters.state }),

@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { resolveTestDatabaseUrl } from "@osquest/config";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
@@ -47,7 +47,8 @@ async function main(): Promise<void> {
       INSERT INTO repos (
         id, github_id, node_id, owner, name, full_name, description, summary,
         primary_language, topics, stars, forks, open_issues_count, pushed_at,
-        github_created_at, status, listed_at, last_synced_at, trending_score
+        github_created_at, status, review_state, approved_at, listed_at,
+        last_synced_at, trending_score
       )
       SELECT
         md5('explain-repo-' || i)::uuid,
@@ -66,6 +67,8 @@ async function main(): Promise<void> {
         now() - (i % 365) * interval '1 day',
         now() - (500 + (i % 1000)) * interval '1 day',
         CASE WHEN i % 20 = 0 THEN 'hidden'::repo_status ELSE 'listed'::repo_status END,
+        CASE WHEN i % 20 = 0 THEN 'pending'::repo_review_state ELSE 'approved'::repo_review_state END,
+        CASE WHEN i % 20 = 0 THEN NULL ELSE now() - (i % 100) * interval '1 day' END,
         CASE WHEN i % 20 = 0 THEN NULL ELSE now() - (i % 100) * interval '1 day' END,
         now(),
         ((i * 7919) % 100000)::numeric / 1000
@@ -74,18 +77,18 @@ async function main(): Promise<void> {
     await client.query("ANALYZE repos");
 
     const listed = await client.query<{ listed: string; hidden: string }>(
-      "SELECT count(*) FILTER (WHERE status = 'listed')::text AS listed, " +
-        "count(*) FILTER (WHERE status = 'hidden')::text AS hidden FROM repos",
+      "SELECT count(*) FILTER (WHERE review_state = 'approved' AND status = 'listed')::text AS listed, " +
+        "count(*) FILTER (WHERE review_state = 'pending')::text AS hidden FROM repos",
     );
     console.log(
-      `Rows: ${listed.rows[0]?.listed ?? "?"} listed, ${listed.rows[0]?.hidden ?? "?"} hidden`,
+      `Rows: ${listed.rows[0]?.listed ?? "?"} approved+listed, ${listed.rows[0]?.hidden ?? "?"} pending candidates`,
     );
 
     // Exact SQL shape of listRepos() with default input (limit 20 -> LIMIT 21).
     const catalogQuery = drizzleDb
       .select()
       .from(schema.repos)
-      .where(eq(schema.repos.status, "listed"))
+      .where(and(eq(schema.repos.status, "listed"), eq(schema.repos.reviewState, "approved")))
       .orderBy(
         sql`${schema.repos.trendingScore} desc nulls last`,
         sql`${schema.repos.id} desc nulls last`,
@@ -104,13 +107,13 @@ async function main(): Promise<void> {
     console.log("\nEXPLAIN (ANALYZE, BUFFERS):");
     console.log(plan);
 
-    if (!plan.includes("repos_status_trending_idx")) {
-      throw new Error("EXPLAIN did not use repos_status_trending_idx");
+    if (!plan.includes("repos_review_status_trending_idx")) {
+      throw new Error("EXPLAIN did not use repos_review_status_trending_idx");
     }
     if (/Seq Scan on repos/.test(plan)) {
       throw new Error("EXPLAIN fell back to a sequential scan on repos");
     }
-    console.log("\nOK: catalog page query uses repos_status_trending_idx.");
+    console.log("\nOK: catalog page query uses repos_review_status_trending_idx.");
   } finally {
     await client.end().catch(() => {});
   }
