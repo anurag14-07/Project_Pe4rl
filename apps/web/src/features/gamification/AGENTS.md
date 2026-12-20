@@ -1,0 +1,6 @@
+- All numbers shown (totals, ranks, streaks) derive from point_events. If a view and the ledger disagree, the ledger wins and the view is wrong.
+- Rank computation uses SQL window functions or materialized views, never in-memory sorting of all users.
+- Decorations are awarded by deterministic rules evaluated by the worker after ledger inserts, stored in user_decorations. The UI only displays.
+- Decoration visuals are SVG/CSS assets referenced by asset_ref. No user-uploaded images in v1.
+- Public profiles show only public data (GitHub login, avatar, points, decorations, merged PR links). Add a profile privacy toggle.
+- Leaderboards must be cacheable. Pages read from materialized views and use short revalidation.

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Small Repo Champion badge">
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#ffffff" stroke="#111111" stroke-width="3"/>
+  <path d="M12 31L32 13l20 18" fill="none" stroke="#111111" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M17 30v20h30V30" fill="none" stroke="#111111" stroke-width="3.5" stroke-linejoin="round"/>
+  <path d="M32 43.5s-8-4.7-8-10a4.4 4.4 0 018-2.6 4.4 4.4 0 018 2.6c0 5.3-8 10-8 10z" fill="#111111"/>
+</svg>

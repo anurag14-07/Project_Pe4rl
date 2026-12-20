@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Early Bird badge">
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="#ffffff" stroke="#111111" stroke-width="3"/>
+  <circle cx="32" cy="38" r="11" fill="none" stroke="#111111" stroke-width="3"/>
+  <g stroke="#111111" stroke-width="2.5" stroke-linecap="round">
+    <path d="M32 19v5M18 25l3.5 3.5M46 25l-3.5 3.5M12 38h4M48 38h4"/>
+  </g>
+  <path d="M16 46h32" stroke="#111111" stroke-width="3" stroke-linecap="round"/>
+  <path d="M32 32l9 4-9 4-4-4z" fill="#111111"/>
+</svg>
