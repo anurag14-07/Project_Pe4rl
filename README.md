@@ -175,9 +175,22 @@ missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order,
   issues, README) before human review; `send-emails` delivers notifications through
   Resend with stable idempotency keys and retries. Approvals are POST-only same-origin
   JSON mutations, audit-logged and idempotent.
-- Not built yet: public leaderboards/milestones UI, seasons, account deletion UI (design
-  documented in `docs/CLAIM_FLOW.md`), and the GITFORGE visual redesign (existing dark
-  emerald styling stays until that work starts).
+- Part 09 (gamification) is wired: `/leaderboard` has all-time, UTC-monthly and
+  per-language tabs with SQL-ranked materialized views, deterministic tie-breaks, keyset
+  pagination, tier badges and an auth-gated `GET /api/leaderboard/me` "Jump to me" panel.
+  Migration `0008_gamification.sql` adds decoration kinds, equipment tables, notification
+  rows and the refreshed leaderboard views. Contributors get public `/u/[login]` profiles
+  with permanent deterministic decorations, equipped frames/badges, merged PRs and a 12-month
+  activity heatmap; owners control equipment, profile privacy and email notifications at
+  `/settings/profile` (one frame, up to three owned badges), inspect every ledger row and
+  the monthly per-repository cap at `/points`, and see lightweight in-app notifications via
+  `GET/POST /api/notifications` and the polling toast. The worker's
+  `evaluate-decorations` job awards unlocks after merged claims and nightly. Playwright
+  coverage lives in `apps/web/tests/gamification-flow.spec.ts` (mocked GitHub OAuth as a
+  seeded user).
+- Not built yet: seasons and account deletion UI (design documented in
+  `docs/CLAIM_FLOW.md`), and the GITFORGE visual redesign (existing dark emerald
+  styling stays until that work starts).
 - No UI library or Radix is used: a single hand-written CSS-variables stylesheet plus
   native form controls keeps the public site's JS tiny. Tailwind, if introduced by the
   GITFORGE redesign, needs approval and a documented decision.

@@ -344,9 +344,47 @@ are pure functions of the number passed in and validate integer input with zod
 is Blazing (500). `milestoneFor(20_000)` is Legend and `nextMilestone(20_000)`
 is `null`.
 
-Milestones are currently computed in `@osquest/core` only: there is no
-`milestones` table or UI yet. The earlier `userTier`/`tiers.ts` API and
-`USER_TIERS` constant were removed (see `docs/DECISIONS.md`).
+`TIERS` (`packages/core/src/tiers.ts`) turns the same ladder into UI tiers:
+a base `Novice` entry at 0 points (`tier-novice`) plus one `tier-<slug>` entry
+per milestone. `tierFor(points)` clamps negative totals to Novice, returns the
+current tier plus `nextKey`, `nextName`, `nextMinPoints`, `pointsToNext`,
+`spanPoints` and a clamped `progressRatio` (the top tier reports progress `1`
+with null next-tier fields). The web badge and profile progress bar consume
+these values; totals stay bigint strings in web code and are clamped before
+conversion.
+
+### Decoration unlocks (`evaluateDecorations`)
+
+`DECORATION_CATALOG` (`packages/core/src/decorations.ts`) lists 15 stable keys
+in display order: nine badges (`first_merge`, `five_merges`, `ten_merges`,
+`weekly_streak_4`, `weekly_streak_12`, `polyglot_5`, `helped_small_repo`,
+`hard_hitter`, `early_bird`), four frames (`frame_kindled`, `frame_blazing`,
+`frame_luminary`, `frame_legend`) and two name effects
+(`name_effect_starforged`, `name_effect_legend`). `evaluateDecorations({
+totalPoints, merges, nowMs })` is pure and returns `awardedKeys` in catalog
+order plus human-readable `reasons`.
+
+- Merge-count badges count merged PR ledger awards (`first_merge` >= 1,
+  `five_merges` >= 5, `ten_merges` >= 10).
+- Weekly streak badges use the **best** weekly streak among the merge
+  timestamps (`computeStreak`), not the current streak (`weekly_streak_4` >= 4,
+  `weekly_streak_12` >= 12).
+- `polyglot_5` requires merges in at least 5 distinct repository languages.
+- `helped_small_repo` requires a merge in a repository with fewer than 100
+  stars (`DECORATION_HELPED_SMALL_REPO_MAX_STARS`).
+- `hard_hitter` requires at least 3 merges whose frozen rating at claim is at
+  least `DECORATION_HARD_RATING_MIN = 1700`.
+- `early_bird` requires being the earliest qualifying merge in a repository
+  inside `[listedAt, listedAt + 100 days]`.
+- Tier decorations unlock at their milestone thresholds: Kindled 200, Blazing
+  500, Luminary 4,000, Legend 20,000, Starforged 7,500 and Legend 20,000 for
+  the name effects.
+
+Decorations are **permanent**: `evaluateDecorations` only returns keys to
+insert with `ON CONFLICT DO NOTHING`; a later point reversal lowers
+`totalPoints` but never removes an earned decoration. Rows are owned per
+`(user_id, decoration_id)` and equipment is chosen separately (one frame, at
+most `MAX_EQUIPPED_BADGES = 3` owned badges).
 
 ### Claim rating gate
 

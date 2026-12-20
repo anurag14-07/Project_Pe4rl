@@ -367,10 +367,38 @@ erDiagram
 
 Materialized views (not shown as entities; derived read models over `point_events`):
 
-- `leaderboard_all_time(user_id, total_points, event_count, last_event_at)` with unique
-  index on `user_id`.
-- `leaderboard_monthly(user_id, month, total_points, event_count)` with unique index on
-  `(user_id, month)`; `month` is the UTC calendar month start.
+- `leaderboard_all_time(user_id, total_points, event_count, last_event_at, reached_at)` sums all
+  `point_events` per user with unique index on `user_id` and rank index
+  `(total_points DESC, reached_at ASC NULLS LAST, user_id)`.
+- `leaderboard_monthly(user_id, month, total_points, event_count, reached_at)` with unique
+  index on `(user_id, month)`; `month` is the UTC calendar month start, with rank index
+  `(month, total_points DESC, reached_at ASC NULLS LAST, user_id)`.
+- `leaderboard_language(user_id, language, total_points, event_count, last_event_at, reached_at)`
+  reads `point_events.meta->>'repoLanguage'` (falling back through claim -> issue -> repo
+  `primary_language`), with unique index `(user_id, language)` and rank index
+  `(language, total_points DESC, reached_at ASC NULLS LAST, user_id)`.
+- `reached_at` is the earliest ledger row timestamp at which the user's running total reached
+  the final total (fallback to last event), so ties break by who reached the score first.
+
+### Gamification tables (migration 0008)
+
+- `decorations` gains `kind decoration_kind` (`frame | badge | name_effect`, default
+  `badge`); `users` gains `profile_public` and `email_notifications` booleans (both default
+  `true`).
+- `user_equipped_frames` (`user_id` PK/FK, `decoration_id` FK, timestamps) stores at most one
+  frame per user. It does not enforce frame-kind ownership in SQL; `updateProfileSettings`
+  validates ownership and kind in the same transaction.
+- `user_equipped_badges` (`user_id`, `slot` PK; `slot` CHECK 1..3; unique `(user_id,
+  decoration_id)`; composite FK `(user_id, decoration_id)` -> `user_decorations` cascade)
+  stores equipped badges and rejects unowned badge rows at the database boundary. Both
+  equipment tables have `set_updated_at()` triggers.
+- `user_notifications` (`id`, `user_id` FK cascade, `kind notification_kind`
+  (`points_awarded | decoration_unlocked`), `dedupe_key` unique, non-empty `title`/`body`
+  CHECKs, nullable `href`, `payload jsonb`, `read_at`, `created_at`) stores lightweight
+  in-app notifications. Indexes: unique `dedupe_key`, unread `(user_id, created_at DESC, id
+  DESC) WHERE read_at IS NULL`, and all `(user_id, created_at DESC, id DESC)`.
+- Notification email delivery reuses `email_deliveries` with keys
+  `points_awarded:<eventId>` / `decoration_unlocked:<userId>:<key>` (no new table).
 
 ## Conventions
 
@@ -391,7 +419,9 @@ Materialized views (not shown as entities; derived read models over `point_event
   `issue_rating_source` (`heuristic | label | manual | ai | calibrated`; `calibrated`
   reserved), `issue_rating_state` (`pending | rated | rating_failed | manual_review`),
   `claim_status`, `point_reason`, `submission_status`,
-  `decoration_rarity` (`common | rare | epic | legendary`), `job_status`.
+  `decoration_rarity` (`common | rare | epic | legendary`), `decoration_kind`
+  (`frame | badge | name_effect`), `notification_kind`
+  (`points_awarded | decoration_unlocked`), `job_status`.
 
 ## Constraints and why they exist
 
@@ -672,14 +702,20 @@ strings with max lengths, `limit` clamped to 1..50 (leaderboard up to 100), and 
 - `leaderboard_all_time` sums all `point_events` per user; `leaderboard_monthly` sums per
   user and UTC calendar month:
   `date_trunc('month', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`.
-- `refreshLeaderboards()` runs `REFRESH MATERIALIZED VIEW CONCURRENTLY` for both views
+- `refreshLeaderboards()` runs `REFRESH MATERIALIZED VIEW CONCURRENTLY` for all three views
   (concurrent refresh needs the unique indexes above).
-- `getLeaderboard` joins `users` to filter out users with `banned_at IS NOT NULL` and
-  returns `login`/`avatar_url`, ordered by `total_points DESC, users.id ASC`.
-  `period=monthly` defaults to the current UTC month and accepts `month=YYYY-MM`.
-- A per-language leaderboard view is deferred (see `docs/DECISIONS.md`): it would need to
-  map each `point_event` through claims → issues → repos and its refresh cost is not
-  justified for v1.
+- `getLeaderboard` joins `users` to filter out users with `banned_at IS NOT NULL` or
+  `abuse_flagged_at IS NOT NULL`, computes absolute ranks in SQL with
+  `ROW_NUMBER() OVER (ORDER BY total_points DESC, reached_at ASC NULLS LAST, lower(login) ASC)`
+  and returns `login`/`avatar_url`. `period=monthly` defaults to the current UTC month and
+  accepts `month=YYYY-MM`; `period=language` requires a `language` (validated, max 64).
+- Keyset pagination uses an opaque base64 JSON cursor `{p,r,l}` (points, reached_at or empty
+  string, login) and resumes strictly after that tuple. `startAtUserId` is an inclusive
+  alternative to `cursor` (used by "jump to me") that starts the page at the user's row with
+  no OFFSET. `getLeaderboardPosition` returns the absolute SQL rank for the current user, and
+  `listLeaderboardLanguages` returns distinct languages with user counts.
+- Banned and abuse-flagged users are excluded from all three boards; points totals are
+  derived from the append-only ledger and remain bigint strings.
 
 ## EXPLAIN: catalog query on 100,000 repos
 
@@ -763,7 +799,8 @@ leaderboard queries read the materialized views with their unique indexes.
   reserved) all with `rating_state = 'rated'`, 61 claims exercising every status plus
   competing active claims on one issue, 45
   `point_events` (merged PRs, reverts, bonuses, adjustments, including negative points),
-  6 submissions exercising every status, 4 decorations (all rarities), maintainers,
+  6 submissions exercising every status, 15 decorations (all kinds/rarities), owned/equipped
+  decorations for the first 10 users, seeded in-app notifications, maintainers,
   7-day snapshots, job runs, cache rows and audit rows, then refreshes leaderboards.
   `pnpm db:seed --test` targets `TEST_DATABASE_URL` with the safety guard; the default
   targets `DATABASE_URL` and must never be run against the real dev DB by agents.
