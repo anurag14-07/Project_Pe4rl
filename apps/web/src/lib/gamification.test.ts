@@ -14,6 +14,7 @@ import {
   parseProfileSettingsForm,
   parseProfileSettingsFormSearchParams,
   profileSettingsErrorMessage,
+  safeNotificationHref,
   searchParamsRecord,
   tierForPoints,
 } from "./gamification";
@@ -307,5 +308,19 @@ describe("profile settings search params", () => {
         error: "too_many_badges",
       },
     );
+  });
+});
+
+describe("safeNotificationHref", () => {
+  it("allows only bounded relative paths without control characters or backslashes", () => {
+    expect(safeNotificationHref("/points")).toBe("/points");
+    expect(safeNotificationHref("  /u/octocat  ")).toBe("/u/octocat");
+    expect(safeNotificationHref("https://evil.example")).toBeNull();
+    expect(safeNotificationHref("//evil.example")).toBeNull();
+    expect(safeNotificationHref("/\\evil.example")).toBeNull();
+    expect(safeNotificationHref("/points\n")).toBeNull();
+    expect(safeNotificationHref(`/${"a".repeat(512)}`)).toBeNull();
+    expect(safeNotificationHref(null)).toBeNull();
+    expect(safeNotificationHref("")).toBeNull();
   });
 });

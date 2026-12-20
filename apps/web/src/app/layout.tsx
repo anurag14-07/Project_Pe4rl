@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { NotificationToast } from "@/components/NotificationToast";
 import { SiteHeader } from "@/components/SiteHeader";
 import { pageTitle, SITE_NAME, SITE_TAGLINE, siteUrl } from "@/lib/site";
 import "./globals.css";
@@ -37,6 +38,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
             </p>
           </div>
         </footer>
+        <NotificationToast />
       </body>
     </html>
   );

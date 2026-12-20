@@ -343,6 +343,34 @@ export function parseNotificationMutation(input: unknown): ParseNotificationMuta
   return { ok: true, data: parsed.data };
 }
 
+/** Lightweight in-app notification shape returned by the notifications API. */
+export interface NotificationView {
+  readonly id: string;
+  readonly kind: "points_awarded" | "decoration_unlocked";
+  readonly title: string;
+  readonly body: string;
+  readonly href: string | null;
+  readonly createdAt: string;
+}
+
+/**
+ * Only same-origin relative paths are rendered as notification links. Absolute
+ * URLs, protocol-relative paths, backslashes and control characters are
+ * rejected so stored hints can never become an open redirect.
+ */
+export function safeNotificationHref(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > 512) return null;
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return null;
+  if (trimmed.includes("\\")) return null;
+  return trimmed;
+}
+
 // ---------------------------------------------------------------------------
 // Activity heatmap (last 12 months, UTC, Monday-first columns)
 // ---------------------------------------------------------------------------
