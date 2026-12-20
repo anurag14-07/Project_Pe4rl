@@ -1237,6 +1237,67 @@ h3 {
   padding: 0;
 }
 
+.admin-discovery {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem 1.1rem;
+  margin: 1.25rem 0 1rem;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.admin-discovery-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem 1.25rem;
+}
+
+.admin-discovery-head h2 {
+  margin: 0 0 0.2rem;
+  font-size: 1.05rem;
+}
+
+.admin-discovery-head p {
+  margin: 0;
+}
+
+.admin-discovery-controls {
+  display: grid;
+  justify-items: end;
+  gap: 0.35rem;
+  max-width: 32rem;
+}
+
+.admin-discovery-controls .btn {
+  white-space: normal;
+}
+
+.admin-discovery-controls .admin-hint,
+.admin-discovery-feedback {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.admin-discovery-results {
+  margin-top: 0.25rem;
+}
+
+@media (max-width: 560px) {
+  .admin-discovery-controls {
+    justify-items: start;
+    max-width: none;
+  }
+
+  .admin-discovery-controls .admin-hint,
+  .admin-discovery-feedback {
+    text-align: left;
+  }
+}
+
 .admin-card {
   background: var(--surface);
   border: 1px solid var(--border);

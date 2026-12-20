@@ -78,6 +78,13 @@
       "when": 1797779199110,
       "tag": "0010_least_privilege_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797796981492,
+      "tag": "0011_repo_discovery_requests",
+      "breakpoints": true
     }
   ]
 }

@@ -944,6 +944,68 @@ describe("migrations", () => {
         },
       ]);
 
+      const discoveryPrivilege = await client.query<{
+        web_req_select: boolean;
+        web_req_insert: boolean;
+        web_req_update: boolean;
+        web_req_delete: boolean;
+        web_item_select: boolean;
+        web_item_insert: boolean;
+        web_item_update: boolean;
+        web_item_delete: boolean;
+        worker_req_select: boolean;
+        worker_req_insert: boolean;
+        worker_req_update: boolean;
+        worker_req_delete: boolean;
+        worker_item_select: boolean;
+        worker_item_insert: boolean;
+        worker_item_update: boolean;
+        worker_item_delete: boolean;
+      }>(
+        `SELECT
+           has_table_privilege('osquest_web', 'public.repo_discovery_requests', 'SELECT') AS web_req_select,
+           has_table_privilege('osquest_web', 'public.repo_discovery_requests', 'INSERT') AS web_req_insert,
+           has_table_privilege('osquest_web', 'public.repo_discovery_requests', 'UPDATE') AS web_req_update,
+           has_table_privilege('osquest_web', 'public.repo_discovery_requests', 'DELETE') AS web_req_delete,
+           has_table_privilege('osquest_web', 'public.repo_discovery_request_items', 'SELECT') AS web_item_select,
+           has_table_privilege('osquest_web', 'public.repo_discovery_request_items', 'INSERT') AS web_item_insert,
+           has_table_privilege('osquest_web', 'public.repo_discovery_request_items', 'UPDATE') AS web_item_update,
+           has_table_privilege('osquest_web', 'public.repo_discovery_request_items', 'DELETE') AS web_item_delete,
+           has_table_privilege('osquest_worker', 'public.repo_discovery_requests', 'SELECT') AS worker_req_select,
+           has_table_privilege('osquest_worker', 'public.repo_discovery_requests', 'INSERT') AS worker_req_insert,
+           has_table_privilege('osquest_worker', 'public.repo_discovery_requests', 'UPDATE') AS worker_req_update,
+           has_table_privilege('osquest_worker', 'public.repo_discovery_requests', 'DELETE') AS worker_req_delete,
+           has_table_privilege('osquest_worker', 'public.repo_discovery_request_items', 'SELECT') AS worker_item_select,
+           has_table_privilege('osquest_worker', 'public.repo_discovery_request_items', 'INSERT') AS worker_item_insert,
+           has_table_privilege('osquest_worker', 'public.repo_discovery_request_items', 'UPDATE') AS worker_item_update,
+           has_table_privilege('osquest_worker', 'public.repo_discovery_request_items', 'DELETE') AS worker_item_delete`,
+      );
+      expect(discoveryPrivilege.rows).toEqual([
+        {
+          web_req_select: true,
+          web_req_insert: true,
+          web_req_update: false,
+          web_req_delete: false,
+          web_item_select: true,
+          web_item_insert: false,
+          web_item_update: false,
+          web_item_delete: false,
+          worker_req_select: true,
+          worker_req_insert: false,
+          worker_req_update: true,
+          worker_req_delete: false,
+          worker_item_select: true,
+          worker_item_insert: true,
+          worker_item_update: false,
+          worker_item_delete: false,
+        },
+      ]);
+
+      const discoveryTrigger = await client.query(
+        `SELECT 1 FROM pg_trigger WHERE tgname = 'repo_discovery_requests_set_updated_at'`,
+      );
+      expect(discoveryTrigger.rows).toHaveLength(1);
+
       const matviewOwners = await client.query<{ matviewname: string; owner: string }>(
         `SELECT c.relname AS matviewname, pg_get_userbyid(c.relowner) AS owner
          FROM pg_class c
@@ -984,6 +1046,9 @@ describe("migrations", () => {
         await client.query(
           "INSERT INTO rate_limit_buckets (bucket_key, window_started_at, hit_count) VALUES ('role:test', now(), 1) ON CONFLICT (bucket_key) DO UPDATE SET hit_count = rate_limit_buckets.hit_count + 1",
         );
+        await client.query("INSERT INTO repo_discovery_requests (requested_by) VALUES ($1::uuid)", [
+          userId,
+        ]);
       } finally {
         await client.query("ROLLBACK");
       }
@@ -998,8 +1063,20 @@ describe("migrations", () => {
          ) VALUES (990011, 'I_role_denied', gen_random_uuid(), 1, 'denied', 'open', now(), now(), 600, 60)`,
       );
       await deniedAs("osquest_web", "DELETE FROM users WHERE id = $1::uuid", [userId]);
+      await deniedAs("osquest_web", "UPDATE repo_discovery_requests SET stats = '{}'::jsonb");
+      await deniedAs("osquest_web", "DELETE FROM repo_discovery_requests WHERE true");
+      await deniedAs(
+        "osquest_web",
+        "INSERT INTO repo_discovery_request_items (request_id, repo_id, position) VALUES (gen_random_uuid(), gen_random_uuid(), 1)",
+      );
 
       // Worker role: can append to the ledger and refresh matviews; cannot mutate the ledger.
+      const pendingRequest = await client.query<{ id: string }>(
+        "INSERT INTO repo_discovery_requests (requested_by) VALUES ($1::uuid) RETURNING id",
+        [userId],
+      );
+      const pendingRequestId = pendingRequest.rows[0]?.id;
+      if (pendingRequestId === undefined) throw new Error("Role test request fixture missing");
       await client.query("BEGIN");
       try {
         await client.query("SET LOCAL ROLE osquest_worker");
@@ -1011,6 +1088,10 @@ describe("migrations", () => {
         await client.query("UPDATE users SET claims_checked_at = now() WHERE id = $1::uuid", [
           userId,
         ]);
+        await client.query(
+          "UPDATE repo_discovery_requests SET status = 'running', started_at = now() WHERE id = $1::uuid",
+          [pendingRequestId],
+        );
       } finally {
         await client.query("ROLLBACK");
       }
@@ -1020,6 +1101,17 @@ describe("migrations", () => {
         "osquest_worker",
         "INSERT INTO users (github_id, login) VALUES (990002, 'worker-denied')",
       );
+      await deniedAs(
+        "osquest_worker",
+        "INSERT INTO repo_discovery_requests (requested_by) VALUES ($1::uuid)",
+        [userId],
+      );
+      await deniedAs("osquest_worker", "DELETE FROM repo_discovery_requests WHERE true");
+      await deniedAs(
+        "osquest_worker",
+        "UPDATE repo_discovery_request_items SET position = position WHERE true",
+      );
+      await deniedAs("osquest_worker", "DELETE FROM repo_discovery_request_items WHERE true");
 
       await client.query("SET ROLE osquest_worker");
       try {

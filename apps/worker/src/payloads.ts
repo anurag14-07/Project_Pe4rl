@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const JOB_NAMES = [
   "discover-repos",
+  "process-discovery-requests",
   "sync-repo",
   "sync-issues",
   "schedule-sync",
@@ -35,6 +36,13 @@ export const discoverReposPayloadSchema = z
   })
   .strict();
 export type DiscoverReposPayload = z.infer<typeof discoverReposPayloadSchema>;
+
+export const processDiscoveryRequestsPayloadSchema = z
+  .object({
+    limit: z.number().int().min(1).max(10).optional(),
+  })
+  .strict();
+export type ProcessDiscoveryRequestsPayload = z.infer<typeof processDiscoveryRequestsPayloadSchema>;
 
 export const repoJobPayloadSchema = z.object({ repoId: uuidSchema }).strict();
 export type RepoJobPayload = z.infer<typeof repoJobPayloadSchema>;
@@ -123,6 +131,7 @@ export type EvaluateDecorationsPayload = z.infer<typeof evaluateDecorationsPaylo
 
 export const jobPayloadSchemas = {
   "discover-repos": discoverReposPayloadSchema,
+  "process-discovery-requests": processDiscoveryRequestsPayloadSchema,
   "sync-repo": repoJobPayloadSchema,
   "sync-issues": syncIssuesPayloadSchema,
   "schedule-sync": scheduleSyncPayloadSchema,

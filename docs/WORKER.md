@@ -12,6 +12,7 @@ schemas, and retry policy live in `apps/worker/src/schedule.ts` and
 | Queue | Schedule (UTC) | Payload | Concurrency | Notes |
 | --- | --- | --- | --- | --- |
 | `discover-repos` | Mon 03:00 + manual | `{queries?, maxPagesPerQuery?, perPage?}` | 1 | Search gates (license present, public, not archived/fork/empty, pushed within 12 months, ≥3 open issues) set `quality_gate_status` to `pass`/`fail` for review. **Every** discovered candidate is recorded as `pending` + `hidden` with `discovery_evidence` (`{source:"search", query, page, perPage, foundAt}`), including gate failures; existing review/approval metadata is preserved, evidence/gates update only while pending, and dismissed/removed rows are never resurrected. |
+| `process-discovery-requests` | every minute (`* * * * *`) + manual | `{limit?: 1..10}` | 1 | Admin-triggered discovery requests from `/admin` (web only queues/reads rows; never calls GitHub). Marks `running` requests older than 30 minutes `failed` (`staleTimedOut`), claims oldest `queued` request with `FOR UPDATE SKIP LOCKED`, searches the shared `DEFAULT_DISCOVER_QUERIES` (2 pages × 100 via `iterateSearchCandidates`), keeps only `passesQualityGates` candidates with an unknown GitHub ID, and atomically stores up to `result_limit` (≤50) brand-new repos as `pending` + `hidden` with search evidence, `quality_gate_status='pass'`, immutable item rows and stats `{queries, candidatesFound, rejected, skippedExisting, selected, stored}`. GitHub rate limits requeue the request then bubble for job deferral; shutdown aborts requeue; other errors fail only that request with a scrubbed message in `stats.errors` and continue. Stats: `claimed`, `completed`, `failed`, `requeued`, `staleTimedOut`, `errors`. |
 | `sync-repo` | manual + `schedule-sync` | `{repoId}` | 5 | Runs only for `approved` + `listed` repos; `removed` is skipped with `skippedRemoved`, other states with `skippedNotEligible`. Facts (ETag), contributors, CODEOWNERS/MAINTAINERS, README summary if empty. Rename by GitHub ID; archived listed → `hidden` + audit (keeps `approved` review state and does not enqueue `sync-issues`); deleted → `removed` only after 2 consecutive `not_found` audits. Enqueues `sync-issues` (when still listed) + `revalidate-web`. |
 | `sync-issues` | enqueued by `sync-repo` | `{repoId, maxPages?, pageSize?}` | 5 | Runs only for `approved` + `listed` repos (`skippedRemoved`/`skippedNotEligible` otherwise). Full paginated fetch (GraphQL, cap 25×50). Only after a **complete** fetch: upsert + close absent. Stores `mentioned_files_count` counted before truncation and applies `classifyIssue` on the 500–2500 step-10 scale (title, excerpt, labels, mention count). Manual/calibrated/AI ratings and their `rating_state` are preserved on refresh; new rows start `pending` when the worker AI rater is configured and `rated` when AI is disabled; refreshed heuristic/label rows reset to `rated` with AI disabled or keep their existing state with AI enabled. Page-cap/failure → stats `truncated: true`, no writes. Enqueues `rate-ai` once per approved+listed repo with `singletonKey: rate-ai:{repoId}`. |
 | `rate-ai` | enqueued by `sync-issues` + manual | `{repoId?, limit?, dryRun?}` | 1 | AI issue rating (`issue-rating-v2`) for approved+listed repos only; manual and calibrated rows pinned; current AI rows skipped before any provider call. A successful rating stores `rating_state = 'rated'`, except confidence strictly below `AI_RATING_MANUAL_REVIEW_CONFIDENCE` (0.35) stores `manual_review`. Every attempt counts against the DB-backed UTC-day budget `ai_daily_usage` (`AI_DAILY_CALL_BUDGET`, default 500). Only network, timeout, HTTP 429 and HTTP 5xx failures retry (up to 3 attempts total, 500/1000 ms backoff); other 4xx responses and invalid output fail after one attempt. Three consecutive configuration-class failures of the same category (`http_400`, `http_401`, `http_403` or `http_404`) open a circuit breaker and stop the batch with `stats.circuitBreakerCategory`; failures and budget exhaustion fall back to label/heuristic, clear AI metadata, set `rating_state = 'rating_failed'`, and leave the issue for a later run. `stats.errors[].kind` stores categories `budget`, `invalid_json`, `http_NNN`, `network`, `timeout`; a budget-blocked retry preserves the earlier category. Budget exhaustion stops the batch, and per-issue failures never fail the batch. Enqueues `revalidate-web` with `home`, `issues`, `repo-page` + affected `repo:{id}` tags in chunks of ≤20. |
@@ -87,6 +88,15 @@ stops gracefully (30s), then the health server, boss, and DB pool close.
   eligible. Approval therefore survives pg-boss/worker restarts, and dismissals
   leave no permanently pending outbox row. Dismissed repos are never resurrected
   by `discover-repos`, `sync-repo` or `worker:add-repo`.
+- **Admin discovery requests (Find repos):** web `POST /api/admin/discovery` only
+  creates or reuses one durable `repo_discovery_requests` row (partial unique index
+  `repo_discovery_requests_single_active_idx` allows at most one `queued`/`running`
+  request) and `GET` reads the latest request/items; it never calls GitHub. The worker
+  claims requests with `FOR UPDATE SKIP LOCKED`, expires abandoned `running` rows after
+  30 minutes, and stores candidates plus immutable item rows in one transaction with
+  `ON CONFLICT DO NOTHING` on repository identities, so reruns/retries never touch
+  existing, approved, dismissed or removed repos or duplicate results. Rate limits
+  requeue the request before bubbling; per-request failures are isolated.
 - **Poison isolation:** sync jobs are per-repo; batch jobs catch per item and
   record `stats.errors`, continuing with the rest.
 - **Submission checks and email outbox (Part 08):** web `POST /api/submissions`
@@ -181,7 +191,9 @@ Per repo, steady state (summary already curated, CODEOWNERS found on 2nd try ave
 - GraphQL issue pages cost roughly 1–2 points each → ~500–1,000 points per full
   refresh against the separate 5,000 points/hour/user budget.
 - Discovery (weekly) is separate: 6 queries × 2 pages = 12 search calls/week,
-  paced by the client's 30 requests/minute/token search limiter.
+  paced by the client's 30 requests/minute/token search limiter. Admin-triggered
+  `process-discovery-requests` runs use the same 6 × 2 query/page search budget per
+  request; only one request can be active at a time.
 
 ## Operations caveats
 
@@ -199,9 +211,11 @@ Per repo, steady state (summary already curated, CODEOWNERS found on 2nd try ave
 - **Revalidate contract:** `POST /api/revalidate` with
   `Authorization: Bearer REVALIDATE_SECRET` and JSON `{ "tags": ["repo:{repoId}", "home"] }`,
   implemented by `apps/web`; failures stay isolated in the `revalidate-web` job.
-- **Review flow and outbox:** candidates discovered by `discover-repos` stay
-  pending+hidden until an admin approves them in `/admin` (or an operator uses
-  `worker:add-repo` or overrides with a reason). Approval queues the durable
+- **Review flow and outbox:** candidates discovered by `discover-repos` or the admin
+  **Find repos** queue stay pending+hidden until an admin approves them in `/admin`
+  (or an operator uses `worker:add-repo` or overrides with a reason). The `/admin`
+  section loads the latest request/candidates server-side and polls
+  `/api/admin/discovery` while work is active; approval queues the durable
   outbox row drained by the next `schedule-sync` run; `worker:add-repo` runs
   `sync-repo` immediately after promoting/inserting. Archived listed repos move to
   `hidden` but keep `approved` review state; manual re-listing is required.
@@ -257,4 +271,12 @@ backoff, marks sent once, and leaves rows queued without `RESEND_API_KEY`. Part 
 coverage (`src/jobs/evaluate-decorations.integration.test.ts`): single-user and
 nightly-batch evaluation, catalog sync, badge notifications and optional emails only for
 newly inserted rows, rerun idempotency, reversals never revoking permanent decorations,
-missing-user handling, unknown-key isolation and payload bounds.
+missing-user handling, unknown-key isolation and payload bounds. Admin discovery
+coverage (`src/jobs/discovery-requests.integration.test.ts`): queued request claim and
+completion stores only passing, unknown candidates up to `result_limit` with evidence
+and items, requeues on rate limits and shutdown aborts, fails only the failing request
+with scrubbed error/stats, expires stale `running` requests, and reruns are idempotent;
+DB `discovery.integration.test.ts` covers single-active/reuse, claim locking, status
+transitions, constraints and grants, and migration `0011` applies on empty and previous
+schemas. `apps/web` tests cover the discovery HTTP boundary/route, pagination-free latest
+read, pure client parsers/messages/markup states, and the admin page's discovery section.

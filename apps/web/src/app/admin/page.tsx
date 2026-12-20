@@ -1,4 +1,5 @@
 import {
+  getLatestDiscoveryRequest,
   InvalidCursorError,
   listRepoReviewAudit,
   listReviewQueue,
@@ -11,10 +12,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { z } from "zod";
+import { AdminFindRepos } from "@/components/AdminFindRepos";
 import { AdminNav } from "@/components/AdminNav";
 import { AdminReviewActions } from "@/components/AdminReviewActions";
 import { Pagination } from "@/components/Pagination";
 import { getAdminActor } from "@/lib/admin-auth";
+import { toAdminDiscoveryRequestSummary } from "@/lib/admin-discovery";
 import { getDb } from "@/lib/db";
 import type { SearchParamsInput } from "@/lib/filters";
 import { formatNumber } from "@/lib/format";
@@ -331,9 +334,11 @@ export default async function AdminPage({
   }
 
   const params = parseAdminParams(await searchParams);
-  const [queue, audit] = await Promise.all([
+  const db = getDb();
+  const [queue, audit, discovery] = await Promise.all([
     loadQueue(params.state, params.cursor),
-    listRepoReviewAudit(getDb(), { limit: AUDIT_LIMIT }),
+    listRepoReviewAudit(db, { limit: AUDIT_LIMIT }),
+    getLatestDiscoveryRequest(db),
   ]);
 
   return (
@@ -357,6 +362,36 @@ export default async function AdminPage({
         Approve candidates to list and ingest them, dismiss submissions with a reason, or defer for
         a later review. Every decision is recorded in the audit trail.
       </p>
+
+      <section className="admin-discovery" aria-labelledby="admin-discovery-heading">
+        <div className="admin-discovery-head">
+          <div>
+            <h2 id="admin-discovery-heading">Find repos</h2>
+            <p className="admin-hint">
+              Ask the worker to search GitHub with the standard good-first-issue queries and quality
+              gates. Up to 50 new candidates appear below for review.
+            </p>
+          </div>
+          <AdminFindRepos
+            initialRequest={
+              discovery === null ? null : toAdminDiscoveryRequestSummary(discovery.request)
+            }
+          />
+        </div>
+        {discovery !== null && discovery.items.length > 0 ? (
+          <ul className="admin-list admin-discovery-results" aria-label="Discovered repositories">
+            {discovery.items.map((item) => (
+              <li key={item.repo.id}>
+                <ReviewCard repo={item.repo} />
+              </li>
+            ))}
+          </ul>
+        ) : discovery !== null && discovery.request.status === "completed" ? (
+          <p className="admin-hint">
+            No new repositories passed the quality gates and existing checks.
+          </p>
+        ) : null}
+      </section>
 
       <nav className="admin-tabs" aria-label="Review state">
         {TABS.map((tab) => (

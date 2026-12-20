@@ -13,6 +13,12 @@ export const repoReviewStateEnum = pgEnum("repo_review_state", [
   "dismissed",
 ]);
 export const qualityGateStatusEnum = pgEnum("quality_gate_status", ["pass", "fail", "unknown"]);
+export const discoveryRequestStatusEnum = pgEnum("discovery_request_status", [
+  "queued",
+  "running",
+  "completed",
+  "failed",
+]);
 export const issueRatingStateEnum = pgEnum("issue_rating_state", [
   "pending",
   "rated",

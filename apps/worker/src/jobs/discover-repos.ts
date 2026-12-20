@@ -23,21 +23,27 @@ export function passesQualityGates(facts: RepoFacts, now: Date): boolean {
   return now.getTime() - facts.pushedAt.getTime() <= twelveMonthsMs;
 }
 
-export async function discoverReposHandler(
-  ctx: JobContext,
-  payload: DiscoverReposPayload,
-): Promise<void> {
-  const queries = payload.queries ?? [...DEFAULT_DISCOVER_QUERIES];
-  const maxPages = payload.maxPagesPerQuery ?? 2;
-  const perPage = payload.perPage ?? 100;
-  const now = ctx.now();
-  const deduped = new Map<
-    string,
-    { readonly facts: RepoFacts; readonly evidence: Record<string, unknown> }
-  >();
+export interface SearchCandidate {
+  readonly facts: RepoFacts;
+  readonly evidence: Record<string, unknown>;
+}
 
+/**
+ * Shared GitHub search walker used by the scheduled discovery sweep and the
+ * admin-triggered discovery request job. Yields each unique repository once
+ * (deduped by GitHub ID across queries/pages) with its search evidence. The
+ * caller may stop early and no further GitHub calls are made.
+ */
+export async function* iterateSearchCandidates(
+  ctx: JobContext,
+  queries: readonly string[],
+  maxPages: number,
+  perPage: number,
+  now: Date,
+): AsyncGenerator<SearchCandidate> {
+  const seen = new Set<string>();
   for (const query of queries) {
-    if (ctx.signal.aborted) break;
+    if (ctx.signal.aborted) return;
     for (let page = 1; page <= maxPages; page += 1) {
       let result: SearchRepositoriesResult;
       try {
@@ -55,29 +61,43 @@ export async function discoverReposHandler(
       }
       for (const item of result.items) {
         const key = item.githubId.toString();
-        if (!deduped.has(key)) {
-          deduped.set(key, {
-            facts: item,
-            evidence: {
-              source: "search",
-              query,
-              page,
-              perPage,
-              foundAt: now.toISOString(),
-            },
-          });
-        }
+        if (seen.has(key)) continue;
+        seen.add(key);
+        yield {
+          facts: item,
+          evidence: {
+            source: "search",
+            query,
+            page,
+            perPage,
+            foundAt: now.toISOString(),
+          },
+        };
       }
       if (result.items.length < perPage) {
         break;
       }
     }
   }
+}
 
-  ctx.stats.candidatesFound = deduped.size;
+export async function discoverReposHandler(
+  ctx: JobContext,
+  payload: DiscoverReposPayload,
+): Promise<void> {
+  const queries = payload.queries ?? [...DEFAULT_DISCOVER_QUERIES];
+  const maxPages = payload.maxPagesPerQuery ?? 2;
+  const perPage = payload.perPage ?? 100;
+  const now = ctx.now();
+  const deduped: SearchCandidate[] = [];
+  for await (const candidate of iterateSearchCandidates(ctx, queries, maxPages, perPage, now)) {
+    deduped.push(candidate);
+  }
+
+  ctx.stats.candidatesFound = deduped.length;
   let rejected = 0;
   let insertedCount = 0;
-  for (const { facts, evidence } of deduped.values()) {
+  for (const { facts, evidence } of deduped) {
     if (ctx.signal.aborted) break;
     const passes = passesQualityGates(facts, now);
     if (!passes) {

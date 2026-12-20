@@ -153,6 +153,14 @@ export async function getRepoByFullName(
   );
 }
 
+/** All stored GitHub repository IDs as decimal strings (matches `RepoRow.githubId`). */
+export async function listRepoGithubIds(querier: Querier): Promise<Set<string>> {
+  const result = await querier.query<{ github_id: string }>(
+    "SELECT github_id::text AS github_id FROM repos",
+  );
+  return new Set(result.rows.map((row) => row.github_id));
+}
+
 export interface UpsertRepoOptions {
   /** Status used only for a brand-new row. Existing rows keep their status except approved promotion. */
   readonly insertStatus: RepoStatus;

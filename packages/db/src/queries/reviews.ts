@@ -65,7 +65,7 @@ export interface RepoReviewRecord {
   readonly updatedAt: Date;
 }
 
-function toRepoReviewRecord(row: typeof repos.$inferSelect): RepoReviewRecord {
+export function toRepoReviewRecord(row: typeof repos.$inferSelect): RepoReviewRecord {
   return {
     id: row.id,
     githubId: row.githubId.toString(),

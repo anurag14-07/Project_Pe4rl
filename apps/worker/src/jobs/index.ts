@@ -5,6 +5,7 @@ import { detectReversalsHandler } from "./detect-reversals";
 import { discoverReposHandler } from "./discover-repos";
 import { evaluateDecorationsHandler } from "./evaluate-decorations";
 import { expireClaimsHandler } from "./expire-claims";
+import { processDiscoveryRequestsHandler } from "./process-discovery-requests";
 import { rateAiHandler } from "./rate-ai";
 import { recomputeTrendingHandler } from "./recompute-trending";
 import { refreshLeaderboardsHandler } from "./refresh-leaderboards";
@@ -19,6 +20,8 @@ import { verifyClaimsHandler } from "./verify-claims";
 
 export const JOB_HANDLERS: Readonly<Record<JobName, JobHandler>> = Object.freeze({
   "discover-repos": discoverReposHandler as JobHandler<"discover-repos">,
+  "process-discovery-requests":
+    processDiscoveryRequestsHandler as JobHandler<"process-discovery-requests">,
   "sync-repo": syncRepoHandler as JobHandler<"sync-repo">,
   "sync-issues": syncIssuesHandler as JobHandler<"sync-issues">,
   "schedule-sync": scheduleSyncHandler as JobHandler<"schedule-sync">,

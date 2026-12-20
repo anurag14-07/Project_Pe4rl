@@ -626,6 +626,26 @@ Materialized views (not shown as entities; derived read models over `point_event
   twice; both foreign keys cascade on delete; index on `decoration_id` supports reverse
   lookups.
 
+### Discovery request queue (migration 0011)
+
+- Enum `discovery_request_status` (`queued | running | completed | failed`).
+- `repo_discovery_requests` (`id`, `requested_by` FK `users` restrict, `status`, `requested_at`,
+  `result_limit` default 50 CHECK 1..50, `stats` jsonb object default `{}`, nullable
+  `started_at`/`finished_at`, nullable non-empty `error_message`, timestamps, `updated_at`
+  trigger) stores admin-triggered **Find repos** work. A lifecycle CHECK requires:
+  `queued` (no timestamps/error), `running` (`started_at`, no finish/error), `completed`
+  (both timestamps, no error), `failed` (both timestamps and error). Partial unique
+  `repo_discovery_requests_single_active_idx` allows at most one active
+  (`queued`/`running`) request; `repo_discovery_requests_queued_idx` serves oldest-first
+  claims and `repo_discovery_requests_latest_idx` serves the latest lookup.
+- `repo_discovery_request_items` (`request_id` FK requests cascade, `repo_id` FK repos
+  cascade, `position` CHECK ≥1, `created_at`) links a request to candidate repos with
+  PK `(request_id, repo_id)` and unique `(request_id, position)`. Items are immutable
+  result references; candidate repo rows are brand-new `pending` + `hidden` records.
+- Grants from migration 0010 roles: `osquest_web` has `SELECT, INSERT` on
+  `repo_discovery_requests` and `SELECT` on `repo_discovery_request_items`;
+  `osquest_worker` has `SELECT, UPDATE` on requests and `SELECT, INSERT` on items.
+
 ### System tables
 
 - `job_runs`: index `(name, started_at DESC NULLS LAST)` for latest run per job; checks
@@ -683,6 +703,10 @@ Materialized views (not shown as entities; derived read models over `point_event
 | `accounts_user_id_idx`, `sessions_user_id_idx` | btree `(user_id)` | Auth.js lookups/cleanup by user. |
 | `job_runs_name_started_at_idx` | `(name, started_at DESC NULLS LAST)` | Latest job run per job name. |
 | `audit_log_created_at_idx` | `(created_at DESC NULLS LAST)` | Recent audit pages. |
+| `repo_discovery_requests_single_active_idx` | partial unique `((status IN ('queued','running'))) WHERE status IN ('queued','running')` | At most one active discovery request; `createOrGetDiscoveryRequest` `ON CONFLICT DO NOTHING` reuses the active row. |
+| `repo_discovery_requests_queued_idx` | partial `(requested_at, id) WHERE status='queued'` | `claimDiscoveryRequest` oldest-first claim with `FOR UPDATE SKIP LOCKED`. |
+| `repo_discovery_requests_latest_idx` | `(created_at DESC NULLS LAST, id DESC NULLS LAST)` | `getLatestDiscoveryRequest` newest-first lookup for `/admin` and the status API. |
+| `repo_discovery_request_items_pkey`, `repo_discovery_request_items_position_key` | PK `(request_id, repo_id)`; unique `(request_id, position)` | Per-request candidate listing ordered by `position`; immutable item insertion. |
 
 Keyset pagination: cursor payloads embed the last row's sort key. Catalog cursors are
 `(trending_score, id)`, issue cursors `(github_updated_at, id)` or `(rating, id)` for
@@ -840,5 +864,9 @@ leaderboard queries read the materialized views with their unique indexes.
   a guard refusing a missing URL or one that resolves to the same host/port/database as
   `DATABASE_URL` (Neon `-pooler` and direct hosts are treated as equal). Both
   `pnpm db:seed --test` and `pnpm db:explain` resolve their connection only through
-  `resolveTestDatabaseUrl()` before creating a client or running any statement. See
-  `docs/ENV.md`.
+  `resolveTestDatabaseUrl()` before creating a client or running any statement. Admin
+  discovery coverage (`discovery.integration.test.ts`): migration `0011` table/enum/
+  trigger/grants and lifecycle/position constraints, single-active reuse including
+  concurrent insert races, oldest-first `FOR UPDATE SKIP LOCKED` claims, completion
+  storing only brand-new candidates up to `result_limit` with items/stats,
+  failure/requeue/stale-expiry transitions and rerun idempotency. See `docs/ENV.md`.

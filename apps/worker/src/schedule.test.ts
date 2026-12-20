@@ -67,4 +67,23 @@ describe("Part 07 job schedules", () => {
       /Invalid payload/,
     );
   });
+
+  it("registers admin discovery request processing every minute and validates its payload", () => {
+    const config = JOB_SCHEDULES["process-discovery-requests"];
+    expect(config.cron).toBe("* * * * *");
+    expect(config.localConcurrency).toBe(1);
+    expect(config.queue.expireInSeconds).toBe(1800);
+    expect(config.queue.retryDelay).toBe(10);
+    expect(parseJobPayload("process-discovery-requests", {})).toEqual({});
+    expect(parseJobPayload("process-discovery-requests", { limit: 10 })).toEqual({ limit: 10 });
+    expect(() => parseJobPayload("process-discovery-requests", { limit: 0 })).toThrow(
+      /Invalid payload/,
+    );
+    expect(() => parseJobPayload("process-discovery-requests", { limit: 11 })).toThrow(
+      /Invalid payload/,
+    );
+    expect(() => parseJobPayload("process-discovery-requests", { extra: true })).toThrow(
+      /Invalid payload/,
+    );
+  });
 });

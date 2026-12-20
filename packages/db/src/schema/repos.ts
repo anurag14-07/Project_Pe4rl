@@ -16,6 +16,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import {
+  discoveryRequestStatusEnum,
   maintainerSourceEnum,
   qualityGateStatusEnum,
   repoReviewStateEnum,
@@ -185,6 +186,80 @@ export const repoMaintainers = pgTable(
       columns: [table.repoId, table.githubLogin, table.source],
     }),
     check("repo_maintainers_rank_check", sql`${table.rank} >= 0`),
+  ],
+);
+
+/**
+ * Admin-triggered repository discovery requests. Web inserts a durable
+ * `queued` row (at most one queued/running request may exist); the worker
+ * claims it, searches GitHub with the existing quality rules and records up to
+ * `result_limit` passing candidates in `repo_discovery_request_items`.
+ */
+export const repoDiscoveryRequests = pgTable(
+  "repo_discovery_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requestedBy: uuid("requested_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    status: discoveryRequestStatusEnum("status").notNull().default("queued"),
+    requestedAt: timestamptz("requested_at"),
+    startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }),
+    finishedAt: timestamp("finished_at", { withTimezone: true, mode: "date" }),
+    resultLimit: integer("result_limit").notNull().default(50),
+    stats: jsonb("stats").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    errorMessage: text("error_message"),
+    createdAt: timestamptz("created_at"),
+    updatedAt: timestamptz("updated_at"),
+  },
+  (table) => [
+    uniqueIndex("repo_discovery_requests_single_active_idx")
+      .on(sql`((${table.status} IN ('queued', 'running')))`)
+      .where(sql`${table.status} IN ('queued', 'running')`),
+    index("repo_discovery_requests_queued_idx")
+      .on(table.requestedAt, table.id)
+      .where(sql`${table.status} = 'queued'`),
+    index("repo_discovery_requests_latest_idx").on(table.createdAt.desc(), table.id.desc()),
+    check(
+      "repo_discovery_requests_result_limit_check",
+      sql`${table.resultLimit} >= 1 AND ${table.resultLimit} <= 50`,
+    ),
+    check("repo_discovery_requests_stats_check", sql`jsonb_typeof(${table.stats}) = 'object'`),
+    check(
+      "repo_discovery_requests_error_message_check",
+      sql`${table.errorMessage} IS NULL OR length(btrim(${table.errorMessage})) > 0`,
+    ),
+    check(
+      "repo_discovery_requests_status_state_check",
+      sql`(
+        (${table.status} = 'queued' AND ${table.startedAt} IS NULL AND ${table.finishedAt} IS NULL AND ${table.errorMessage} IS NULL) OR
+        (${table.status} = 'running' AND ${table.startedAt} IS NOT NULL AND ${table.finishedAt} IS NULL AND ${table.errorMessage} IS NULL) OR
+        (${table.status} = 'completed' AND ${table.startedAt} IS NOT NULL AND ${table.finishedAt} IS NOT NULL AND ${table.errorMessage} IS NULL) OR
+        (${table.status} = 'failed' AND ${table.startedAt} IS NOT NULL AND ${table.finishedAt} IS NOT NULL AND ${table.errorMessage} IS NOT NULL)
+      )`,
+    ),
+  ],
+);
+
+export const repoDiscoveryRequestItems = pgTable(
+  "repo_discovery_request_items",
+  {
+    requestId: uuid("request_id")
+      .notNull()
+      .references(() => repoDiscoveryRequests.id, { onDelete: "cascade" }),
+    repoId: uuid("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    createdAt: timestamptz("created_at"),
+  },
+  (table) => [
+    primaryKey({
+      name: "repo_discovery_request_items_pkey",
+      columns: [table.requestId, table.repoId],
+    }),
+    uniqueIndex("repo_discovery_request_items_position_key").on(table.requestId, table.position),
+    check("repo_discovery_request_items_position_check", sql`${table.position} >= 1`),
   ],
 );
 

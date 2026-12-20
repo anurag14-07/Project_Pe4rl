@@ -6,6 +6,8 @@ import {
   claims,
   issues,
   pointEvents,
+  repoDiscoveryRequestItems,
+  repoDiscoveryRequests,
   repoIngestionQueue,
   repos,
   submissions,
@@ -688,5 +690,180 @@ describe("submissions partial unique index", () => {
       }),
       "23514",
     );
+  });
+});
+
+describe("repo discovery requests constraints", () => {
+  async function createRequest(overrides: Partial<typeof repoDiscoveryRequests.$inferInsert> = {}) {
+    const admin = await createUser(handle, { role: "admin" });
+    const [row] = await handle.db
+      .insert(repoDiscoveryRequests)
+      .values({ requestedBy: admin.id, ...overrides })
+      .returning();
+    if (row === undefined) throw new Error("request insert returned no row");
+    return row;
+  }
+
+  it("enforces state/status consistency, bounded limits, object stats and non-blank errors", async () => {
+    const admin = await createUser(handle, { role: "admin" });
+    const base = { requestedBy: admin.id };
+    const now = new Date();
+
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequests).values({
+        ...base,
+        status: "running",
+        startedAt: null,
+      }),
+      "23514",
+    );
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequests).values({
+        ...base,
+        status: "completed",
+        startedAt: now,
+        finishedAt: null,
+      }),
+      "23514",
+    );
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequests).values({
+        ...base,
+        status: "failed",
+        startedAt: now,
+        finishedAt: now,
+        errorMessage: null,
+      }),
+      "23514",
+    );
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequests).values({ ...base, resultLimit: 0 }),
+      "23514",
+    );
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequests).values({ ...base, resultLimit: 51 }),
+      "23514",
+    );
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequests).values({
+        ...base,
+        stats: [] as unknown as Record<string, unknown>,
+      }),
+      "23514",
+    );
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequests).values({ ...base, errorMessage: "   " }),
+      "23514",
+    );
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequests).values({
+        ...base,
+        status: "failed",
+        startedAt: now,
+        finishedAt: now,
+        errorMessage: "   ",
+      }),
+      "23514",
+    );
+  });
+
+  it("allows at most one queued or running request and releases the slot when finished", async () => {
+    const first = await createRequest();
+
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequests).values({ requestedBy: first.requestedBy }),
+      "23505",
+    );
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequests).values({
+        requestedBy: first.requestedBy,
+        status: "running",
+        startedAt: new Date(),
+      }),
+      "23505",
+    );
+
+    const now = new Date();
+    await handle.db
+      .update(repoDiscoveryRequests)
+      .set({
+        status: "completed",
+        startedAt: now,
+        finishedAt: now,
+      })
+      .where(eq(repoDiscoveryRequests.id, first.id));
+    const second = await createRequest({ requestedBy: first.requestedBy });
+    expect(second.status).toBe("queued");
+
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequests).values({ requestedBy: first.requestedBy }),
+      "23505",
+    );
+  });
+
+  it("maintains updated_at on update via trigger", async () => {
+    const request = await createRequest({ updatedAt: new Date("2020-01-01T00:00:00Z") });
+    const [updated] = await handle.db
+      .update(repoDiscoveryRequests)
+      .set({ stats: { touched: true } })
+      .where(eq(repoDiscoveryRequests.id, request.id))
+      .returning();
+    expect(updated?.updatedAt.getTime()).toBeGreaterThan(request.updatedAt.getTime());
+    expect(updated?.updatedAt.getTime()).toBeGreaterThan(new Date("2020-01-02").getTime());
+  });
+
+  it("enforces item positions, uniqueness, foreign keys and cascade deletes", async () => {
+    const request = await createRequest();
+    const repoA = await createRepo(handle);
+    const repoB = await createRepo(handle);
+
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequestItems).values({
+        requestId: request.id,
+        repoId: repoA.id,
+        position: 0,
+      }),
+      "23514",
+    );
+
+    await handle.db.insert(repoDiscoveryRequestItems).values({
+      requestId: request.id,
+      repoId: repoA.id,
+      position: 1,
+    });
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequestItems).values({
+        requestId: request.id,
+        repoId: repoB.id,
+        position: 1,
+      }),
+      "23505",
+    );
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequestItems).values({
+        requestId: request.id,
+        repoId: repoA.id,
+        position: 2,
+      }),
+      "23505",
+    );
+    await expectDbError(
+      handle.db.insert(repoDiscoveryRequestItems).values({
+        requestId: request.id,
+        repoId: "00000000-0000-4000-8000-000000000000",
+        position: 2,
+      }),
+      "23503",
+    );
+
+    await handle.db.insert(repoDiscoveryRequestItems).values({
+      requestId: request.id,
+      repoId: repoB.id,
+      position: 2,
+    });
+    await handle.db.delete(repos).where(eq(repos.id, repoB.id));
+    expect(await handle.db.select().from(repoDiscoveryRequestItems)).toHaveLength(1);
+    await handle.db.delete(repoDiscoveryRequests).where(eq(repoDiscoveryRequests.id, request.id));
+    expect(await handle.db.select().from(repoDiscoveryRequestItems)).toEqual([]);
   });
 });

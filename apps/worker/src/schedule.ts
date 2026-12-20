@@ -37,6 +37,13 @@ const BASE_QUEUE: JobScheduleConfig["queue"] = {
 
 export const JOB_SCHEDULES: Readonly<Record<JobName, JobScheduleConfig>> = Object.freeze({
   "discover-repos": { cron: "0 3 * * 1", localConcurrency: 1, queue: BASE_QUEUE },
+  // Admin-triggered discovery requests from the web UI; picks up queued rows
+  // every minute and searches GitHub with the same queries/quality gates.
+  "process-discovery-requests": {
+    cron: "* * * * *",
+    localConcurrency: 1,
+    queue: { ...BASE_QUEUE, expireInSeconds: 1800, retryDelay: 10 },
+  },
   "sync-repo": {
     localConcurrency: 5,
     queue: { ...BASE_QUEUE, expireInSeconds: 1800 },

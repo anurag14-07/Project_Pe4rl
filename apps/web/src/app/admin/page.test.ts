@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   getDb: vi.fn(() => ({})),
   listReviewQueue: vi.fn(),
   listRepoReviewAudit: vi.fn(),
+  getLatestDiscoveryRequest: vi.fn(),
+  createOrGetDiscoveryRequest: vi.fn(),
   signInWithGitHub: vi.fn(async () => undefined),
   signOutOfOsQuest: vi.fn(async () => undefined),
 }));
@@ -17,6 +19,8 @@ vi.mock("@osquest/db", () => ({
   InvalidCursorError: class InvalidCursorError extends Error {},
   listReviewQueue: mocks.listReviewQueue,
   listRepoReviewAudit: mocks.listRepoReviewAudit,
+  getLatestDiscoveryRequest: mocks.getLatestDiscoveryRequest,
+  createOrGetDiscoveryRequest: mocks.createOrGetDiscoveryRequest,
 }));
 vi.mock("./actions", () => ({
   signInWithGitHub: mocks.signInWithGitHub,
@@ -25,6 +29,14 @@ vi.mock("./actions", () => ({
 vi.mock("@/components/AdminReviewActions", () => ({
   AdminReviewActions: ({ repoName }: { repoName: string }) =>
     createElement("div", { "data-testid": "review-actions" }, `Actions for ${repoName}`),
+}));
+vi.mock("@/components/AdminFindRepos", () => ({
+  AdminFindRepos: ({ initialRequest }: { initialRequest: { status: string } | null }) =>
+    createElement(
+      "div",
+      { "data-testid": "find-repos", "data-status": initialRequest?.status ?? "none" },
+      "Find repos controls",
+    ),
 }));
 vi.mock("next/link", () => ({
   default: (props: { href: string; children?: ReactNode; [key: string]: unknown }) => {
@@ -105,8 +117,9 @@ function auditEntry(overrides: Partial<RepoReviewAuditEntry> = {}): RepoReviewAu
 }
 
 beforeEach(() => {
-  for (const mock of Object.values(mocks)) mock.mockClear();
+  for (const mock of Object.values(mocks)) mock.mockReset();
   mocks.getDb.mockReturnValue({});
+  mocks.getLatestDiscoveryRequest.mockResolvedValue(null);
 });
 
 describe("AdminPage", () => {
@@ -123,6 +136,7 @@ describe("AdminPage", () => {
     expect(html).not.toContain("Recent review audit");
     expect(mocks.listReviewQueue).not.toHaveBeenCalled();
     expect(mocks.listRepoReviewAudit).not.toHaveBeenCalled();
+    expect(mocks.getLatestDiscoveryRequest).not.toHaveBeenCalled();
     expect(mocks.getDb).not.toHaveBeenCalled();
   });
 
@@ -135,6 +149,7 @@ describe("AdminPage", () => {
     expect(html).not.toContain("Recent review audit");
     expect(mocks.listReviewQueue).not.toHaveBeenCalled();
     expect(mocks.listRepoReviewAudit).not.toHaveBeenCalled();
+    expect(mocks.getLatestDiscoveryRequest).not.toHaveBeenCalled();
     expect(mocks.getDb).not.toHaveBeenCalled();
   });
 
@@ -165,6 +180,10 @@ describe("AdminPage", () => {
       limit: 50,
     });
     expect(mocks.listRepoReviewAudit).toHaveBeenCalledWith(expect.anything(), { limit: 50 });
+    expect(mocks.getLatestDiscoveryRequest).toHaveBeenCalledWith(expect.anything());
+    expect(html).toContain("Find repos");
+    expect(html).toContain("Find repos controls");
+    expect(html).toContain('data-status="none"');
     expect(html).toContain("Signed in as octocat");
     expect(html).toContain("octocat/hello-world");
     expect(html).toContain('href="https://github.com/octocat/hello-world"');
@@ -227,5 +246,76 @@ describe("AdminPage", () => {
       reviewState: "pending",
       limit: 50,
     });
+  });
+
+  it("renders completed discovery candidates for review", async () => {
+    mocks.getAdminActor.mockResolvedValue(ACTOR);
+    mocks.listReviewQueue.mockResolvedValue({ items: [], nextCursor: null });
+    mocks.listRepoReviewAudit.mockResolvedValue({ items: [], nextCursor: null });
+    mocks.getLatestDiscoveryRequest.mockResolvedValue({
+      request: {
+        id: "44444444-4444-4444-8444-444444444444",
+        requestedBy: ACTOR.actor.id,
+        status: "completed",
+        requestedAt: new Date("2026-12-21T12:00:00.000Z"),
+        startedAt: new Date("2026-12-21T12:01:00.000Z"),
+        finishedAt: new Date("2026-12-21T12:02:00.000Z"),
+        resultLimit: 50,
+        stats: { stored: 1, candidatesFound: 2 },
+        errorMessage: null,
+        createdAt: new Date("2026-12-21T12:00:00.000Z"),
+        updatedAt: new Date("2026-12-21T12:02:00.000Z"),
+      },
+      items: [
+        {
+          position: 1,
+          createdAt: new Date("2026-12-21T12:02:00.000Z"),
+          repo: repo({ fullName: "octocat/discovered-repo", status: "hidden" }),
+        },
+      ],
+    });
+
+    const html = renderToString(await AdminPage({ searchParams: Promise.resolve({}) })).replace(
+      /<!-- -->/g,
+      "",
+    );
+
+    expect(html).toContain('data-status="completed"');
+    expect(html).toContain('aria-label="Discovered repositories"');
+    expect(html).toContain("octocat/discovered-repo");
+    expect(html).toContain("Actions for octocat/discovered-repo");
+    expect(html).not.toContain("No new repositories passed the quality gates");
+    expect(html).not.toContain(ACTOR.actor.id);
+  });
+
+  it("explains an empty completed discovery search", async () => {
+    mocks.getAdminActor.mockResolvedValue(ACTOR);
+    mocks.listReviewQueue.mockResolvedValue({ items: [], nextCursor: null });
+    mocks.listRepoReviewAudit.mockResolvedValue({ items: [], nextCursor: null });
+    mocks.getLatestDiscoveryRequest.mockResolvedValue({
+      request: {
+        id: "44444444-4444-4444-8444-444444444444",
+        requestedBy: ACTOR.actor.id,
+        status: "completed",
+        requestedAt: new Date("2026-12-21T12:00:00.000Z"),
+        startedAt: new Date("2026-12-21T12:01:00.000Z"),
+        finishedAt: new Date("2026-12-21T12:02:00.000Z"),
+        resultLimit: 50,
+        stats: { stored: 0, candidatesFound: 3, rejected: 3 },
+        errorMessage: null,
+        createdAt: new Date("2026-12-21T12:00:00.000Z"),
+        updatedAt: new Date("2026-12-21T12:02:00.000Z"),
+      },
+      items: [],
+    });
+
+    const html = renderToString(await AdminPage({ searchParams: Promise.resolve({}) })).replace(
+      /<!-- -->/g,
+      "",
+    );
+
+    expect(html).toContain('data-status="completed"');
+    expect(html).not.toContain('aria-label="Discovered repositories"');
+    expect(html).toContain("No new repositories passed the quality gates and existing checks.");
   });
 });
