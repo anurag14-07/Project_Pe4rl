@@ -47,6 +47,8 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
               <a href="/how-points-work">How points work</a>
               <a href="/submit">Submit a repo</a>
               <a href="/about">About</a>
+              <a href="/privacy">Privacy</a>
+              <a href="/terms">Terms</a>
             </nav>
           </div>
         </footer>

@@ -152,7 +152,8 @@ export default async function ProfileSettingsPage({
           <Link href={`/u/${encodeURIComponent(access.actor.login)}`}>
             View @{access.actor.login}
           </Link>{" "}
-          · <Link href="/points">Points history</Link>
+          · <Link href="/points">Points history</Link> ·{" "}
+          <Link href="/settings/account">Account settings</Link>
         </p>
         <p className="settings-equipped-frame">
           {settings.equippedFrameKey !== null
