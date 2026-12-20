@@ -22,7 +22,7 @@
     "@osquest/db": "workspace:*",
     "@osquest/github": "workspace:*",
     "pg": "^8.23.1",
-    "pg-boss": "^12.42.1",
+    "pg-boss": "^12.42.2",
     "pino": "10.4.0",
     "zod": "^4.6.7"
   },
