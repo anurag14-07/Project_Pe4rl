@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { SITE_NAME } from "../lib/site";
-import { ThemeToggle } from "./ThemeToggle";
 
 const NAV = [
   { href: "/", label: "Home" },
@@ -17,8 +16,11 @@ export function SiteHeader() {
   return (
     <header className="site-header">
       <div className="shell header-inner">
-        <Link href="/" className="brand">
-          {SITE_NAME}
+        <Link href="/" className="brand" aria-label={`${SITE_NAME} home`}>
+          <span className="brand-mark mono" aria-hidden="true">
+            OQ
+          </span>
+          <span className="brand-name">{SITE_NAME}</span>
         </Link>
         <nav aria-label="Primary" className="primary-nav">
           {NAV.map((item) => (
@@ -27,7 +29,9 @@ export function SiteHeader() {
             </Link>
           ))}
         </nav>
-        <ThemeToggle />
+        <Link href="/leaderboard" className="header-cta mono">
+          Leaderboard <span aria-hidden="true">↗</span>
+        </Link>
       </div>
     </header>
   );

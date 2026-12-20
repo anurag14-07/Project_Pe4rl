@@ -1,13 +1,15 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { AnnouncementBar } from "@/components/AnnouncementBar";
 import { NotificationToast } from "@/components/NotificationToast";
+import { SiteDock } from "@/components/SiteDock";
 import { SiteHeader } from "@/components/SiteHeader";
 import { pageTitle, SITE_NAME, SITE_TAGLINE, siteUrl } from "@/lib/site";
 import "./globals.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl()),
-  title: { default: pageTitle("Home"), template: `%s · ${SITE_NAME}` },
+  title: { default: pageTitle("Home"), template: `%s — ${SITE_NAME}` },
   description: SITE_TAGLINE,
   openGraph: {
     title: SITE_NAME,
@@ -21,23 +23,34 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en">
       <body>
         <a className="skip-link" href="#main">
           Skip to content
         </a>
+        <AnnouncementBar />
         <SiteHeader />
         <main id="main" className="site-main">
           {children}
         </main>
         <footer className="site-footer">
-          <div className="shell">
-            <p>
-              {SITE_NAME} lists hand-curated open-source repositories and their beginner-friendly
-              issues. No account needed to browse.
-            </p>
+          <div className="shell footer-inner">
+            <div>
+              <p className="footer-brand mono">{SITE_NAME} / v2.0</p>
+              <p className="footer-copy">
+                Hand-curated open-source repositories and their beginner-friendly issues. No account
+                needed to browse.
+              </p>
+            </div>
+            <nav className="footer-links" aria-label="Footer">
+              <a href="/leaderboard">Leaderboard</a>
+              <a href="/how-points-work">How points work</a>
+              <a href="/submit">Submit a repo</a>
+              <a href="/about">About</a>
+            </nav>
           </div>
         </footer>
+        <SiteDock />
         <NotificationToast />
       </body>
     </html>
