@@ -1,6 +1,13 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 
-const DOCK_ITEMS = [
+interface DockItem {
+  readonly href: string;
+  readonly label: string;
+  readonly icon: ReactNode;
+}
+
+const DOCK_ITEMS: readonly DockItem[] = [
   {
     href: "/",
     label: "Home",
@@ -46,18 +53,39 @@ const DOCK_ITEMS = [
       </>
     ),
   },
-] as const;
+];
+
+const ADMIN_ITEM: DockItem = {
+  href: "/admin",
+  label: "Admin Panel",
+  icon: (
+    <>
+      <rect x="3" y="4" width="18" height="16" />
+      <path d="M9 4v16M12 9h6M12 13h6" />
+    </>
+  ),
+};
+
+export interface SiteDockProps {
+  /** Server-rendered only for verified admins; never a security boundary. */
+  readonly showAdminPanel?: boolean;
+}
 
 /**
- * Fixed bottom navigation for primary destinations. The header keeps the full
- * sitemap; the dock is a thumb-friendly shortcut, hidden from print.
+ * Fixed bottom navigation for primary destinations, plus an admin-only
+ * shortcut to the Admin Panel. The dock is a thumb-friendly shortcut, hidden
+ * from print.
  */
-export function SiteDock() {
+export function SiteDock({ showAdminPanel = false }: SiteDockProps) {
+  const items = showAdminPanel ? [...DOCK_ITEMS, ADMIN_ITEM] : DOCK_ITEMS;
   return (
     <nav className="site-dock" aria-label="Quick navigation">
-      <ul className="site-dock-list">
-        {DOCK_ITEMS.map((item) => (
-          <li key={item.href}>
+      <ul className={showAdminPanel ? "site-dock-list site-dock-list--admin" : "site-dock-list"}>
+        {items.map((item) => (
+          <li
+            key={item.href}
+            className={item.href === ADMIN_ITEM.href ? "site-dock-admin" : undefined}
+          >
             <Link className="dock-link" href={item.href}>
               <svg
                 className="dock-icon"

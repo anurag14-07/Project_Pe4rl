@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import type { ReactNode } from "react";
 import { NotificationToast } from "@/components/NotificationToast";
 import { SiteDock } from "@/components/SiteDock";
+import { getAdminActor } from "@/lib/admin-auth";
 import { pageTitle, SITE_NAME, SITE_TAGLINE, siteUrl } from "@/lib/site";
 import "./globals.css";
 
@@ -25,6 +26,11 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   // statically pre-rendered without one. Data stays cached in `unstable_cache`
   // (home/trending/leaderboard/repo tags); only the HTML shell is dynamic.
   await connection();
+  // This is only a navigation shortcut; the /admin pages and APIs keep their
+  // own fresh authorization checks. Fail closed so a lookup error never breaks
+  // public pages or exposes the shortcut.
+  const adminActor = await getAdminActor().catch(() => null);
+  const showAdminPanel = adminActor?.kind === "admin";
   return (
     <html lang="en">
       <body>
@@ -53,7 +59,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
             </nav>
           </div>
         </footer>
-        <SiteDock />
+        <SiteDock showAdminPanel={showAdminPanel} />
         <NotificationToast />
       </body>
     </html>

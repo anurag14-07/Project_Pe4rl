@@ -183,6 +183,10 @@ summary:focus-visible,
   padding: 0;
 }
 
+.site-dock-list--admin {
+  grid-template-columns: repeat(6, 1fr);
+}
+
 .site-dock-list li + li {
   border-left: 1px solid var(--border-soft);
 }
@@ -213,6 +217,22 @@ summary:focus-visible,
   letter-spacing: 0.05em;
   text-transform: uppercase;
   white-space: nowrap;
+}
+
+.site-dock-admin .dock-label {
+  line-height: 1.15;
+  text-align: center;
+  white-space: normal;
+}
+
+.site-dock-admin .dock-link {
+  background: var(--fg);
+  color: var(--accent-fg);
+}
+
+.site-dock-admin .dock-link:hover {
+  background: var(--surface-2);
+  color: var(--fg);
 }
 
 /* --------------------------------------------------------------------------
