@@ -102,21 +102,31 @@ Security notes:
 
 ### Rate limits
 
-Process-local fixed-window limiter (`apps/web/src/lib/rate-limit.ts`, no new
-dependency, bounded map with expired-window sweep and oldest-key eviction):
+Postgres-backed fixed-window limiter (`apps/web/src/lib/rate-limit.ts` and
+`packages/db/src/queries/rate-limit.ts`, migration `0009`). Buckets live in
+`rate_limit_buckets`, so limits are shared across all serverless instances. The
+bucket key is `<scope>:<sha256(identifier).slice(0, 32)>`; raw IP addresses and
+user ids are not stored.
 
-| Action | Per user (60 s) | Per IP (60 s) |
+| Action | Per user (60 s unless noted) | Per IP |
 | --- | --- | --- |
-| Claim start (`GET /api/claims/start`, `POST /api/claims`) | 10 | 30 |
-| Abandon (`POST /api/claims/abandon`) | 20 | 60 |
+| Claim start (`GET /api/claims/start`, `POST /api/claims`) | 10 | 30 (60 s) |
+| Abandon (`POST /api/claims/abandon`) | 20 | 60 (60 s) |
+| Submission (`POST /api/submissions`) | 10 (1 h) | 30 (1 h) |
+| Notification read (`GET /api/notifications`) | 120 | not checked |
+| Notification write (`POST /api/notifications`) | 60 | 120 (60 s) |
+| Account export (`GET /api/account/export`) | 5 (1 h) | 20 (1 h) |
+| Account delete (`POST /api/account/delete` and settings action) | 3 (1 h) | 10 (1 h) |
+| Admin mutations (`POST /api/admin/review`, `/api/admin/submissions`, `/api/admin/system`) | 60 | 120 (60 s) |
+| Revalidate (`POST /api/revalidate`) | not authenticated | 60 (60 s) |
 
-The IP is the first `x-forwarded-for` entry (bounded 1–64 chars) or `x-real-ip`,
-else a shared `"unknown"` bucket so missing headers cannot bypass the IP cap.
-IP is checked before user. Responses carry `Retry-After`. The limiter is
-**per process**: on multi-instance serverless/edge deployments limits are
-approximate per instance; database constraints and the active-claim transaction
-remain authoritative. A shared store (for example Postgres or Upstash) is a
-future upgrade if strict global limits are required.
+The IP is the first `x-forwarded-for` entry (bounded to 64 chars) or
+`x-real-ip`, else a shared `"unknown"` bucket so missing headers cannot bypass
+the IP cap. IP is checked before user on routes with both. Denied (`429`)
+responses carry `Retry-After`; denied hits do not extend the fixed window.
+Database constraints and the active-claim transaction remain authoritative.
+`RATE_LIMITS` in `packages/db` is the single policy table; new write routes must
+add a bucket and a test in `apps/web/src/lib/rate-limit.test.ts`.
 
 ## Claim status transitions
 
@@ -259,37 +269,62 @@ bubble up.
 | `recordAbuseFlag` | One transaction: lock user `FOR UPDATE`, merge reason list, update user columns, insert audit. | Concurrent abuse flags serialize on the user lock and accumulate distinct reasons without losing the first flag timestamp; never bans. |
 | `verify-claims` batch | User selection/read outside a transaction; per-user try/catch/finally marks `claims_checked_at`. | Oldest-checked-first ordering (`claims_checked_at ASC NULLS FIRST`, userId tiebreak) rotates users fairly; a failing user does not stop the batch and its timestamp still advances so the next tick retries other users; rate-limit signals bubble to the runner's deferral logic. |
 
-## Account deletion design (documented, UI not shipped)
+## Account deletion and data export (shipped)
 
-Account deletion must remove personal data without destroying the append-only
-points ledger or breaking foreign keys. Because `point_events`, `claims`,
-`submissions` and other rows reference `users.id` with `ON DELETE RESTRICT`, and
-ledger rows are immutable, **users are never hard-deleted**. The planned
-request flow (future admin/settings endpoint, authenticated + same-origin CSRF +
-audit) will run in one transaction:
+Account deletion removes personal data without destroying the append-only
+points ledger or breaking foreign keys. `point_events`, `claims`,
+`submissions` and `audit_log` reference `users.id` with `ON DELETE RESTRICT`,
+and ledger rows are immutable, so **users are never hard-deleted**.
 
-1. Delete the user's `sessions` rows (immediate sign-out everywhere) and
-   `accounts` OAuth link rows.
-2. **Anonymize the `users` row in place as a tombstone** while keeping its UUID
-   so all ledger/claim/audit references stay valid:
-   - `login` → `deleted-<uuid>` (unique, cannot collide with a GitHub login),
-   - `github_id` → a reserved synthetic negative bigint derived
-     deterministically from the UUID (GitHub IDs are positive; unique index
-     preserved),
-   - `name`, `email`, `email_verified`, `image`, `avatar_url` → `NULL`,
-   - `role` → `user`, `banned_at` → now (prevents future sign-in/claims/abuse
-     flags),
-   - keep `created_at`, claim/ledger history and non-personal aggregates.
-3. Invalidate any pending turnover/payout review that depends on profile
-   fields; keep `point_events`, `claims`, `submissions` and `audit_log` rows
-   unchanged (audit entries keep the actor/target UUID as a pseudonymous
-   reference).
-4. Record a final `user.deleted` audit entry with no PII. A future migration
-   may add `users.deleted_at` as the explicit marker; this design relies only
-   on the existing schema plus the deterministic tombstone rules until then.
+Owners can act at `/settings/account` (the deletion form action) or call the
+APIs directly. Both paths require a fresh signed-in, non-banned session and are
+rate-limited in Postgres by user and IP:
 
-The public site must render a tombstone user as "Deleted user" and never expose
-anonymized profile fields. Because ledger rows are immutable, deleting an
-account never subtracts awarded points from historical leaderboards; a later
-product decision can filter tombstone users from display without mutating the
-ledger.
+- `GET /api/account/export` returns a `no-store` JSON attachment
+  (`osquest-export.json`, `formatVersion: 1`) with the user's profile fields,
+  linked OAuth account metadata (no tokens), all-time totals, claims, point
+  events, submissions, notifications and decoration ownership/equipment. It
+  runs in a read-only repeatable-read transaction and never selects sessions or
+  OAuth access/refresh tokens. Deleted accounts receive `410 account_deleted`.
+- `POST /api/account/delete` (same-origin JSON `{ "confirm": "DELETE" }`) and
+  the `/settings/account` server action call the same transactional deletion
+  helper.
+
+Deletion (`packages/db/src/queries/account.ts`, migration `0009` adds
+`users.deleted_at`) locks the user row, returns `not_found`/`already_deleted`
+idempotently, and in the same transaction:
+
+1. Deletes the user's `accounts` OAuth links, `sessions` rows (immediate
+   sign-out everywhere, including the current browser), equipped badges/frames,
+   owned decorations, notifications and queued/sent `email_deliveries` for the
+   user's notification/submission email and award/decoration keys.
+2. **Anonymizes the `users` row in place as a tombstone** while keeping its
+   UUID so ledger/claim/submission/audit references stay valid:
+   - `login` becomes `deleted-<uuid>` (unique; cannot collide with a GitHub login),
+   - `github_id` becomes a deterministic synthetic negative bigint derived from
+     the UUID (`deriveDeletedGitHubId`; GitHub IDs are positive, lowest 60 bits
+     keep it within signed bigint range),
+   - `name`, `email`, `email_verified`, `avatar_url`, `image`, `abuse_flag*` and
+     `claims_checked_at` become `NULL`,
+   - `role` becomes `user`, `banned_at` and `deleted_at` become the deletion
+     timestamp (blocks future sign-in, claims, submissions and admin access),
+   - `profile_public` and `email_notifications` become `false`; `created_at`
+     and the UUID are kept.
+3. Keeps `point_events`, `claims`, `submissions` and `audit_log` rows unchanged
+   (audit entries keep the actor/target UUID as a pseudonymous reference) and
+   appends one PII-free `user.deleted` audit entry (`meta: {}`). Repeated
+   deletion writes no additional audit row.
+
+After the transaction the API/action clears the browser session cookie
+best-effort; the database session is already gone. The deletion response is
+`no-store`. Tombstoned users are banned, so public queries exclude them from
+leaderboards/profiles and no claim can be started for them; historical ledger
+rows stay intact.
+
+Open process note: backups/PITR taken before deletion retain the deleted PII
+until the retention window expires, and restoring an older backup can
+reintroduce a pre-tombstone row; see `docs/ops/BACKUPS.md`. The `/privacy` page
+documents the retention window and deletion behavior. Feature tests live in
+`packages/db/src/account.integration.test.ts`,
+`apps/web/src/app/api/account/*/route.test.ts`,
+`apps/web/src/app/settings/account/*.test.ts` and the `/privacy` page test.
