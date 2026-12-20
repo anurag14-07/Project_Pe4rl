@@ -281,3 +281,79 @@ export function renderSubmissionDecisionEmail(input: SubmissionDecisionEmailInpu
   ].join("\n");
   return { subject, html: renderHtmlDocument(subject, bodyHtml), text };
 }
+
+// ---------------------------------------------------------------------------
+// Part 09 gamification notifications
+// ---------------------------------------------------------------------------
+
+export const pointsAwardedEmailInputSchema = z
+  .object({
+    login: safeTextSchema,
+    points: z.number().int().min(1),
+    repoFullName: safeTextSchema,
+    prNumber: z.number().int().min(1).nullable(),
+    pointsUrl: safeUrlSchema,
+  })
+  .strict();
+export type PointsAwardedEmailInput = z.input<typeof pointsAwardedEmailInputSchema>;
+
+/** Render the optional email sent when a merged PR award lands in the ledger. */
+export function renderPointsAwardedEmail(input: PointsAwardedEmailInput): RenderedEmail {
+  const data = pointsAwardedEmailInputSchema.parse(input);
+  const prLabel = data.prNumber === null ? "a merged pull request" : `PR #${data.prNumber}`;
+  const subject = `You earned ${data.points} points on OSQuest`;
+  const bodyHtml = [
+    '<h1 style="margin:0 0 16px;font-size:22px;">Points awarded</h1>',
+    paragraph(
+      `@${data.login}, your merged work in ${data.repoFullName} (${prLabel}) earned ${data.points} points.`,
+    ),
+    paragraph(
+      "Totals and every ledger row, including reversals, are listed in your points history.",
+    ),
+    `<p style="margin:0 0 12px;">${link(data.pointsUrl, "View your points history")}</p>`,
+  ].join("\n");
+  const text = [
+    "Points awarded",
+    "",
+    `@${data.login}, your merged work in ${data.repoFullName} (${prLabel}) earned ${data.points} points.`,
+    "Totals and every ledger row, including reversals, are listed in your points history.",
+    "",
+    "View your points history:",
+    data.pointsUrl,
+  ].join("\n");
+  return { subject, html: renderHtmlDocument(subject, bodyHtml), text };
+}
+
+export const decorationUnlockedEmailInputSchema = z
+  .object({
+    login: safeTextSchema,
+    decorationName: safeTextSchema,
+    decorationDescription: z.string().min(1).max(2000),
+    profileUrl: safeUrlSchema,
+  })
+  .strict();
+export type DecorationUnlockedEmailInput = z.input<typeof decorationUnlockedEmailInputSchema>;
+
+/** Render the optional email sent when a deterministic decoration rule unlocks. */
+export function renderDecorationUnlockedEmail(input: DecorationUnlockedEmailInput): RenderedEmail {
+  const data = decorationUnlockedEmailInputSchema.parse(input);
+  const subject = `Decoration unlocked: ${data.decorationName}`;
+  const bodyHtml = [
+    '<h1 style="margin:0 0 16px;font-size:22px;">Decoration unlocked</h1>',
+    paragraph(`@${data.login}, you unlocked ${data.decorationName}.`),
+    paragraph(data.decorationDescription),
+    paragraph("Equip it from your profile settings."),
+    `<p style="margin:0 0 12px;">${link(data.profileUrl, "Open your profile")}</p>`,
+  ].join("\n");
+  const text = [
+    "Decoration unlocked",
+    "",
+    `@${data.login}, you unlocked ${data.decorationName}.`,
+    data.decorationDescription,
+    "Equip it from your profile settings.",
+    "",
+    "Open your profile:",
+    data.profileUrl,
+  ].join("\n");
+  return { subject, html: renderHtmlDocument(subject, bodyHtml), text };
+}

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { escapeHtml, renderSubmissionCuratorEmail, renderSubmissionDecisionEmail } from "./emails";
+import {
+  escapeHtml,
+  renderDecorationUnlockedEmail,
+  renderPointsAwardedEmail,
+  renderSubmissionCuratorEmail,
+  renderSubmissionDecisionEmail,
+} from "./emails";
 
 const SUBMISSION_ID = "11111111-1111-4111-8111-111111111111";
 
@@ -111,5 +117,96 @@ describe("email templates", () => {
         submissionsUrl: "https://osquest.example/my/submissions",
       }),
     ).toThrow();
+  });
+
+  it("renders the points awarded email with and without a PR number", () => {
+    const withPr = renderPointsAwardedEmail({
+      login: "alice",
+      points: 144,
+      repoFullName: "acme/widgets",
+      prNumber: 12,
+      pointsUrl: "https://osquest.example/points",
+    });
+    expect(withPr.subject).toBe("You earned 144 points on OSQuest");
+    expect(withPr.html).toContain("Points awarded");
+    expect(withPr.html).toContain("acme/widgets (PR #12)");
+    expect(withPr.html).toContain("https://osquest.example/points");
+    expect(withPr.text).toContain("PR #12");
+    expect(withPr.text).toContain("View your points history:");
+    expect(withPr.html).not.toContain("<script>");
+
+    const withoutPr = renderPointsAwardedEmail({
+      login: "bob",
+      points: 25,
+      repoFullName: "acme/<widgets>",
+      prNumber: null,
+      pointsUrl: "https://osquest.example/points",
+    });
+    expect(withoutPr.text).toContain("a merged pull request");
+    expect(withoutPr.html).toContain("acme/&lt;widgets&gt;");
+    expect(withoutPr.html).not.toContain("<widgets>");
+  });
+
+  it("renders the decoration unlocked email and escapes markup", () => {
+    const rendered = renderDecorationUnlockedEmail({
+      login: "alice",
+      decorationName: "Kindled Frame",
+      decorationDescription: "Reach a 1700 rating <hard>.",
+      profileUrl: "https://osquest.example/u/alice",
+    });
+    expect(rendered.subject).toBe("Decoration unlocked: Kindled Frame");
+    expect(rendered.html).toContain("Decoration unlocked");
+    expect(rendered.html).toContain("&lt;hard&gt;");
+    expect(rendered.html).not.toContain("<hard>");
+    expect(rendered.html).toContain("https://osquest.example/u/alice");
+    expect(rendered.text).toContain("Reach a 1700 rating <hard>.");
+    expect(rendered.text).toContain("Open your profile:");
+  });
+
+  it.each([
+    {
+      name: "points non-positive",
+      run: () =>
+        renderPointsAwardedEmail({
+          login: "alice",
+          points: 0,
+          repoFullName: "acme/widgets",
+          prNumber: 1,
+          pointsUrl: "https://osquest.example/points",
+        }),
+    },
+    {
+      name: "points URL non-http",
+      run: () =>
+        renderPointsAwardedEmail({
+          login: "alice",
+          points: 10,
+          repoFullName: "acme/widgets",
+          prNumber: null,
+          pointsUrl: "javascript:alert(1)",
+        }),
+    },
+    {
+      name: "decoration empty name",
+      run: () =>
+        renderDecorationUnlockedEmail({
+          login: "alice",
+          decorationName: "",
+          decorationDescription: "desc",
+          profileUrl: "https://osquest.example/u/alice",
+        }),
+    },
+    {
+      name: "decoration non-http profile URL",
+      run: () =>
+        renderDecorationUnlockedEmail({
+          login: "alice",
+          decorationName: "Badge",
+          decorationDescription: "desc",
+          profileUrl: "ftp://osquest.example/u/alice",
+        }),
+    },
+  ])("rejects invalid gamification email input: $name", ({ run }) => {
+    expect(run).toThrow();
   });
 });
