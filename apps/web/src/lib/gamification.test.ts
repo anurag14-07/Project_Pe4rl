@@ -12,6 +12,7 @@ import {
   parseLeaderboardParams,
   parseNotificationMutation,
   parseProfileSettingsForm,
+  parseProfileSettingsFormSearchParams,
   profileSettingsErrorMessage,
   searchParamsRecord,
   tierForPoints,
@@ -286,5 +287,25 @@ describe("activity heatmap", () => {
     expect(first.weeks.every((week) => week.cells.every((cell) => cell.level === 0))).toBe(true);
     const firstInRange = first.weeks.flatMap((week) => week.cells).filter((cell) => cell.inRange);
     expect(firstInRange).toHaveLength(365);
+  });
+});
+
+describe("profile settings search params", () => {
+  it("detects saved notices and keeps only bounded error codes", () => {
+    expect(parseProfileSettingsFormSearchParams({})).toEqual({ saved: false });
+    expect(parseProfileSettingsFormSearchParams({ saved: "1" })).toEqual({ saved: true });
+    expect(parseProfileSettingsFormSearchParams({ saved: "true", error: " not_owned " })).toEqual({
+      saved: true,
+      error: "not_owned",
+    });
+    expect(parseProfileSettingsFormSearchParams({ saved: "0", error: "x".repeat(65) })).toEqual({
+      saved: false,
+    });
+    expect(parseProfileSettingsFormSearchParams({ error: ["too_many_badges", "ignored"] })).toEqual(
+      {
+        saved: false,
+        error: "too_many_badges",
+      },
+    );
   });
 });

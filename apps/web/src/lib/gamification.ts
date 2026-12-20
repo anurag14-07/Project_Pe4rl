@@ -232,6 +232,23 @@ export function profileSettingsErrorMessage(value: unknown): string | null {
     : "That profile settings update could not be saved.";
 }
 
+export interface ProfileSettingsSearchParams {
+  readonly saved: boolean;
+  readonly error?: string;
+}
+
+/** Parse the settings page `?saved=1` / `?error=<code>` query parameters. */
+export function parseProfileSettingsFormSearchParams(
+  input: SearchParamsInput,
+): ProfileSettingsSearchParams {
+  const record = recordOf(input);
+  const saved = record.saved === "1" || record.saved === "true";
+  const rawError = record.error?.trim();
+  const error =
+    rawError !== undefined && rawError.length > 0 && rawError.length <= 64 ? rawError : undefined;
+  return { saved, ...(error !== undefined ? { error } : {}) };
+}
+
 const profileSettingsDataSchema = z
   .object({
     profilePublic: z.boolean(),
