@@ -3,17 +3,17 @@ import { canonicalUrl, pageTitle } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: pageTitle("About"),
-  description: "What OSQuest is, how repositories are curated, and who it is for.",
+  description: "What MUGEN is, how repositories are curated, and who it is for.",
   alternates: { canonical: canonicalUrl("/about") },
 };
 
 export default function AboutPage() {
   return (
     <div className="shell prose">
-      <h1>About OSQuest</h1>
+      <h1>About MUGEN</h1>
       <p className="lede">
-        OSQuest is a hand-curated catalog of open-source repositories that welcome new contributors
-        — with their open issues, ratings, and points in one place.
+        MUGEN is a hand-curated catalog of open-source repositories that welcome new contributors —
+        with their open issues, ratings, and points in one place.
       </p>
       <h2>How curation works</h2>
       <p>

@@ -204,7 +204,7 @@ export default async function AdminSubmissionsPage({
     return (
       <AdminSubmissionGate
         title="Submission review"
-        lede="Submission review is limited to approved OSQuest reviewers and administrators."
+        lede="Submission review is limited to approved MUGEN reviewers and administrators."
         notice="This GitHub account does not have submission review access. If you believe this is a mistake, contact the site owner."
       >
         <form action={signOutOfOsQuest}>

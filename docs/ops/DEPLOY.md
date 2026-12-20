@@ -42,7 +42,7 @@ characters (`openssl rand -base64 32`). See `docs/ENV.md` for formats.
 | `AUTH_SECRET` | Preview-only random secret | Staging random secret | Production random secret; rotating signs everyone out |
 | `AUTH_GITHUB_ID` / `AUTH_GITHUB_SECRET` | Preview OAuth app | Staging OAuth app | Production OAuth app; callback `https://<domain>/api/auth/callback/github` |
 | `RESEND_API_KEY` | Preview/test key or unset (web only validates) | Staging key; worker sends only to team inboxes | Production key on a verified domain |
-| `EMAIL_FROM` | n/a | `OSQuest Staging <staging@<domain>>` | `OSQuest <notifications@<domain>>` |
+| `EMAIL_FROM` | n/a | `MUGEN Staging <staging@<domain>>` | `MUGEN <notifications@<domain>>` |
 | `CURATOR_EMAIL` | n/a | Team inbox | Monitored owner inbox |
 | `ADMIN_GITHUB_IDS` | Owner GitHub ID only | Owner + staging reviewer IDs | Owner + trusted admins only |
 | `REVALIDATE_SECRET` | Preview random secret | Shared by staging web + worker | Shared by production web + worker |

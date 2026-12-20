@@ -1,19 +1,11 @@
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AnnouncementBar } from "./AnnouncementBar";
 import { GitCat } from "./GitCat";
 import { HomeSwitcher } from "./HomeSwitcher";
 import { SiteDock } from "./SiteDock";
 
 describe("MUGEN shell chrome", () => {
-  it("renders the announcement bar with a link to the leaderboard", () => {
-    const html = renderToString(createElement(AnnouncementBar));
-    expect(html).toContain('aria-label="Announcement"');
-    expect(html).toContain("OSQuest v2.0 is live");
-    expect(html).toContain('href="/leaderboard"');
-  });
-
   it("renders the five-item quick navigation dock", () => {
     const html = renderToString(createElement(SiteDock));
     expect(html).toContain('aria-label="Quick navigation"');

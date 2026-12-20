@@ -32,7 +32,7 @@ vi.mock("next/link", () => ({
     return createElement("a", { href, ...rest }, children);
   },
 }));
-vi.mock("@/lib/site", () => ({ pageTitle: (page: string) => `${page} · OSQuest` }));
+vi.mock("@/lib/site", () => ({ pageTitle: (page: string) => `${page} · MUGEN` }));
 
 import type { RepoReviewAuditEntry, RepoReviewRecord } from "@osquest/db";
 import AdminPage, { metadata } from "./page";

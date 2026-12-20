@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 // Avoids loading/validating the full web env just for canonical URLs in metadata.
 vi.mock("@/lib/site", () => ({
   canonicalUrl: (path: string) => `http://localhost${path}`,
-  pageTitle: (page: string) => `${page} · OSQuest`,
+  pageTitle: (page: string) => `${page} · MUGEN`,
 }));
 
 import HowPointsWorkPage from "./page";

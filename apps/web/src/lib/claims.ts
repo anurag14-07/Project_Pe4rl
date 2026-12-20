@@ -287,12 +287,12 @@ export function rateLimitedPageResponse(retryAfterSeconds: number): Response {
   const seconds = Math.max(1, Math.ceil(retryAfterSeconds));
   const html = `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Too many requests · OSQuest</title></head>
+<head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Too many requests · MUGEN</title></head>
 <body>
 <main>
 <h1>Too many claim requests</h1>
 <p>Please wait ${seconds} second${seconds === 1 ? "" : "s"} and try again.</p>
-<p><a href="/">Back to OSQuest</a></p>
+<p><a href="/">Back to MUGEN</a></p>
 </main>
 </body>
 </html>`;

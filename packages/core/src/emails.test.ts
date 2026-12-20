@@ -127,7 +127,7 @@ describe("email templates", () => {
       prNumber: 12,
       pointsUrl: "https://osquest.example/points",
     });
-    expect(withPr.subject).toBe("You earned 144 points on OSQuest");
+    expect(withPr.subject).toBe("You earned 144 points on MUGEN");
     expect(withPr.html).toContain("Points awarded");
     expect(withPr.html).toContain("acme/widgets (PR #12)");
     expect(withPr.html).toContain("https://osquest.example/points");

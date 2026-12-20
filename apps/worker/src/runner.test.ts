@@ -38,7 +38,7 @@ function makeParts(
     revalidateSecret: "test-secret",
     isDev: false,
     ai: null,
-    email: { resendApiKey: null, from: "OSQuest <noreply@example.com>", curatorEmail: null },
+    email: { resendApiKey: null, from: "MUGEN <noreply@example.com>", curatorEmail: null },
     errorReporter: { captureError },
   };
   return { parts, lines };

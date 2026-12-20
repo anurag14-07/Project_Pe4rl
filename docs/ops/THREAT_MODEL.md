@@ -1,4 +1,4 @@
-# OSQuest threat model
+# MUGEN threat model
 
 Reviewed 2026-12-20 for the Part 10 launch gate. Assets, actors, trust
 boundaries, concrete threats, current mitigations and open owner items. This is

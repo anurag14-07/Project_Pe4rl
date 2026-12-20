@@ -30,7 +30,7 @@ export async function generateMetadata({ params }: ProfilePageProps): Promise<Me
   const login = parsed.success ? parsed.data : "Profile";
   return {
     title: pageTitle(`${login} profile`),
-    description: `Points, tier, decorations and merged pull requests for ${login} on OSQuest.`,
+    description: `Points, tier, decorations and merged pull requests for ${login} on MUGEN.`,
     robots: { index: false, follow: true },
   };
 }

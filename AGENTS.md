@@ -1,7 +1,7 @@
 # AGENTS.md (repo root, applies to every agent session)
 
 ## Product
-OSQuest is a public website that lists a hand-curated set of open-source repositories.
+MUGEN is a public website that lists a hand-curated set of open-source repositories.
 Visitors browse repos and their open issues without logging in. Clicking an issue asks
 for GitHub login, records a "claim", then sends the user to the issue on github.com.
 When the user's pull request is merged and closes that issue, the user earns points

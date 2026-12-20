@@ -5,7 +5,7 @@ import { canonicalUrl, pageTitle } from "@/lib/site";
 export const metadata: Metadata = {
   title: pageTitle("Terms"),
   description:
-    "The plain-language rules for using OSQuest, claiming issues, earning points, and submitting repositories.",
+    "The plain-language rules for using MUGEN, claiming issues, earning points, and submitting repositories.",
   alternates: { canonical: canonicalUrl("/terms") },
 };
 
@@ -14,14 +14,14 @@ export default function TermsPage() {
     <div className="shell prose">
       <h1>Terms of use</h1>
       <p className="lede">
-        OSQuest helps contributors find curated open-source repositories and their open issues. By
+        MUGEN helps contributors find curated open-source repositories and their open issues. By
         using the site, you agree to these plain-language rules.
       </p>
 
       <h2>Your GitHub account</h2>
       <p>
         Signing in uses GitHub OAuth. You are responsible for your GitHub account and for following
-        GitHub&apos;s terms and the rules of any repository you contribute to. OSQuest only requests
+        GitHub&apos;s terms and the rules of any repository you contribute to. MUGEN only requests
         the <code>read:user</code> scope and never stores OAuth access tokens.
       </p>
 
@@ -62,9 +62,9 @@ export default function TermsPage() {
 
       <h2>Content and availability</h2>
       <p>
-        Repository facts and issues displayed on OSQuest are cached from GitHub and may be delayed
-        or incomplete; the canonical source is GitHub. OSQuest is provided as-is without warranties,
-        and features may change or be unavailable. To the fullest extent permitted by law, the site
+        Repository facts and issues displayed on MUGEN are cached from GitHub and may be delayed or
+        incomplete; the canonical source is GitHub. MUGEN is provided as-is without warranties, and
+        features may change or be unavailable. To the fullest extent permitted by law, the site
         owner is not liable for indirect or consequential losses arising from use of the site.
       </p>
 
@@ -79,8 +79,8 @@ export default function TermsPage() {
 
       <h2>Changes</h2>
       <p>
-        These terms may be updated as OSQuest changes; the current version is always published on
-        this page. Continued use after an update means you accept the revised terms.
+        These terms may be updated as MUGEN changes; the current version is always published on this
+        page. Continued use after an update means you accept the revised terms.
       </p>
 
       <p className="settings-help">Effective date: 20 December 2026.</p>

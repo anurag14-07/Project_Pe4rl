@@ -1,4 +1,4 @@
-# OSQuest rules
+# MUGEN rules
 
 This document explains every rule in `@osquest/core` in plain English. The
 package is pure TypeScript: no I/O, no clocks, no randomness, no environment

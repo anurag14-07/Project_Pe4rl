@@ -32,7 +32,7 @@ export default async function LoginPage({
   return (
     <div className="shell admin-gate">
       <p className="eyebrow">Account</p>
-      <h1>Sign in to OSQuest</h1>
+      <h1>Sign in to MUGEN</h1>
       <p className="lede">
         {isClaim
           ? "Sign in with GitHub to record your claim on this issue. After the claim is saved you will be sent to the issue on GitHub."
@@ -45,8 +45,8 @@ export default async function LoginPage({
         </button>
       </form>
       <p className="admin-hint">
-        OSQuest requests only the <code>read:user</code> scope to read your GitHub username. It
-        never stores OAuth access tokens. <Link href="/">Back to browsing</Link>
+        MUGEN requests only the <code>read:user</code> scope to read your GitHub username. It never
+        stores OAuth access tokens. <Link href="/">Back to browsing</Link>
       </p>
     </div>
   );

@@ -29,7 +29,7 @@ export interface RuntimeOptions {
 
 const DEFAULT_EMAIL_CONFIG: EmailConfig = {
   resendApiKey: null,
-  from: "OSQuest <onboarding@resend.dev>",
+  from: "MUGEN <onboarding@resend.dev>",
   curatorEmail: null,
 };
 

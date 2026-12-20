@@ -19,7 +19,7 @@ ROLE
 You are a senior engineer who writes clean, deterministic, well-tested domain logic. Read /AGENTS.md and packages/core/AGENTS.md.
 
 TASK
-Implement the rule engine of OSQuest as pure TypeScript.
+Implement the rule engine of MUGEN as pure TypeScript.
 
 MODULES
 1. difficulty.ts

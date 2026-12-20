@@ -5,7 +5,7 @@ import { canonicalUrl, pageTitle } from "@/lib/site";
 export const metadata: Metadata = {
   title: pageTitle("Privacy"),
   description:
-    "What OSQuest stores when you browse, sign in with GitHub, claim issues, earn points, submit repositories, export data, or delete your account.",
+    "What MUGEN stores when you browse, sign in with GitHub, claim issues, earn points, submit repositories, export data, or delete your account.",
   alternates: { canonical: canonicalUrl("/privacy") },
 };
 
@@ -14,7 +14,7 @@ export default function PrivacyPage() {
     <div className="shell prose">
       <h1>Privacy</h1>
       <p className="lede">
-        OSQuest is a small, hand-curated board for finding open-source issues to work on. This page
+        MUGEN is a small, hand-curated board for finding open-source issues to work on. This page
         describes exactly what is stored, why, and how to export or delete it.
       </p>
 
@@ -22,7 +22,7 @@ export default function PrivacyPage() {
       <p>
         You can browse repositories, issues, public profiles, and leaderboards without signing in.
         Browsing does not create an account, write to the application database, or set analytics or
-        advertising cookies. OSQuest sets no third-party trackers and loads no analytics scripts.
+        advertising cookies. MUGEN sets no third-party trackers and loads no analytics scripts.
       </p>
       <p>
         Like most web servers, the hosting platform&apos;s access logs record basic technical
@@ -47,7 +47,7 @@ export default function PrivacyPage() {
         best-effort basis.
       </p>
 
-      <h2>What you create on OSQuest</h2>
+      <h2>What you create on MUGEN</h2>
       <ul>
         <li>
           <strong>Claims:</strong> the issue you claim, when you claimed it, the issue rating,
@@ -95,7 +95,7 @@ export default function PrivacyPage() {
       <p>
         We do not sell data. Data is processed by the infrastructure providers that host the site,
         database, and worker, by GitHub for sign-in, and by the email provider only when email
-        notifications are enabled. When you open a GitHub issue from OSQuest, you leave OSQuest and
+        notifications are enabled. When you open a GitHub issue from MUGEN, you leave MUGEN and
         GitHub&apos;s own privacy policy applies.
       </p>
 
@@ -126,14 +126,14 @@ export default function PrivacyPage() {
 
       <h2>Children and changes</h2>
       <p>
-        OSQuest is intended for people who can use GitHub under GitHub&apos;s terms. If this policy
+        MUGEN is intended for people who can use GitHub under GitHub&apos;s terms. If this policy
         changes materially, the updated text will be published here with a new effective date.
         Questions about your data can be raised through the project&apos;s public issue tracker.
       </p>
 
       <h2>Terms</h2>
       <p>
-        Use of OSQuest is also covered by the <Link href="/terms">Terms of use</Link>.
+        Use of MUGEN is also covered by the <Link href="/terms">Terms of use</Link>.
       </p>
 
       <p className="settings-help">Effective date: 20 December 2026.</p>

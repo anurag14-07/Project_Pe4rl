@@ -94,7 +94,7 @@ function makeRuntime(
     isDev: true,
     email: {
       resendApiKey: options.resendApiKey === undefined ? null : options.resendApiKey,
-      from: "OSQuest <onboarding@resend.dev>",
+      from: "MUGEN <onboarding@resend.dev>",
       curatorEmail:
         options.curatorEmail === undefined ? "curator@example.com" : options.curatorEmail,
     },
@@ -314,7 +314,7 @@ describe.runIf(hasTestDb)("send-emails integration", () => {
     expect(headers["Idempotency-Key"]).toBe("submission:abc:approved");
     const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>;
     expect(body.to).toEqual(["submitter@example.com"]);
-    expect(body.from).toBe("OSQuest <onboarding@resend.dev>");
+    expect(body.from).toBe("MUGEN <onboarding@resend.dev>");
 
     const rows = await handle.pool.query<{
       status: string;

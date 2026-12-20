@@ -1,16 +1,14 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import type { ReactNode } from "react";
-import { AnnouncementBar } from "@/components/AnnouncementBar";
 import { NotificationToast } from "@/components/NotificationToast";
 import { SiteDock } from "@/components/SiteDock";
-import { SiteHeader } from "@/components/SiteHeader";
 import { pageTitle, SITE_NAME, SITE_TAGLINE, siteUrl } from "@/lib/site";
 import "./globals.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl()),
-  title: { default: pageTitle("Home"), template: `%s — ${SITE_NAME}` },
+  title: { default: pageTitle("Home"), template: "%s" },
   description: SITE_TAGLINE,
   openGraph: {
     title: SITE_NAME,
@@ -33,8 +31,6 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <a className="skip-link" href="#main">
           Skip to content
         </a>
-        <AnnouncementBar />
-        <SiteHeader />
         <main id="main" className="site-main">
           {children}
         </main>

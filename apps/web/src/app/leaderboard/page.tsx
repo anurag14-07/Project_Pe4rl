@@ -25,7 +25,7 @@ import { pageTitle } from "@/lib/site";
 export const metadata: Metadata = {
   title: pageTitle("Leaderboard"),
   description:
-    "See OSQuest contributors ranked by points earned from merged pull requests that close claimed open-source issues.",
+    "See MUGEN contributors ranked by points earned from merged pull requests that close claimed open-source issues.",
 };
 
 /**

@@ -51,7 +51,7 @@ export default async function AccountSettingsPage({
     return (
       <AccountGate
         title="Account settings"
-        lede="Sign in with GitHub to export or delete your OSQuest data."
+        lede="Sign in with GitHub to export or delete your MUGEN data."
       >
         <form action={signInWithGitHub}>
           <input type="hidden" name="callbackUrl" value="/settings/account" />
@@ -88,7 +88,7 @@ export default async function AccountSettingsPage({
         <p className="eyebrow">Account</p>
         <h1>Account settings</h1>
         <p className="lede">
-          Download a copy of the data OSQuest stores about @{access.actor.login}, or delete your
+          Download a copy of the data MUGEN stores about @{access.actor.login}, or delete your
           account. Browsing never requires an account.
         </p>
       </header>
@@ -113,7 +113,7 @@ export default async function AccountSettingsPage({
           submissions, in-app notifications, and owned or equipped decorations.
         </p>
         <p className="settings-help">
-          The export excludes session identifiers and OAuth tokens (OSQuest never stores OAuth
+          The export excludes session identifiers and OAuth tokens (MUGEN never stores OAuth
           tokens). You can request up to five exports per hour.
         </p>
         <p>

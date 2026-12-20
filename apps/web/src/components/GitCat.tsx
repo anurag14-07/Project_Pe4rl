@@ -10,7 +10,7 @@ function clamp(value: number, limit: number): number {
 }
 
 /**
- * Git Cat, the OSQuest hero mascot. Pupils follow the pointer relative to the
+ * Git Cat, the MUGEN hero mascot. Pupils follow the pointer relative to the
  * centre of the viewport. Motion is skipped when the visitor prefers reduced
  * motion or uses a coarse pointer; the illustration remains fully visible.
  */

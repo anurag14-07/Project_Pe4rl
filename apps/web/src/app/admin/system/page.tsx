@@ -181,7 +181,7 @@ export default async function AdminSystemPage() {
     return (
       <SystemGate
         title="System status"
-        lede="System administration is limited to approved OSQuest administrators."
+        lede="System administration is limited to approved MUGEN administrators."
         notice="This GitHub account does not have system administration access. Reviewers cannot manage users or jobs."
       >
         <form action={signOutOfOsQuest}>

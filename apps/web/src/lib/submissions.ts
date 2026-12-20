@@ -129,7 +129,7 @@ export async function executeSubmissionAction({
         body: {
           ok: false,
           error: "already_listed",
-          message: "This repository is already listed on OSQuest.",
+          message: "This repository is already listed on MUGEN.",
         },
       };
     case "limit_reached":

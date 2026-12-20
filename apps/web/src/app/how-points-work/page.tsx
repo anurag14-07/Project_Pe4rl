@@ -5,8 +5,7 @@ import { canonicalUrl, pageTitle } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: pageTitle("How points work"),
-  description:
-    "Issue ratings, points, caps, reversals, trending and tiers — the full OSQuest rules.",
+  description: "Issue ratings, points, caps, reversals, trending and tiers — the full MUGEN rules.",
   alternates: { canonical: canonicalUrl("/how-points-work") },
 };
 

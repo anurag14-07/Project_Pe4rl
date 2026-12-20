@@ -318,7 +318,7 @@ export default async function AdminPage({
     return (
       <AdminGate
         title="Admin review"
-        lede="Admin review is limited to approved OSQuest administrators."
+        lede="Admin review is limited to approved MUGEN administrators."
         notice="This GitHub account does not have admin review access. If you believe this is a mistake, contact the site owner."
       >
         <form action={signOutOfOsQuest}>

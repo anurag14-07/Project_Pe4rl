@@ -41,7 +41,7 @@ export default async function SubmitPage() {
     return (
       <SubmitGate
         title="Submit a repository"
-        lede="Sign in with GitHub to suggest an open-source repository for OSQuest."
+        lede="Sign in with GitHub to suggest an open-source repository for MUGEN."
       >
         <form action={signInWithGitHub}>
           <input type="hidden" name="callbackUrl" value="/submit" />

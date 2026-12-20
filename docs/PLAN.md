@@ -1,4 +1,4 @@
-# PLAN.md: how to build OSQuest solo with coding agents
+# PLAN.md: how to build MUGEN solo with coding agents
 
 ## The 10 parts, in build order
 

@@ -79,7 +79,7 @@ export default async function HomePage() {
   const overviewPanel = (
     <section aria-labelledby="overview-heading">
       <div className="section-heading">
-        <h2 id="overview-heading">How OSQuest works</h2>
+        <h2 id="overview-heading">How MUGEN works</h2>
         <Link href="/about" className="section-link mono">
           ABOUT →
         </Link>

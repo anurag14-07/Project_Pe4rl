@@ -427,7 +427,7 @@ Materialized views (not shown as entities; derived read models over `point_event
 
 ### `users`, `accounts`, `sessions`, `verification_tokens` (Auth.js)
 
-- `users.github_id` unique: one OSQuest account per GitHub numeric ID.
+- `users.github_id` unique: one MUGEN account per GitHub numeric ID.
 - `users.login` unique (`citext`): one row per current GitHub login. GitHub logins can be
   renamed and later reused, so the Part 07 login upsert must first clear the login from
   any other row, then update the current `github_id` row in a transaction (see

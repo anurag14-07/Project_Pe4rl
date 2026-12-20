@@ -1,5 +1,5 @@
 /**
- * Pure business logic for OSQuest: issue ratings, points, reversals, trending
+ * Pure business logic for MUGEN: issue ratings, points, reversals, trending
  * scores, claim gating, milestones, anti-abuse detection and weekly streaks.
  * No I/O, no network, no database and no imports from other workspace packages.
  */

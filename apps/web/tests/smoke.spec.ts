@@ -45,7 +45,7 @@ test("home switcher toggles REPOS and OVERVIEW and the dock is present", async (
   await expect(page.getByRole("heading", { name: /Trending now/ })).toBeVisible();
 
   await page.getByRole("tab", { name: /OVERVIEW/ }).click();
-  await expect(page.getByRole("heading", { name: "How OSQuest works" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "How MUGEN works" })).toBeVisible();
   await expect(page.getByRole("heading", { name: /Trending now/ })).toBeHidden();
 
   await page.getByRole("tab", { name: /REPOS/ }).click();

@@ -19,7 +19,7 @@ You are a senior TypeScript platform engineer setting up the foundation of a mon
 Read /AGENTS.md first and follow it strictly.
 
 TASK
-Scaffold the OSQuest monorepo so every later part can plug in without rework.
+Scaffold the MUGEN monorepo so every later part can plug in without rework.
 
 REQUIREMENTS
 1. Workspace: pnpm workspaces + Turborepo. Packages: apps/web (Next.js App Router, TypeScript, no UI library yet),

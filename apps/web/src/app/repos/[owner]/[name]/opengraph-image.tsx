@@ -2,7 +2,7 @@ import { ImageResponse } from "next/og";
 import { getRepoPage } from "@/lib/data";
 import { formatNumber } from "@/lib/format";
 
-export const alt = "Repository on OSQuest";
+export const alt = "Repository on MUGEN";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -16,7 +16,7 @@ export default async function OpenGraphImage({
   const title = repo?.fullName ?? `${owner}/${name}`;
   const meta = repo
     ? `${formatNumber(repo.stars)} stars · ${repo.primaryLanguage ?? "Open source"} · ${formatNumber(repo.openIssuesCount)} open issues`
-    : "An open-source repository on OSQuest";
+    : "An open-source repository on MUGEN";
 
   return new ImageResponse(
     <div
@@ -32,7 +32,7 @@ export default async function OpenGraphImage({
         fontFamily: "sans-serif",
       }}
     >
-      <div style={{ fontSize: 30, color: "#3ecf8e", fontWeight: 700 }}>OSQUEST REPOSITORY</div>
+      <div style={{ fontSize: 30, color: "#3ecf8e", fontWeight: 700 }}>MUGEN REPOSITORY</div>
       <div style={{ fontSize: 72, fontWeight: 700, lineHeight: 1.05, marginTop: 24 }}>{title}</div>
       <div style={{ fontSize: 36, color: "#a7b6ca", marginTop: 20 }}>{meta}</div>
     </div>,

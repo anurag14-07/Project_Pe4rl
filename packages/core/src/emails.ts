@@ -199,7 +199,7 @@ export function renderSubmissionDecisionEmail(input: SubmissionDecisionEmailInpu
     const subject = `Your submission was approved: ${data.repoFullName}`;
     const bodyHtml = [
       '<h1 style="margin:0 0 16px;font-size:22px;">Submission approved</h1>',
-      paragraph(`Good news: ${data.repoFullName} has been approved and listed on OSQuest.`),
+      paragraph(`Good news: ${data.repoFullName} has been approved and listed on MUGEN.`),
       paragraph(`Repository: ${data.repoUrl}`),
       ...(data.curatedSummary === null || data.curatedSummary.trim().length === 0
         ? []
@@ -213,7 +213,7 @@ export function renderSubmissionDecisionEmail(input: SubmissionDecisionEmailInpu
     const text = [
       "Submission approved",
       "",
-      `Good news: ${data.repoFullName} has been approved and listed on OSQuest.`,
+      `Good news: ${data.repoFullName} has been approved and listed on MUGEN.`,
       `Repository: ${data.repoUrl}`,
       ...(data.curatedSummary === null || data.curatedSummary.trim().length === 0
         ? []
@@ -301,7 +301,7 @@ export type PointsAwardedEmailInput = z.input<typeof pointsAwardedEmailInputSche
 export function renderPointsAwardedEmail(input: PointsAwardedEmailInput): RenderedEmail {
   const data = pointsAwardedEmailInputSchema.parse(input);
   const prLabel = data.prNumber === null ? "a merged pull request" : `PR #${data.prNumber}`;
-  const subject = `You earned ${data.points} points on OSQuest`;
+  const subject = `You earned ${data.points} points on MUGEN`;
   const bodyHtml = [
     '<h1 style="margin:0 0 16px;font-size:22px;">Points awarded</h1>',
     paragraph(

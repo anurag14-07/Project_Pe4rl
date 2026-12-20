@@ -144,7 +144,7 @@ describe("workerEnvSchema", () => {
     expect("AUTH_SECRET" in worker).toBe(false);
     expect("ADMIN_GITHUB_IDS" in worker).toBe(false);
     expect(worker.RESEND_API_KEY).toBe("re_local_dev_placeholder_key");
-    expect(worker.EMAIL_FROM).toBe("OSQuest <onboarding@resend.dev>");
+    expect(worker.EMAIL_FROM).toBe("MUGEN <onboarding@resend.dev>");
     expect(worker.CURATOR_EMAIL).toBe("curator@example.com");
   });
 
@@ -154,7 +154,7 @@ describe("workerEnvSchema", () => {
     );
     expect(worker.RESEND_API_KEY).toBeUndefined();
     expect(worker.CURATOR_EMAIL).toBeUndefined();
-    expect(worker.EMAIL_FROM).toBe("OSQuest <onboarding@resend.dev>");
+    expect(worker.EMAIL_FROM).toBe("MUGEN <onboarding@resend.dev>");
   });
 
   it("rejects a malformed CURATOR_EMAIL naming the variable only", () => {

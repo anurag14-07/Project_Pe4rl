@@ -28,9 +28,9 @@ const optionalEmailSchema = z.string().trim().email().optional();
 const emailFromSchema = z
   .string()
   .trim()
-  .min(3, { message: "must be a sender address like OSQuest <onboarding@resend.dev>" })
+  .min(3, { message: "must be a sender address like MUGEN <onboarding@resend.dev>" })
   .max(320)
-  .default("OSQuest <onboarding@resend.dev>");
+  .default("MUGEN <onboarding@resend.dev>");
 
 const optionalPositiveSecondsSchema = z
   .string()

@@ -14,5 +14,5 @@ export async function readRulesMarkdown(): Promise<string> {
       // try the next location
     }
   }
-  return "# OSQuest rules\n\nThe rules document is unavailable in this deployment.";
+  return "# MUGEN rules\n\nThe rules document is unavailable in this deployment.";
 }

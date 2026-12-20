@@ -45,7 +45,7 @@ function errorMessage(
     case "already_pending":
       return "This repository already has a pending submission.";
     case "already_listed":
-      return "This repository is already listed on OSQuest.";
+      return "This repository is already listed on MUGEN.";
     case "limit_reached":
       return serverMessage !== undefined && serverMessage.length > 0
         ? serverMessage

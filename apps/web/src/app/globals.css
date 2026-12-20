@@ -1,5 +1,5 @@
 /*
- * OSQuest MUGEN visual system (v2.0):
+ * MUGEN visual system (v2.0):
  * Fixed light monochrome. #F9F9F9 canvas, white cards, #111 borders and ink.
  * Monospace for labels, numbers and metadata; system sans for prose.
  * Saturated colour is reserved for semantic status and ledger deltas only.
@@ -109,146 +109,6 @@ summary:focus-visible,
   max-width: 1120px;
   margin: 0 auto;
   padding: 0 20px;
-}
-
-/* --------------------------------------------------------------------------
- * Announcement bar
- * ------------------------------------------------------------------------ */
-
-.announcement-bar {
-  background: var(--fg);
-  color: var(--accent-fg);
-  border-bottom: 1px solid var(--border);
-  font-size: 0.82rem;
-}
-
-.announcement-bar :focus-visible {
-  outline-color: var(--accent-fg);
-}
-
-.announcement-inner {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.4rem 0.75rem;
-  padding-top: 0.45rem;
-  padding-bottom: 0.45rem;
-}
-
-.announcement-tag {
-  background: var(--accent-fg);
-  color: var(--fg);
-  font-size: 0.65rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  padding: 0.05rem 0.4rem;
-}
-
-.announcement-text {
-  margin: 0;
-  flex: 1 1 18rem;
-  min-width: 0;
-}
-
-.announcement-link {
-  color: var(--accent-fg);
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-decoration: underline;
-  white-space: nowrap;
-}
-
-/* --------------------------------------------------------------------------
- * Header and primary navigation
- * ------------------------------------------------------------------------ */
-
-.site-header {
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
-}
-
-.header-inner {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem 1.25rem;
-  flex-wrap: wrap;
-  padding-top: 0.7rem;
-  padding-bottom: 0.7rem;
-}
-
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  color: var(--fg);
-  text-decoration: none;
-}
-
-.brand-mark {
-  display: inline-grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  background: var(--fg);
-  color: var(--accent-fg);
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-
-.brand-name {
-  font-weight: 800;
-  font-size: 1.15rem;
-  letter-spacing: -0.02em;
-}
-
-.primary-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.15rem 0.9rem;
-  margin-right: auto;
-}
-
-.primary-nav a {
-  color: var(--muted);
-  text-decoration: none;
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  padding: 0.2rem 0;
-  border-bottom: 1px solid transparent;
-}
-
-.primary-nav a:hover {
-  color: var(--fg);
-  border-bottom-color: var(--fg);
-}
-
-.header-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  background: var(--fg);
-  color: var(--accent-fg);
-  border: 1px solid var(--border);
-  padding: 0.35rem 0.65rem;
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.header-cta:hover {
-  background: var(--surface);
-  color: var(--fg);
-}
-
-.header-cta:focus-visible {
-  outline-color: var(--fg);
 }
 
 .site-main {
@@ -2604,20 +2464,6 @@ h3 {
     align-items: start;
   }
 
-  .header-inner {
-    gap: 0.5rem 0.75rem;
-  }
-
-  .primary-nav {
-    order: 3;
-    width: 100%;
-    gap: 0.25rem 0.75rem;
-  }
-
-  .header-cta {
-    margin-left: auto;
-  }
-
   .site-dock {
     bottom: 0.6rem;
     width: calc(100% - 1.2rem);
@@ -2656,7 +2502,6 @@ h3 {
 }
 
 @media print {
-  .announcement-bar,
   .site-dock,
   .notification-toasts {
     display: none !important;

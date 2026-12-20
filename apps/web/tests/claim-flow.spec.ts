@@ -106,7 +106,7 @@ test("signed-out Work on this goes through login, records the claim, then redire
   await expect(page).toHaveURL(/\/login\?callbackUrl=/);
   const expectedCallback = `/api/claims/start?issue=${issueId}`;
   await expect(page.locator('input[name="callbackUrl"]')).toHaveValue(expectedCallback);
-  await expect(page.getByRole("heading", { name: "Sign in to OSQuest" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to MUGEN" })).toBeVisible();
 
   // Continue with GitHub: mocked authorize -> Auth.js callback -> start -> GitHub issue.
   await page.getByRole("button", { name: "Continue with GitHub" }).click();

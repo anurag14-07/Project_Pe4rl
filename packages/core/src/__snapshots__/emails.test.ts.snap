@@ -12,7 +12,7 @@ exports[`email templates > renders the approved submitter email 1`] = `
 <body style="margin:0;padding:24px;background:#f6f7f9;color:#16181d;font-family:system-ui,-apple-system,Segoe UI,sans-serif;line-height:1.5;">
 <main style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #d9dde5;border-radius:12px;padding:24px;">
 <h1 style="margin:0 0 16px;font-size:22px;">Submission approved</h1>
-<p style="margin:0 0 12px;">Good news: acme/widgets has been approved and listed on OSQuest.</p>
+<p style="margin:0 0 12px;">Good news: acme/widgets has been approved and listed on MUGEN.</p>
 <p style="margin:0 0 12px;">Repository: https://github.com/acme/widgets</p>
 <h2 style="margin:16px 0 8px;font-size:16px;">Curated summary</h2>
 <p style="margin:0 0 12px;">A curated widget CLI.</p>
@@ -24,7 +24,7 @@ exports[`email templates > renders the approved submitter email 1`] = `
   "subject": "Your submission was approved: acme/widgets",
   "text": "Submission approved
 
-Good news: acme/widgets has been approved and listed on OSQuest.
+Good news: acme/widgets has been approved and listed on MUGEN.
 Repository: https://github.com/acme/widgets
 
 Curated summary:

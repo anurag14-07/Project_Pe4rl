@@ -28,7 +28,7 @@ export async function generateMetadata({ params }: RepoPageProps): Promise<Metad
   if (repo === null || repo.status !== "listed") {
     return { title: pageTitle("Repository not found") };
   }
-  const description = repo.summary ?? repo.description ?? `${repo.fullName} on OSQuest`;
+  const description = repo.summary ?? repo.description ?? `${repo.fullName} on MUGEN`;
   return {
     title: pageTitle(repo.fullName),
     description,

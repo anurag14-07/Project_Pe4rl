@@ -1,6 +1,6 @@
-# OSQuest
+# MUGEN
 
-OSQuest lists a hand-curated set of open-source repositories and their open issues. Visitors
+MUGEN lists a hand-curated set of open-source repositories and their open issues. Visitors
 browse without an account; contributors sign in with GitHub, claim an issue, and earn points
 when their merged pull request closes it. Maintainers submit repositories, and the owner
 reviews them.
@@ -112,7 +112,7 @@ differ by runtime:
   `AI_RATING_ENABLED` (default `false`; must match whether the worker AI rater is configured).
 - **Worker:** `DATABASE_URL`, `GITHUB_TOKENS`, `REVALIDATE_SECRET`, `SITE_URL`; optional
   `LOG_LEVEL`. Email delivery: optional `RESEND_API_KEY`, `EMAIL_FROM` (default
-  `OSQuest <onboarding@resend.dev>`) and `CURATOR_EMAIL` for submission notifications;
+  `MUGEN <onboarding@resend.dev>`) and `CURATOR_EMAIL` for submission notifications;
   without `RESEND_API_KEY` queued emails stay pending. Optional AI ratings: set
   `AI_BASE_URL`, `AI_MODEL` and `AI_API_KEY` together to enable the worker AI rater;
   optional `AI_DAILY_CALL_BUDGET` (default 500 calls per UTC day). Leaving all three AI
@@ -189,8 +189,10 @@ missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order,
   coverage lives in `apps/web/tests/gamification-flow.spec.ts` (mocked GitHub OAuth as a
   seeded user).
 - The MUGEN monochrome visual redesign is live: fixed light `#F9F9F9` canvas, white
-  `#111111`-bordered cards, announcement strip, hero Git Cat, REPOS/OVERVIEW home
-  switcher, fixed bottom dock and cursor-reactive cat (respects reduced motion). Existing
+  `#111111`-bordered cards, hero Git Cat, REPOS/OVERVIEW home
+  switcher, fixed bottom dock and cursor-reactive cat (respects reduced motion). The top
+  announcement bar and site header are removed; navigation is through the bottom dock,
+  footer and in-page links. Existing
   Part 06–09 pages share the same CSS tokens and native-control styling; no UI dependency
   was added. The old theme toggle is removed because the shell is fixed light.
 - Not built yet: seasons and account deletion UI (design documented in
