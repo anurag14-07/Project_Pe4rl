@@ -11,6 +11,7 @@ import {
   readBoundedJsonBody,
   validateSameOriginJsonMutation,
 } from "@/lib/http-boundary";
+import { logRouteFailure } from "@/lib/logger";
 import { checkAccountRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 /**
@@ -82,8 +83,7 @@ export async function POST(request: Request): Promise<Response> {
     try {
       await getAuth().signOut({ redirect: false });
     } catch (error) {
-      const name = error instanceof Error ? error.name : "UnknownError";
-      console.error(`[api/account/delete] signout_failed ${name}`);
+      logRouteFailure("/api/account/delete", error, "signout_failed");
     }
 
     return Response.json(
@@ -94,8 +94,7 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof QueryInputError) {
       return jsonErrorResponse(400, "invalid_request");
     }
-    const name = error instanceof Error ? error.name : "UnknownError";
-    console.error(`[api/account/delete] ${name}`);
+    logRouteFailure("/api/account/delete", error);
     return jsonErrorResponse(500, "internal_error");
   }
 }

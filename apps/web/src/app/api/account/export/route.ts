@@ -2,6 +2,7 @@ import { exportAccount, QueryInputError } from "@osquest/db";
 import { getClaimActor } from "@/lib/claim-auth";
 import { getDb } from "@/lib/db";
 import { jsonErrorResponse, rateLimitedResponse } from "@/lib/http-boundary";
+import { logRouteFailure } from "@/lib/logger";
 import { checkAccountRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 /**
@@ -57,8 +58,7 @@ export async function GET(request: Request): Promise<Response> {
     if (error instanceof QueryInputError) {
       return jsonErrorResponse(400, "invalid_request");
     }
-    const name = error instanceof Error ? error.name : "UnknownError";
-    console.error(`[api/account/export] ${name}`);
+    logRouteFailure("/api/account/export", error);
     return jsonErrorResponse(500, "internal_error");
   }
 }

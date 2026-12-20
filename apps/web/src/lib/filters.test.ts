@@ -91,3 +91,82 @@ describe("buildQuery", () => {
     expect(buildQuery({ language: undefined }, null)).toBe("");
   });
 });
+
+describe("input handling: unicode and injection-like filters", () => {
+  it("accepts unicode filter values and trims surrounding whitespace", () => {
+    expect(
+      parseRepoCatalogParams({
+        language: "  Rust  ",
+        q: " 日本語 🚀 café ",
+        topic: "cli-tools",
+        license: "MIT",
+      }),
+    ).toMatchObject({
+      language: "Rust",
+      q: "日本語 🚀 café",
+      topic: "cli-tools",
+      license: "MIT",
+    });
+    expect(
+      parseIssuesExplorerParams({ label: "good first issue 🐛", language: "C#" }),
+    ).toMatchObject({ label: "good first issue 🐛", language: "C#" });
+  });
+
+  it("drops unicode whitespace-only values back to undefined", () => {
+    expect(
+      parseRepoCatalogParams({ language: "\u00a0\u3000\t", q: "   ", minStars: "\u00a0100" }),
+    ).toMatchObject({ language: undefined, q: undefined });
+  });
+
+  it("treats SQL/HTML metacharacters as inert literal filter text", () => {
+    const injection = "x'); DROP TABLE users; --";
+    const html = "<script>alert(1)</script>";
+    const params = parseRepoCatalogParams({ q: injection, language: html });
+    expect(params.q).toBe(injection);
+    expect(params.language).toBe(html);
+    // buildQuery percent-encodes metacharacters instead of emitting raw SQL/HTML.
+    const query = buildQuery({ q: injection, language: html });
+    expect(query).not.toContain("'");
+    expect(query).not.toContain("<");
+    expect(query).toContain("DROP+TABLE");
+    expect(query).toContain("%3Cscript%3E");
+  });
+
+  it("silently drops filters over their length bounds instead of truncating", () => {
+    const tooLong = "a".repeat(201);
+    expect(parseRepoCatalogParams({ q: tooLong }).q).toBeUndefined();
+    expect(parseRepoCatalogParams({ q: "a".repeat(200) }).q).toHaveLength(200);
+    expect(parseRepoCatalogParams({ language: "a".repeat(101) }).language).toBeUndefined();
+    expect(parseRepoCatalogParams({ cursor: "a".repeat(4097) }).cursor).toBeUndefined();
+    expect(parseIssuesExplorerParams({ label: "a".repeat(101) }).label).toBeUndefined();
+  });
+
+  it("rejects out-of-range, non-integer and hostile numeric values", () => {
+    for (const minStars of ["-1", "1.5", "1000001", "1e10", "Infinity", "NaN", "0x10", "100abc"]) {
+      expect(parseRepoCatalogParams({ minStars }).minStars).toBeUndefined();
+    }
+    expect(parseRepoCatalogParams({ minStars: "0" }).minStars).toBe(0);
+    expect(parseRepoCatalogParams({ minStars: "1000000" }).minStars).toBe(1_000_000);
+    expect(parseRepoCatalogParams({ pushedWithinDays: "0" }).pushedWithinDays).toBeUndefined();
+    expect(parseRepoCatalogParams({ pushedWithinDays: "3651" }).pushedWithinDays).toBeUndefined();
+  });
+
+  it("ignores extra search params and takes only the first value of repeated params", () => {
+    const params = parseRepoCatalogParams({
+      sort: ["stars", "newest"],
+      language: ["Go", "Rust"],
+      unexpected: "value",
+      __proto__: "polluted",
+    });
+    expect(params.sort).toBe("stars");
+    expect(params.language).toBe("Go");
+    expect("unexpected" in params).toBe(false);
+    expect(Object.hasOwn(Object.prototype, "polluted")).toBe(false);
+  });
+
+  it("accepts control characters only as inert strings within bounds", () => {
+    const params = parseRepoCatalogParams({ q: "line1\nline2\u0000end" });
+    expect(params.q).toBe("line1\nline2\u0000end");
+    expect(buildQuery({ q: params.q }).includes("\n")).toBe(false);
+  });
+});

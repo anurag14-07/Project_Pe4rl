@@ -12,6 +12,7 @@ import {
   rateLimitedPageResponse,
 } from "@/lib/claims";
 import { getDb } from "@/lib/db";
+import { logRouteFailure } from "@/lib/logger";
 import { checkClaimRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 /**
@@ -25,8 +26,8 @@ import { checkClaimRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
  */
 export const dynamic = "force-dynamic";
 
-function internalFailure(): Response {
-  console.error("[api/claims/start] internal_error");
+function internalFailure(error?: unknown): Response {
+  logRouteFailure("/api/claims/start", error, "internal_error");
   return noStoreRedirect(claimErrorRedirect("invalid_request"), 303);
 }
 
@@ -72,7 +73,7 @@ export async function GET(request: Request): Promise<Response> {
       return noStoreRedirect(claimErrorRedirect(outcome.body.error), 303);
     }
     if (!isAllowedGitHubIssueUrl(outcome.body.issueUrl)) {
-      console.error("[api/claims/start] rejected_non_github_url");
+      logRouteFailure("/api/claims/start", undefined, "rejected_non_github_url");
       return noStoreRedirect(claimErrorRedirect("invalid_request"), 303);
     }
     return noStoreRedirect(outcome.body.issueUrl, 303);
@@ -80,6 +81,6 @@ export async function GET(request: Request): Promise<Response> {
     if (error instanceof QueryInputError) {
       return noStoreRedirect(claimErrorRedirect("invalid_request"), 303);
     }
-    return internalFailure();
+    return internalFailure(error);
   }
 }

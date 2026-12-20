@@ -5,6 +5,7 @@ import { revalidateTag } from "next/cache";
 import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { readBoundedJsonBody } from "@/lib/http-boundary";
+import { logRouteFailure } from "@/lib/logger";
 import { checkRevalidateRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 /**
@@ -92,8 +93,7 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof QueryInputError) {
       return json({ error: "invalid_request" }, 400);
     }
-    const name = error instanceof Error ? error.name : "UnknownError";
-    console.error(`[api/revalidate] ${name}`);
+    logRouteFailure("/api/revalidate", error);
     return json({ error: "internal_error" }, 500);
   }
 }

@@ -10,6 +10,7 @@ import {
 } from "@/lib/admin-review";
 import { getDb } from "@/lib/db";
 import { rateLimitedResponse } from "@/lib/http-boundary";
+import { logRouteFailure } from "@/lib/logger";
 import { checkAdminMutationRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 /**
@@ -103,8 +104,7 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof QueryInputError) {
       return respond({ ok: false, error: "invalid_request" }, 400);
     }
-    const name = error instanceof Error ? error.name : "UnknownError";
-    console.error(`[admin/review] ${name}`);
+    logRouteFailure("/api/admin/review", error);
     return respond({ ok: false, error: "internal_error" }, 500);
   }
 }

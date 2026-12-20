@@ -11,6 +11,7 @@ import {
   parseLeaderboardParams,
   searchParamsRecord,
 } from "@/lib/gamification";
+import { logRouteFailure } from "@/lib/logger";
 
 /**
  * Signed-in "jump to me" endpoint for the leaderboard. Returns the user's
@@ -88,8 +89,7 @@ export async function GET(request: Request): Promise<Response> {
     if (isInvalidCursor) {
       return jsonResponse({ ok: false, error: "invalid_cursor" }, 400);
     }
-    const name = error instanceof Error ? error.name : "UnknownError";
-    console.error(`[api/leaderboard/me] ${name}`);
+    logRouteFailure("/api/leaderboard/me", error);
     return jsonResponse({ ok: false, error: "internal_error" }, 500);
   }
 }

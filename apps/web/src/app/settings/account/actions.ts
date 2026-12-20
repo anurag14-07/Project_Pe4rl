@@ -7,6 +7,7 @@ import { getAuth } from "@/auth";
 import { parseAccountDeleteConfirmation } from "@/lib/account";
 import { getClaimActor } from "@/lib/claim-auth";
 import { getDb } from "@/lib/db";
+import { logRouteFailure } from "@/lib/logger";
 import { checkAccountRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 const ACCOUNT_PATH = "/settings/account";
@@ -47,8 +48,7 @@ export async function deleteAccountAction(formData: FormData): Promise<void> {
   try {
     result = await deleteAccount(db, { userId: access.actor.id, now: new Date() });
   } catch (error) {
-    const name = error instanceof Error ? error.name : "UnknownError";
-    console.error(`[settings/account] delete_failed ${name}`);
+    logRouteFailure("/settings/account", error, "delete_failed");
     redirect(errorRedirect("internal_error"));
   }
   if (result.kind === "not_found") {
@@ -58,8 +58,7 @@ export async function deleteAccountAction(formData: FormData): Promise<void> {
   try {
     await getAuth().signOut({ redirect: false });
   } catch (error) {
-    const name = error instanceof Error ? error.name : "UnknownError";
-    console.error(`[settings/account] signout_failed ${name}`);
+    logRouteFailure("/settings/account", error, "signout_failed");
   }
   redirect("/?account=deleted");
 }

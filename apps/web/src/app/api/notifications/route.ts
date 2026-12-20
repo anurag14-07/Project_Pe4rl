@@ -18,6 +18,7 @@ import {
   readBoundedJsonBody,
   validateSameOriginJsonMutation,
 } from "@/lib/http-boundary";
+import { logRouteFailure } from "@/lib/logger";
 import { checkNotificationRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 /**
@@ -66,8 +67,7 @@ export async function GET(): Promise<Response> {
     }));
     return jsonResponse({ ok: true, notifications });
   } catch (error) {
-    const name = error instanceof Error ? error.name : "UnknownError";
-    console.error(`[api/notifications] GET ${name}`);
+    logRouteFailure("/api/notifications", error, "get_failed");
     return jsonResponse({ ok: false, error: "internal_error" }, 500);
   }
 }
@@ -132,8 +132,7 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof QueryInputError) {
       return jsonResponse({ ok: false, error: "invalid_request" }, 400);
     }
-    const name = error instanceof Error ? error.name : "UnknownError";
-    console.error(`[api/notifications] POST ${name}`);
+    logRouteFailure("/api/notifications", error, "post_failed");
     return jsonResponse({ ok: false, error: "internal_error" }, 500);
   }
 }

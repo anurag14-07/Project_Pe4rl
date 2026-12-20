@@ -24,7 +24,14 @@ function recordOf(input: SearchParamsInput): Record<string, string> {
 const optionalText = (max: number) => z.string().trim().min(1).max(max).optional().catch(undefined);
 
 const optionalInt = (min: number, max: number) =>
-  z.coerce.number().int().min(min).max(max).optional().catch(undefined);
+  z
+    .string()
+    .trim()
+    .regex(/^\d{1,12}$/)
+    .transform((value) => Number(value))
+    .refine((value) => Number.isSafeInteger(value) && value >= min && value <= max)
+    .optional()
+    .catch(undefined);
 
 const optionalCursor = z.string().trim().min(1).max(4096).optional().catch(undefined);
 

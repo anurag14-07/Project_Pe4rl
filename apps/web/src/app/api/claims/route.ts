@@ -11,6 +11,7 @@ import {
 } from "@/lib/claims";
 import { getDb } from "@/lib/db";
 import { readBoundedJsonBody, validateSameOriginJsonMutation } from "@/lib/http-boundary";
+import { logRouteFailure } from "@/lib/logger";
 import { checkClaimRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 /**
@@ -86,8 +87,7 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof QueryInputError) {
       return claimJsonResponse({ ok: false, error: "invalid_request" }, 400);
     }
-    const name = error instanceof Error ? error.name : "UnknownError";
-    console.error(`[api/claims] ${name}`);
+    logRouteFailure("/api/claims", error);
     return claimJsonResponse({ ok: false, error: "internal_error" }, 500);
   }
 }
