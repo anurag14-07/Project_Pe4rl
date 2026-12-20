@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 
 /**
@@ -10,7 +11,30 @@ import { expect, type Page, test } from "@playwright/test";
  * with at least one claimable issue; the claim test skips when none exists.
  */
 
-const MOCK_OAUTH_LOGIN = "e2e-claimer";
+const MOCK_OAUTH_LOGIN = "seed-user-02";
+
+/** Deterministic UUIDs mirroring packages/db/src/seed-ids.ts for test selection. */
+function seededUuid(key: string): string {
+  const hex = createHash("sha256").update(`osquest-seed:${key}`).digest("hex").slice(0, 32);
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `4${hex.slice(13, 16)}`,
+    `8${hex.slice(17, 20)}`,
+    hex.slice(20, 32),
+  ].join("-");
+}
+
+/**
+ * Seed claims for seed-user-02 (user index 1) cover issue indexes 1, 21 and 41
+ * with status `merged`. Claiming those again returns `duplicate_claim`; any
+ * other open issue is claimable (re-claiming an active claim is idempotent).
+ */
+const FINISHED_CLAIM_ISSUES = new Set([
+  seededUuid("issue:2"),
+  seededUuid("issue:22"),
+  seededUuid("issue:42"),
+]);
 
 async function mockGitHubBrowserRoutes(page: Page): Promise<void> {
   await page.route(
@@ -24,17 +48,17 @@ async function mockGitHubBrowserRoutes(page: Page): Promise<void> {
     },
   );
 
-  await page.route("https://github.com/login/oauth/authorize**", async (route) => {
+  await page.route(/^https:\/\/github\.com\/login\/oauth\/authorize/, async (route) => {
     const url = new URL(route.request().url());
     const redirectUri = url.searchParams.get("redirect_uri");
     const state = url.searchParams.get("state");
-    if (redirectUri === null || state === null) {
+    if (redirectUri === null) {
       await route.abort();
       return;
     }
     const callback = new URL(redirectUri);
     callback.searchParams.set("code", "e2e-mock-code");
-    callback.searchParams.set("state", state);
+    if (state !== null) callback.searchParams.set("state", state);
     await route.fulfill({ status: 302, headers: { location: callback.toString() } });
   });
 }
@@ -45,15 +69,36 @@ test("signed-out Work on this goes through login, records the claim, then redire
   await mockGitHubBrowserRoutes(page);
   await page.goto("/issues");
 
-  const workLink = page.locator('a[data-testid="work-on"]').first();
-  if ((await workLink.count()) === 0) {
+  const workLinks = page.locator('a[data-testid="work-on"]');
+  const linkCount = await workLinks.count();
+  if (linkCount === 0) {
     test.skip(true, "No claimable issue with points in the seeded database.");
     return;
   }
 
-  const href = await workLink.getAttribute("href");
+  // Pick an issue without a seeded merged/rejected claim for this identity so
+  // the test stays repeatable across runs against the same dev database.
+  let workLink = workLinks.first();
+  let href: string | null = null;
+  for (let index = 0; index < linkCount; index += 1) {
+    const candidate = workLinks.nth(index);
+    const candidateHref = await candidate.getAttribute("href");
+    const candidateIssueId = candidateHref
+      ? new URL(candidateHref, "http://127.0.0.1").searchParams.get("issue")
+      : null;
+    if (candidateIssueId !== null && !FINISHED_CLAIM_ISSUES.has(candidateIssueId)) {
+      workLink = candidate;
+      href = candidateHref;
+      break;
+    }
+  }
+  if (href === null) {
+    test.skip(true, "No repeatable claimable issue on the first issues page.");
+    return;
+  }
+
   expect(href).toMatch(/^\/api\/claims\/start\?issue=[0-9a-f-]{36}$/);
-  const issueId = new URL(href as string, "http://127.0.0.1").searchParams.get("issue");
+  const issueId = new URL(href, "http://127.0.0.1").searchParams.get("issue");
   expect(issueId).not.toBeNull();
 
   // Signed-out click lands on the login interstitial preserving intent.

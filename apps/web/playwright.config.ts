@@ -1,7 +1,10 @@
 import { defineConfig } from "@playwright/test";
 
 const PORT = 3100;
-const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${PORT}`;
+// Next 16 builds route-handler request URLs from its own hostname (`localhost`
+// for `next start`), not the Host header. Keep the browser on `localhost` so
+// Auth.js callback URLs and cookies share one origin during local E2E runs.
+const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? `http://localhost:${PORT}`;
 
 export default defineConfig({
   testDir: "./tests",

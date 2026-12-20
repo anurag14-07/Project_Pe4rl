@@ -11,10 +11,10 @@ const MOCK_TOKEN_RESPONSE = {
 };
 
 const MOCK_USER = {
-  id: 990001,
-  login: "e2e-claimer",
-  name: "E2E Claimer",
-  avatar_url: "https://avatars.githubusercontent.com/u/990001",
+  id: 1000002,
+  login: "seed-user-02",
+  name: "Seed User 2",
+  avatar_url: "https://avatars.example.invalid/u/2",
   email: null,
 };
 
