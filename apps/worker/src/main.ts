@@ -1,13 +1,14 @@
 import { loadAiConfig } from "@osquest/config";
-import { createDb } from "@osquest/db";
+import { createDb, safeDatabaseErrorCode } from "@osquest/db";
 import { createGitHubClient } from "@osquest/github";
-import pino from "pino";
 import { createAiRuntime } from "./ai/runtime";
 import { assertDirectDatabaseUrl, createPgBoss, registerBoss, resolveBossIntervals } from "./boss";
 import { checkDatabase } from "./db-check";
+import { createWorkerErrorReporter } from "./error-tracking";
 import { DbETagStore } from "./etag-db";
 import { RealGitHubAdapter } from "./github-port";
 import { startHealthServer } from "./health";
+import { createWorkerLogger } from "./logging";
 import { createRuntime } from "./runtime";
 import { selectedJobNames } from "./schedule";
 
@@ -26,9 +27,11 @@ function parseOnlyFlag(argv: readonly string[]): string[] | undefined {
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
   const { workerEnv } = await import("@osquest/config/worker");
-  const logger = pino({
-    level: workerEnv.LOG_LEVEL,
-    redact: ["req.headers.authorization", "headers.authorization"],
+  const logger = createWorkerLogger(workerEnv.LOG_LEVEL);
+  const errorReporter = createWorkerErrorReporter({
+    ...(workerEnv.SENTRY_DSN !== undefined ? { dsn: workerEnv.SENTRY_DSN } : {}),
+    environment: workerEnv.NODE_ENV,
+    logger,
   });
 
   assertDirectDatabaseUrl(workerEnv.DATABASE_URL);
@@ -43,7 +46,10 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   const only = parseOnlyFlag(argv) ?? workerEnv.WORKER_ONLY_JOBS;
   const selected = selectedJobNames(only);
 
-  const handle = createDb(workerEnv.DATABASE_URL, { max: 10 });
+  const handle = createDb(workerEnv.DATABASE_URL, {
+    max: 10,
+    onPoolError: (code) => logger.warn({ code }, "database pool client error"),
+  });
   const github = new RealGitHubAdapter(
     createGitHubClient({
       tokens: workerEnv.GITHUB_TOKENS,
@@ -52,6 +58,12 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   );
   const intervals = resolveBossIntervals(workerEnv);
   const boss = createPgBoss(workerEnv.DATABASE_URL, intervals);
+  // pg-boss forwards pool errors (for example idle clients dropped during a
+  // database restart/failover) as `error` events. Without a listener Node
+  // terminates the process; log the safe code and let pg-boss reconnect.
+  boss.on("error", (error) => {
+    logger.warn({ code: safeDatabaseErrorCode(error) }, "pg-boss pool error");
+  });
   const abort = new AbortController();
   const ai = createAiRuntime(loadAiConfig());
 
@@ -66,6 +78,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     revalidateSecret: workerEnv.REVALIDATE_SECRET,
     isDev: workerEnv.NODE_ENV !== "production",
     ai,
+    errorReporter,
     email: {
       resendApiKey: workerEnv.RESEND_API_KEY ?? null,
       from: workerEnv.EMAIL_FROM,

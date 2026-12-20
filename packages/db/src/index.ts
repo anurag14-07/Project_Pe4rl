@@ -4,5 +4,11 @@
  */
 export const PACKAGE_NAME = "@osquest/db";
 
-export { createDb, type Database, type DatabaseHandle } from "./client";
+export {
+  type CreateDbOptions,
+  createDb,
+  type Database,
+  type DatabaseHandle,
+  safeDatabaseErrorCode,
+} from "./client";
 export * from "./queries";
