@@ -188,12 +188,17 @@ missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order,
   `evaluate-decorations` job awards unlocks after merged claims and nightly. Playwright
   coverage lives in `apps/web/tests/gamification-flow.spec.ts` (mocked GitHub OAuth as a
   seeded user).
+- The MUGEN monochrome visual redesign is live: fixed light `#F9F9F9` canvas, white
+  `#111111`-bordered cards, announcement strip, hero Git Cat, REPOS/OVERVIEW home
+  switcher, fixed bottom dock and cursor-reactive cat (respects reduced motion). Existing
+  Part 06–09 pages share the same CSS tokens and native-control styling; no UI dependency
+  was added. The old theme toggle is removed because the shell is fixed light.
 - Not built yet: seasons and account deletion UI (design documented in
-  `docs/CLAIM_FLOW.md`), and the GITFORGE visual redesign (existing dark emerald
-  styling stays until that work starts).
+  `docs/CLAIM_FLOW.md`).
 - No UI library or Radix is used: a single hand-written CSS-variables stylesheet plus
-  native form controls keeps the public site's JS tiny. Tailwind, if introduced by the
-  GITFORGE redesign, needs approval and a documented decision.
+  native form controls keeps the public site's JS tiny. The MUGEN redesign uses the same
+  CSS-first approach; Tailwind or another UI dependency would need approval and a
+  documented decision.
 - Integration tests use a **separate** database via `TEST_DATABASE_URL` (environment or git-ignored `.env.test.local`); the guard in `@osquest/config` refuses to run when it is missing or points at the same database as `DATABASE_URL`. Locally, Compose creates `osquest_test` next to `osquest_dev` (init script on first start; `pnpm db:reset:local` recreates both). CI uses one Postgres 16 service container with two databases (`osquest` and `osquest_test`).
 - `docker-compose.yml` is for local development only. Development may use a hosted Neon
   Postgres in the Singapore region via `.env`; production uses managed Postgres and
