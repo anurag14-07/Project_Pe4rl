@@ -45,4 +45,26 @@ describe("Part 07 job schedules", () => {
     expect(() => parseJobPayload("check-submissions", { limit: 0 })).toThrow(/Invalid payload/);
     expect(() => parseJobPayload("send-emails", { limit: 1000 })).toThrow(/Invalid payload/);
   });
+
+  it("registers Part 09 evaluate-decorations nightly and validates its payloads", () => {
+    const config = JOB_SCHEDULES["evaluate-decorations"];
+    expect(config.cron).toBe("15 4 * * *");
+    expect(config.localConcurrency).toBe(1);
+    expect(parseJobPayload("evaluate-decorations", {})).toEqual({});
+    expect(
+      parseJobPayload("evaluate-decorations", {
+        userId: "11111111-1111-4111-8111-111111111111",
+        batchSize: 50,
+      }),
+    ).toEqual({
+      userId: "11111111-1111-4111-8111-111111111111",
+      batchSize: 50,
+    });
+    expect(() => parseJobPayload("evaluate-decorations", { batchSize: 0 })).toThrow(
+      /Invalid payload/,
+    );
+    expect(() => parseJobPayload("evaluate-decorations", { userId: "not-a-uuid" })).toThrow(
+      /Invalid payload/,
+    );
+  });
 });

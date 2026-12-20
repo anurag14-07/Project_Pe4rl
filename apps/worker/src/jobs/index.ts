@@ -3,6 +3,7 @@ import type { JobHandler } from "../runner";
 import { checkSubmissionsHandler } from "./check-submissions";
 import { detectReversalsHandler } from "./detect-reversals";
 import { discoverReposHandler } from "./discover-repos";
+import { evaluateDecorationsHandler } from "./evaluate-decorations";
 import { expireClaimsHandler } from "./expire-claims";
 import { rateAiHandler } from "./rate-ai";
 import { recomputeTrendingHandler } from "./recompute-trending";
@@ -32,4 +33,5 @@ export const JOB_HANDLERS: Readonly<Record<JobName, JobHandler>> = Object.freeze
   "expire-claims": expireClaimsHandler as JobHandler<"expire-claims">,
   "check-submissions": checkSubmissionsHandler as JobHandler<"check-submissions">,
   "send-emails": sendEmailsHandler as JobHandler<"send-emails">,
+  "evaluate-decorations": evaluateDecorationsHandler as JobHandler<"evaluate-decorations">,
 });

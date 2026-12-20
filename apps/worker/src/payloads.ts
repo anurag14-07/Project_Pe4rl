@@ -16,6 +16,7 @@ export const JOB_NAMES = [
   "expire-claims",
   "check-submissions",
   "send-emails",
+  "evaluate-decorations",
 ] as const;
 
 export type JobName = (typeof JOB_NAMES)[number];
@@ -112,6 +113,14 @@ export const sendEmailsPayloadSchema = z
   .strict();
 export type SendEmailsPayload = z.infer<typeof sendEmailsPayloadSchema>;
 
+export const evaluateDecorationsPayloadSchema = z
+  .object({
+    userId: uuidSchema.optional(),
+    batchSize: z.number().int().min(1).max(1000).optional(),
+  })
+  .strict();
+export type EvaluateDecorationsPayload = z.infer<typeof evaluateDecorationsPayloadSchema>;
+
 export const jobPayloadSchemas = {
   "discover-repos": discoverReposPayloadSchema,
   "sync-repo": repoJobPayloadSchema,
@@ -128,6 +137,7 @@ export const jobPayloadSchemas = {
   "expire-claims": emptyPayloadSchema,
   "check-submissions": checkSubmissionsPayloadSchema,
   "send-emails": sendEmailsPayloadSchema,
+  "evaluate-decorations": evaluateDecorationsPayloadSchema,
 } as const;
 
 export type JobPayload<TName extends JobName = JobName> = z.infer<

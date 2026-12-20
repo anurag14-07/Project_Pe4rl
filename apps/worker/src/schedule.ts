@@ -94,6 +94,13 @@ export const JOB_SCHEDULES: Readonly<Record<JobName, JobScheduleConfig>> = Objec
     localConcurrency: 1,
     queue: { ...BASE_QUEUE, expireInSeconds: 300, retryDelay: 10 },
   },
+  // Part 09: nightly deterministic decoration sweep; per-user runs are enqueued
+  // by verify-claims after awards.
+  "evaluate-decorations": {
+    cron: "15 4 * * *",
+    localConcurrency: 1,
+    queue: { ...BASE_QUEUE, expireInSeconds: 1800 },
+  },
 });
 
 export function deadLetterQueueName(name: JobName): string {

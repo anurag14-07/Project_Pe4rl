@@ -188,6 +188,7 @@ async function processClaim(
     // "unknown" is treated as false so no test bonus is granted.
     touchesTests: pr.testsTouched === "yes",
     now,
+    siteUrl: ctx.siteUrl,
   });
   switch (awardResult.kind) {
     case "awarded":
@@ -257,6 +258,20 @@ export async function verifyClaimsHandler(
       }
       if (awardedForUser > 0) {
         abuseFlagged += await flagAbuseIfNeeded(ctx, user, now);
+        try {
+          await ctx.enqueue(
+            "evaluate-decorations",
+            { userId: user.userId },
+            { singletonKey: `evaluate-decorations:${user.userId}` },
+          );
+        } catch (error) {
+          ctx.stats.errors.push({
+            kind: "enqueue",
+            message: `evaluate-decorations ${user.userId}: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          });
+        }
       }
       usersChecked += 1;
     } catch (error) {
