@@ -60,6 +60,19 @@ export const httpCache = pgTable(
   ],
 );
 
+/** Postgres-backed fixed-window counters for write-endpoint rate limits. */
+export const rateLimitBuckets = pgTable(
+  "rate_limit_buckets",
+  {
+    bucketKey: text("bucket_key").primaryKey(),
+    windowStartedAt: timestamptz("window_started_at"),
+    hitCount: integer("hit_count").notNull(),
+    createdAt: timestamptz("created_at"),
+    updatedAt: timestamptz("updated_at"),
+  },
+  (table) => [check("rate_limit_buckets_hit_count_check", sql`${table.hitCount} > 0`)],
+);
+
 export const aiDailyUsage = pgTable(
   "ai_daily_usage",
   {

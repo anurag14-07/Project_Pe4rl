@@ -38,6 +38,8 @@ export const users = pgTable(
     createdAt: timestamptz("created_at"),
     updatedAt: timestamptz("updated_at"),
     bannedAt: timestamp("banned_at", { withTimezone: true, mode: "date" }),
+    /** Set when the owner deletes their account (tombstone; ledger/claims kept). */
+    deletedAt: timestamp("deleted_at", { withTimezone: true, mode: "date" }),
     /** Oldest-checked-first cursor for verify-claims. */
     claimsCheckedAt: timestamp("claims_checked_at", { withTimezone: true, mode: "date" }),
     abuseFlaggedAt: timestamp("abuse_flagged_at", { withTimezone: true, mode: "date" }),

@@ -64,6 +64,13 @@
       "when": 1797724621289,
       "tag": "0008_gamification",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797735117876,
+      "tag": "0009_good_nightshade",
+      "breakpoints": true
     }
   ]
 }
