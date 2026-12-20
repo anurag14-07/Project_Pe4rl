@@ -846,4 +846,196 @@ describe("migrations", () => {
       }
     }
   });
+
+  it("restricts web and worker database roles to least privilege", async () => {
+    const client = new Client({ connectionString: resolveSafeTestDatabaseUrl() });
+    await client.connect();
+
+    async function deniedAs(
+      role: "osquest_web" | "osquest_worker",
+      text: string,
+      params: unknown[] = [],
+    ): Promise<void> {
+      await client.query("BEGIN");
+      try {
+        await client.query(`SET LOCAL ROLE ${role}`);
+        let failure: unknown;
+        try {
+          await client.query(text, params);
+        } catch (error) {
+          failure = error;
+        }
+        expect(errorCode(failure)).toBe("42501");
+      } finally {
+        await client.query("ROLLBACK");
+      }
+    }
+
+    try {
+      await resetToEmptySchema(client);
+      await migrate(drizzle(client), { migrationsFolder });
+
+      const roles = await client.query<{
+        rolname: string;
+        rolsuper: boolean;
+        rolcanlogin: boolean;
+        rolcreatedb: boolean;
+        rolcreaterole: boolean;
+        rolbypassrls: boolean;
+      }>(
+        `SELECT rolname, rolsuper, rolcanlogin, rolcreatedb, rolcreaterole, rolbypassrls
+         FROM pg_roles WHERE rolname IN ('osquest_web', 'osquest_worker') ORDER BY rolname`,
+      );
+      expect(roles.rows).toEqual([
+        {
+          rolname: "osquest_web",
+          rolsuper: false,
+          rolcanlogin: false,
+          rolcreatedb: false,
+          rolcreaterole: false,
+          rolbypassrls: false,
+        },
+        {
+          rolname: "osquest_worker",
+          rolsuper: false,
+          rolcanlogin: false,
+          rolcreatedb: false,
+          rolcreaterole: false,
+          rolbypassrls: false,
+        },
+      ]);
+
+      const privilege = await client.query<{
+        web_select: boolean;
+        web_insert: boolean;
+        web_update: boolean;
+        web_delete: boolean;
+        web_issues_insert: boolean;
+        worker_select: boolean;
+        worker_insert: boolean;
+        worker_update: boolean;
+        worker_delete: boolean;
+        worker_users_insert: boolean;
+      }>(
+        `SELECT
+           has_table_privilege('osquest_web', 'public.point_events', 'SELECT') AS web_select,
+           has_table_privilege('osquest_web', 'public.point_events', 'INSERT') AS web_insert,
+           has_table_privilege('osquest_web', 'public.point_events', 'UPDATE') AS web_update,
+           has_table_privilege('osquest_web', 'public.point_events', 'DELETE') AS web_delete,
+           has_table_privilege('osquest_web', 'public.issues', 'INSERT') AS web_issues_insert,
+           has_table_privilege('osquest_worker', 'public.point_events', 'SELECT') AS worker_select,
+           has_table_privilege('osquest_worker', 'public.point_events', 'INSERT') AS worker_insert,
+           has_table_privilege('osquest_worker', 'public.point_events', 'UPDATE') AS worker_update,
+           has_table_privilege('osquest_worker', 'public.point_events', 'DELETE') AS worker_delete,
+           has_table_privilege('osquest_worker', 'public.users', 'INSERT') AS worker_users_insert`,
+      );
+      expect(privilege.rows).toEqual([
+        {
+          web_select: true,
+          web_insert: false,
+          web_update: false,
+          web_delete: false,
+          web_issues_insert: false,
+          worker_select: true,
+          worker_insert: true,
+          worker_update: false,
+          worker_delete: false,
+          worker_users_insert: false,
+        },
+      ]);
+
+      const matviewOwners = await client.query<{ matviewname: string; owner: string }>(
+        `SELECT c.relname AS matviewname, pg_get_userbyid(c.relowner) AS owner
+         FROM pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public' AND c.relkind = 'm'
+         ORDER BY c.relname`,
+      );
+      expect(matviewOwners.rows).toEqual([
+        { matviewname: "leaderboard_all_time", owner: "osquest_worker" },
+        { matviewname: "leaderboard_language", owner: "osquest_worker" },
+        { matviewname: "leaderboard_monthly", owner: "osquest_worker" },
+      ]);
+
+      const pgbossSchema = await client.query<{ owner: string }>(
+        `SELECT pg_get_userbyid(nspowner) AS owner FROM pg_namespace WHERE nspname = 'pgboss'`,
+      );
+      expect(pgbossSchema.rows).toEqual([{ owner: "osquest_worker" }]);
+
+      const seeded = await client.query<{ id: string }>(
+        "INSERT INTO users (github_id, login) VALUES (990001, 'role-test-user') RETURNING id",
+      );
+      const userId = seeded.rows[0]?.id;
+      if (userId === undefined) throw new Error("Role test fixture missing");
+      const ledgerSql =
+        "INSERT INTO point_events (user_id, pr_node_id, pr_url, points, reason) VALUES ($1, 'PR_role_test', 'https://github.com/example/repo/pull/1', 10, 'merged_pr')";
+
+      // Web role: read access and its own writes work; ledger and worker tables are read-only.
+      await client.query("BEGIN");
+      try {
+        await client.query("SET LOCAL ROLE osquest_web");
+        const ledger = await client.query<{ count: string }>(
+          "SELECT count(*)::text AS count FROM point_events",
+        );
+        expect(ledger.rows).toEqual([{ count: "0" }]);
+        const boards = await client.query("SELECT total_points FROM leaderboard_all_time LIMIT 1");
+        expect(boards.rows).toEqual([]);
+        await client.query("UPDATE users SET profile_public = false WHERE id = $1::uuid", [userId]);
+        await client.query(
+          "INSERT INTO rate_limit_buckets (bucket_key, window_started_at, hit_count) VALUES ('role:test', now(), 1) ON CONFLICT (bucket_key) DO UPDATE SET hit_count = rate_limit_buckets.hit_count + 1",
+        );
+      } finally {
+        await client.query("ROLLBACK");
+      }
+      await deniedAs("osquest_web", ledgerSql, [userId]);
+      await deniedAs("osquest_web", "UPDATE point_events SET points = 1 WHERE true");
+      await deniedAs("osquest_web", "DELETE FROM point_events WHERE true");
+      await deniedAs(
+        "osquest_web",
+        `INSERT INTO issues (
+           github_id, node_id, repo_id, number, title, state,
+           github_created_at, github_updated_at, rating, points
+         ) VALUES (990011, 'I_role_denied', gen_random_uuid(), 1, 'denied', 'open', now(), now(), 600, 60)`,
+      );
+      await deniedAs("osquest_web", "DELETE FROM users WHERE id = $1::uuid", [userId]);
+
+      // Worker role: can append to the ledger and refresh matviews; cannot mutate the ledger.
+      await client.query("BEGIN");
+      try {
+        await client.query("SET LOCAL ROLE osquest_worker");
+        await client.query(ledgerSql, [userId]);
+        const inserted = await client.query<{ count: string }>(
+          "SELECT count(*)::text AS count FROM point_events",
+        );
+        expect(inserted.rows).toEqual([{ count: "1" }]);
+        await client.query("UPDATE users SET claims_checked_at = now() WHERE id = $1::uuid", [
+          userId,
+        ]);
+      } finally {
+        await client.query("ROLLBACK");
+      }
+      await deniedAs("osquest_worker", "UPDATE point_events SET points = 1 WHERE true");
+      await deniedAs("osquest_worker", "DELETE FROM point_events WHERE true");
+      await deniedAs(
+        "osquest_worker",
+        "INSERT INTO users (github_id, login) VALUES (990002, 'worker-denied')",
+      );
+
+      await client.query("SET ROLE osquest_worker");
+      try {
+        await client.query("REFRESH MATERIALIZED VIEW CONCURRENTLY leaderboard_all_time");
+        await client.query("REFRESH MATERIALIZED VIEW CONCURRENTLY leaderboard_monthly");
+        await client.query("REFRESH MATERIALIZED VIEW CONCURRENTLY leaderboard_language");
+      } finally {
+        await client.query("RESET ROLE");
+      }
+    } finally {
+      try {
+        await resetToEmptySchema(client);
+        await migrate(drizzle(client), { migrationsFolder });
+      } finally {
+        await client.end();
+      }
+    }
+  });
 });

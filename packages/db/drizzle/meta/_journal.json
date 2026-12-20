@@ -71,6 +71,13 @@
       "when": 1797735117876,
       "tag": "0009_good_nightshade",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797779199110,
+      "tag": "0010_least_privilege_roles",
+      "breakpoints": true
     }
   ]
 }
