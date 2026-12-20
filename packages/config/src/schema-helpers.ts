@@ -8,6 +8,22 @@ export const logLevelSchema = z
   .enum(logLevels, { error: `must be one of: ${logLevels.join(", ")}` })
   .default("info");
 
+/**
+ * Optional Sentry-compatible DSN (`https://<public-key>@<host>/<project-id>`).
+ * The web app and worker parse it again with the pure helper in `@osquest/core`
+ * before sending scrubbed error reports; malformed values fail startup.
+ */
+export const optionalSentryDsnSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2_048)
+  .url()
+  .refine((value) => value.startsWith("https://") || value.startsWith("http://"), {
+    message: "must be an http(s) Sentry DSN URL",
+  })
+  .optional();
+
 export function requiredString(label: string, minLength = 1) {
   const lengthMessage =
     minLength === 1 ? "must not be empty" : `must be at least ${minLength} characters`;

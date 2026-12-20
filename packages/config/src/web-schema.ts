@@ -7,6 +7,7 @@ import {
   type EnvSource,
   freezeEnv,
   logLevelSchema,
+  optionalSentryDsnSchema,
   requiredString,
   siteUrlSchema,
 } from "./schema-helpers";
@@ -29,6 +30,9 @@ export const webEnvSchema = z.object({
   REVALIDATE_SECRET: requiredString("REVALIDATE_SECRET", 32),
   SITE_URL: siteUrlSchema,
   LOG_LEVEL: logLevelSchema,
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  /** Optional Sentry-compatible DSN for scrubbed server error reports. */
+  SENTRY_DSN: optionalSentryDsnSchema,
   AI_RATING_ENABLED: z
     .enum(["true", "false"], { error: "AI_RATING_ENABLED must be true or false" })
     .default("false")

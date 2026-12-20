@@ -1,3 +1,4 @@
+import { summarizeError } from "@osquest/core";
 import { type JobContext, makeJobContext, type RuntimeParts } from "./context";
 import { emptyStats, RateLimitedSignal } from "./github-port";
 import type { JobName } from "./payloads";
@@ -60,6 +61,41 @@ export class JobRunner {
     return handler as JobHandler;
   }
 
+  /**
+   * Logs a job failure with its correlation ID and forwards it to the optional
+   * error reporter. Both steps are best-effort: reporting must never mask or
+   * replace the original error.
+   */
+  async #reportFailure(
+    name: JobName,
+    correlationId: string,
+    error: unknown,
+    repoId: string | undefined,
+    logger: RuntimeParts["logger"],
+  ): Promise<void> {
+    const fields = {
+      err: error,
+      errorType: summarizeError(error).type,
+      job: name,
+      correlationId,
+      ...(repoId === undefined ? {} : { repoId }),
+    };
+    try {
+      logger.error(fields, "job failed");
+    } catch {
+      // logging is best-effort
+    }
+    const reporter = this.#parts.errorReporter;
+    if (reporter === undefined || reporter === null) return;
+    await reporter
+      .captureError(error, {
+        job: name,
+        correlationId,
+        ...(repoId === undefined ? {} : { repoId }),
+      })
+      .catch(() => undefined);
+  }
+
   async run<TName extends JobName>(
     name: TName,
     rawPayload: unknown,
@@ -83,6 +119,7 @@ export class JobRunner {
           durationMs: this.#parts.now().getTime() - startedAt.getTime(),
         }).catch(() => undefined);
       }
+      await this.#reportFailure(name, correlationId, error, repoIdForLog, this.#parts.logger);
       throw error;
     }
 
@@ -118,6 +155,13 @@ export class JobRunner {
         ...stats,
         durationMs: this.#parts.now().getTime() - startedAt.getTime(),
       }).catch(() => undefined);
+      const payloadRepoId =
+        payload !== null && typeof payload === "object" && "repoId" in payload
+          ? (payload as { repoId?: unknown }).repoId
+          : undefined;
+      const failureRepoId =
+        repoIdForLog ?? (typeof payloadRepoId === "string" ? payloadRepoId : undefined);
+      await this.#reportFailure(name, correlationId, error, failureRepoId, ctx.logger);
       throw error;
     }
     await finishJobRun(this.#parts.pool, runId, "succeeded", {

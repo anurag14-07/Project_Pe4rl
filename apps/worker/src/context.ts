@@ -2,6 +2,7 @@ import type { Database } from "@osquest/db";
 import type { Pool } from "pg";
 import type { Logger } from "pino";
 import type { AiRuntime } from "./ai/runtime";
+import type { WorkerErrorReporter } from "./error-tracking";
 import { countingPort, emptyStats, type GitHubPort, type JobStats } from "./github-port";
 import type { JobName, JobPayload } from "./payloads";
 
@@ -47,6 +48,8 @@ export interface RuntimeParts {
   readonly isDev: boolean;
   readonly ai: AiRuntime | null;
   readonly email: EmailConfig;
+  /** Optional Sentry-compatible reporter for unhandled job failures. */
+  readonly errorReporter?: WorkerErrorReporter | null;
 }
 
 export interface JobContext extends Omit<RuntimeParts, "github"> {

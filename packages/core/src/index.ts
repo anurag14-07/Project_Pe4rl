@@ -12,6 +12,7 @@ export * from "./decorations";
 export * from "./difficulty";
 export * from "./emails";
 export * from "./milestones";
+export * from "./observability";
 export * from "./points";
 export * from "./publication";
 export * from "./qualification";

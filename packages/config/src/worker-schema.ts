@@ -7,6 +7,7 @@ import {
   type EnvSource,
   freezeEnv,
   logLevelSchema,
+  optionalSentryDsnSchema,
   requiredString,
   siteUrlSchema,
 } from "./schema-helpers";
@@ -44,6 +45,8 @@ export const workerEnvSchema = z.object({
   REVALIDATE_SECRET: requiredString("REVALIDATE_SECRET", 32),
   SITE_URL: siteUrlSchema,
   LOG_LEVEL: logLevelSchema,
+  /** Optional Sentry-compatible DSN for scrubbed worker error reports. */
+  SENTRY_DSN: optionalSentryDsnSchema,
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   WORKER_PORT: optionalPortSchema,
   WORKER_ONLY_JOBS: z

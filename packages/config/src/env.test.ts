@@ -111,6 +111,23 @@ describe("webEnvSchema", () => {
     expect(error.message).toContain("AI_RATING_ENABLED");
     expect(error.message).not.toContain("yes-please");
   });
+
+  it("accepts an optional Sentry DSN and rejects malformed values without echoing them", () => {
+    expect(parseWebEnv(exampleEnv).SENTRY_DSN).toBeUndefined();
+
+    const valid = parseWebEnv({
+      ...exampleEnv,
+      SENTRY_DSN: "https://publickey@o12345.ingest.sentry.io/67890",
+    });
+    expect(valid.SENTRY_DSN).toBe("https://publickey@o12345.ingest.sentry.io/67890");
+
+    const error = captureEnvError(() =>
+      parseWebEnv({ ...exampleEnv, SENTRY_DSN: "not-a-dsn secret-value" }),
+    );
+    expect(error.variables).toEqual(["SENTRY_DSN"]);
+    expect(error.message).toContain("SENTRY_DSN");
+    expect(error.message).not.toContain("secret-value");
+  });
 });
 
 describe("workerEnvSchema", () => {
@@ -179,6 +196,20 @@ describe("workerEnvSchema", () => {
       GITHUB_TOKENS: " token-a , token-b , token-a ",
     });
     expect(worker.GITHUB_TOKENS).toEqual(["token-a", "token-b"]);
+  });
+
+  it("accepts an optional Sentry DSN for worker error events", () => {
+    expect(parseWorkerEnv(exampleEnv).SENTRY_DSN).toBeUndefined();
+    const worker = parseWorkerEnv({
+      ...exampleEnv,
+      SENTRY_DSN: "https://publickey@o12345.ingest.sentry.io/67890",
+    });
+    expect(worker.SENTRY_DSN).toBe("https://publickey@o12345.ingest.sentry.io/67890");
+    const error = captureEnvError(() =>
+      parseWorkerEnv({ ...exampleEnv, SENTRY_DSN: "javascript:alert(1)" }),
+    );
+    expect(error.variables).toEqual(["SENTRY_DSN"]);
+    expect(error.message).not.toContain("alert(1)");
   });
 });
 
