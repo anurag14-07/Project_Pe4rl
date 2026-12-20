@@ -64,4 +64,9 @@ export const decorationRarityEnum = pgEnum("decoration_rarity", [
   "epic",
   "legendary",
 ]);
+export const decorationKindEnum = pgEnum("decoration_kind", ["frame", "badge", "name_effect"]);
+export const notificationKindEnum = pgEnum("notification_kind", [
+  "points_awarded",
+  "decoration_unlocked",
+]);
 export const jobStatusEnum = pgEnum("job_status", ["running", "succeeded", "failed"]);

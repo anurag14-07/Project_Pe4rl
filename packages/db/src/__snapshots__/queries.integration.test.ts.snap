@@ -1,0 +1,67 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`leaderboard and totals > matches the deterministic leaderboard snapshot > January 2026 leaderboard 1`] = `
+[
+  {
+    "eventCount": "1",
+    "login": "alice",
+    "rank": "1",
+    "reachedAt": "2026-01-01T10:00:00.000Z",
+    "totalPoints": "100",
+  },
+  {
+    "eventCount": "1",
+    "login": "carol",
+    "rank": "2",
+    "reachedAt": "2026-01-15T09:00:00.000Z",
+    "totalPoints": "100",
+  },
+  {
+    "eventCount": "1",
+    "login": "dave",
+    "rank": "3",
+    "reachedAt": "2026-01-15T09:00:00.000Z",
+    "totalPoints": "100",
+  },
+  {
+    "eventCount": "1",
+    "login": "bob",
+    "rank": "4",
+    "reachedAt": "2026-01-01T09:00:00.000Z",
+    "totalPoints": "50",
+  },
+]
+`;
+
+exports[`leaderboard and totals > matches the deterministic leaderboard snapshot > all-time leaderboard 1`] = `
+[
+  {
+    "eventCount": "1",
+    "login": "carol",
+    "rank": "1",
+    "reachedAt": "2026-01-15T09:00:00.000Z",
+    "totalPoints": "100",
+  },
+  {
+    "eventCount": "1",
+    "login": "dave",
+    "rank": "2",
+    "reachedAt": "2026-01-15T09:00:00.000Z",
+    "totalPoints": "100",
+  },
+  {
+    "eventCount": "2",
+    "login": "bob",
+    "rank": "3",
+    "reachedAt": "2026-02-01T09:00:00.000Z",
+    "totalPoints": "100",
+  },
+  {
+    "eventCount": "2",
+    "login": "alice",
+    "rank": "4",
+    "reachedAt": "2026-03-01T10:00:00.000Z",
+    "totalPoints": "80",
+  },
+]
+`;

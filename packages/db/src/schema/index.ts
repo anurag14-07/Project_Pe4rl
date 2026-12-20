@@ -4,6 +4,7 @@ export * from "./email";
 export * from "./enums";
 export * from "./issues";
 export * from "./ledger";
+export * from "./notifications";
 export * from "./repos";
 export * from "./submissions";
 export * from "./system";

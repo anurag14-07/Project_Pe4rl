@@ -6,6 +6,7 @@ import {
   MS_PER_DAY,
   REVERSAL_CAUSES,
   type ReversalCause,
+  renderPointsAwardedEmail,
   reverseAward,
 } from "@osquest/core";
 import { and, asc, desc, eq, gte, isNull, lt, lte, or, type SQL, sql } from "drizzle-orm";
@@ -13,6 +14,11 @@ import { z } from "zod";
 import type { Database } from "../client";
 import { auditLog, claims, issues, pointEvents, repoMaintainers, repos, users } from "../schema";
 import { decodeCursor, encodeCursor, parseInput, UUID_REGEX } from "./cursor";
+import {
+  insertNotificationEmail,
+  insertUserNotification,
+  trimSiteUrl,
+} from "./notification-outbox";
 
 /**
  * Worker-side claim verification persistence helpers (Part 07).
@@ -189,6 +195,8 @@ const awardMergedClaimSchema = z
     deletions: nonNegativeInt,
     touchesTests: z.boolean(),
     now: validDateSchema,
+    /** Public site origin used to render optional notification emails. */
+    siteUrl: z.string().url().optional(),
   })
   .strict();
 export type AwardMergedClaimInput = z.input<typeof awardMergedClaimSchema>;
@@ -272,7 +280,13 @@ export async function awardMergedClaim(
     }
 
     const [user] = await tx
-      .select({ id: users.id, bannedAt: users.bannedAt })
+      .select({
+        id: users.id,
+        bannedAt: users.bannedAt,
+        login: users.login,
+        email: users.email,
+        emailNotifications: users.emailNotifications,
+      })
       .from(users)
       .where(eq(users.id, claim.userId));
     if (user === undefined) return { kind: "user_not_found" };
@@ -286,6 +300,7 @@ export async function awardMergedClaim(
         repoName: repos.name,
         repoFullName: repos.fullName,
         repoStars: repos.stars,
+        repoLanguage: repos.primaryLanguage,
         repoCreatedAt: repos.githubCreatedAt,
         repoListedAt: repos.listedAt,
       })
@@ -379,6 +394,10 @@ export async function awardMergedClaim(
           claimId: claim.id,
           issueId: claim.issueId,
           repoFullName: issueRow.repoFullName,
+          repoLanguage: issueRow.repoLanguage,
+          repoStars: issueRow.repoStars,
+          repoListedAt: issueRow.repoListedAt?.toISOString() ?? null,
+          ratingAtClaim: claim.ratingAtClaim,
           prNumber: parsed.prNumber,
           prAuthor: parsed.prAuthor.trim().toLowerCase(),
           mergedBy: parsed.mergedBy.trim().toLowerCase(),
@@ -395,6 +414,7 @@ export async function awardMergedClaim(
       .returning({ id: pointEvents.id });
 
     if (inserted[0] !== undefined) {
+      const eventId = inserted[0].id;
       await tx
         .update(claims)
         .set({
@@ -405,10 +425,42 @@ export async function awardMergedClaim(
           statusReason: null,
         })
         .where(eq(claims.id, claim.id));
+      await insertUserNotification(tx, {
+        userId: claim.userId,
+        kind: "points_awarded",
+        dedupeKey: `points_awarded:${eventId}`,
+        title: `+${award.points} points`,
+        body: `Merged PR #${parsed.prNumber} in ${issueRow.repoFullName} earned ${award.points} points.`,
+        href: "/points",
+        payload: {
+          eventId,
+          claimId: claim.id,
+          points: award.points,
+          repoFullName: issueRow.repoFullName,
+          prNumber: parsed.prNumber,
+          prUrl: parsed.prUrl,
+        },
+        createdAt: parsed.now,
+      });
+      if (parsed.siteUrl !== undefined && user.email !== null && user.emailNotifications) {
+        const rendered = renderPointsAwardedEmail({
+          login: user.login,
+          points: award.points,
+          repoFullName: issueRow.repoFullName,
+          prNumber: parsed.prNumber,
+          pointsUrl: `${trimSiteUrl(parsed.siteUrl)}/points`,
+        });
+        await insertNotificationEmail(tx, {
+          key: `points_awarded:${eventId}`,
+          kind: "points_awarded",
+          recipient: user.email,
+          rendered,
+        });
+      }
       return {
         kind: "awarded",
         claimId: claim.id,
-        eventId: inserted[0].id,
+        eventId,
         points: award.points,
         reasons: award.reasons,
       };

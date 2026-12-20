@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
   check,
   index,
   pgTable,
@@ -41,6 +42,10 @@ export const users = pgTable(
     claimsCheckedAt: timestamp("claims_checked_at", { withTimezone: true, mode: "date" }),
     abuseFlaggedAt: timestamp("abuse_flagged_at", { withTimezone: true, mode: "date" }),
     abuseFlagReason: text("abuse_flag_reason"),
+    /** Public profile visibility (owner can toggle; private profiles are hidden from others). */
+    profilePublic: boolean("profile_public").notNull().default(true),
+    /** Whether points/decoration notifications also queue email deliveries. */
+    emailNotifications: boolean("email_notifications").notNull().default(true),
   },
   (table) => [
     uniqueIndex("users_github_id_key").on(table.githubId),

@@ -1,17 +1,20 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { DatabaseHandle } from "./client";
 import {
   getLeaderboard,
+  getLeaderboardPosition,
   getRepoFilterOptions,
   getRepoWithIssues,
   getUserTotals,
   InvalidCursorError,
   listIssues,
+  listLeaderboardLanguages,
   listRepos,
   QueryInputError,
   refreshLeaderboards,
 } from "./queries";
-import { pointEvents } from "./schema";
+import { pointEvents, users } from "./schema";
 import { openTestDatabase, resetTestData } from "./test-support/database";
 import { createIssue, createRepo, createUser } from "./test-support/fixtures";
 
@@ -504,18 +507,20 @@ describe("leaderboard and totals", () => {
     ).rejects.toBeInstanceOf(QueryInputError);
   });
 
-  it("keeps ties ordered by user id when paginating the leaderboard", async () => {
-    const users = [];
-    for (let index = 0; index < 3; index += 1) {
-      users.push(await createUser(handle));
-    }
-    for (const [index, user] of users.entries()) {
-      await addEvent(user.id, `PR_t${index}`, 50, thisMonth);
-    }
+  it("breaks ties by earliest reached_at then lower(login) and paginates stably", async () => {
+    const carol = await createUser(handle, { login: "carol" });
+    const alice = await createUser(handle, { login: "alice" });
+    const bob = await createUser(handle, { login: "bob" });
+    const earliest = new Date("2026-02-01T10:00:00.000Z");
+    const later = new Date("2026-02-02T10:00:00.000Z");
+    await addEvent(carol.id, "PR_c1", 50, earliest);
+    await addEvent(alice.id, "PR_a1", 50, later);
+    await addEvent(bob.id, "PR_b1", 50, later);
     await refreshLeaderboards(handle.db);
 
-    const expected = users.map((user) => user.id).sort();
+    const expected = [carol.id, alice.id, bob.id];
     const seen: string[] = [];
+    const ranks: string[] = [];
     let cursor: string | null = null;
     do {
       const page = await getLeaderboard(handle.db, {
@@ -523,9 +528,143 @@ describe("leaderboard and totals", () => {
         ...(cursor === null ? {} : { cursor }),
       });
       seen.push(...page.items.map((item) => item.userId));
+      ranks.push(...page.items.map((item) => item.rank));
       cursor = page.nextCursor;
     } while (cursor !== null);
     expect(seen).toEqual(expected);
+    expect(ranks).toEqual(["1", "2", "3"]);
+  });
+
+  it("supports jump-to-me with startAtUserId, absolute ranks and flagged-user exclusion", async () => {
+    const alice = await createUser(handle, { login: "alice" });
+    const bob = await createUser(handle, { login: "bob" });
+    const carol = await createUser(handle, { login: "carol" });
+    const flagged = await createUser(handle, { login: "dave" });
+    await addEvent(alice.id, "PR_a1", 100, thisMonth);
+    await addEvent(bob.id, "PR_b1", 80, thisMonth);
+    await addEvent(carol.id, "PR_c1", 60, thisMonth);
+    await addEvent(flagged.id, "PR_d1", 40, thisMonth);
+    await handle.db
+      .update(users)
+      .set({ abuseFlaggedAt: new Date(), abuseFlagReason: "test_flag" })
+      .where(eq(users.id, flagged.id));
+    await refreshLeaderboards(handle.db);
+
+    const firstPage = await getLeaderboard(handle.db, { limit: 1, startAtUserId: bob.id });
+    expect(firstPage.items.map((item) => [item.login, item.rank, item.totalPoints])).toEqual([
+      ["bob", "2", "80"],
+    ]);
+    const rest = await getLeaderboard(handle.db, {
+      limit: 2,
+      cursor: firstPage.nextCursor ?? undefined,
+    });
+    expect(rest.items.map((item) => [item.login, item.rank])).toEqual([["carol", "3"]]);
+    expect(rest.nextCursor).toBeNull();
+
+    const position = await getLeaderboardPosition(handle.db, { userId: carol.id });
+    expect(position).toMatchObject({ login: "carol", rank: "3", totalPoints: "60" });
+    expect(await getLeaderboardPosition(handle.db, { userId: flagged.id })).toBeNull();
+    const flaggedJump = await getLeaderboard(handle.db, { startAtUserId: flagged.id });
+    expect(flaggedJump.items).toEqual([]);
+
+    await expect(
+      getLeaderboard(handle.db, { cursor: "abc", startAtUserId: bob.id }),
+    ).rejects.toBeInstanceOf(QueryInputError);
+  });
+
+  it("serves the per-language leaderboard and validates language options", async () => {
+    const alice = await createUser(handle, { login: "alice" });
+    const bob = await createUser(handle, { login: "bob" });
+    const addWithLanguage = async (
+      userId: string,
+      prNodeId: string,
+      points: number,
+      repoLanguage: string,
+    ): Promise<void> => {
+      await handle.db.insert(pointEvents).values({
+        userId,
+        prNodeId,
+        prUrl: `https://example.invalid/pr/${prNodeId}`,
+        points,
+        reason: "merged_pr",
+        meta: { repoLanguage },
+        createdAt: thisMonth,
+      });
+    };
+    await addWithLanguage(alice.id, "PR_ts1", 100, "TypeScript");
+    await addWithLanguage(bob.id, "PR_ts2", 50, "TypeScript");
+    await addWithLanguage(alice.id, "PR_rs1", 30, "Rust");
+    await refreshLeaderboards(handle.db);
+
+    expect(await listLeaderboardLanguages(handle.db)).toEqual([
+      { language: "Rust", userCount: "1" },
+      { language: "TypeScript", userCount: "2" },
+    ]);
+    const ts = await getLeaderboard(handle.db, { period: "language", language: "TypeScript" });
+    expect(ts.items.map((item) => [item.login, item.totalPoints, item.rank])).toEqual([
+      ["alice", "100", "1"],
+      ["bob", "50", "2"],
+    ]);
+    const rust = await getLeaderboard(handle.db, { period: "language", language: "Rust" });
+    expect(rust.items.map((item) => [item.login, item.totalPoints, item.rank])).toEqual([
+      ["alice", "30", "1"],
+    ]);
+    const position = await getLeaderboardPosition(handle.db, {
+      period: "language",
+      language: "TypeScript",
+      userId: bob.id,
+    });
+    expect(position).toMatchObject({ rank: "2", totalPoints: "50" });
+
+    await expect(getLeaderboard(handle.db, { period: "language" })).rejects.toBeInstanceOf(
+      QueryInputError,
+    );
+    await expect(
+      getLeaderboard(handle.db, { period: "all_time", language: "Rust" }),
+    ).rejects.toBeInstanceOf(QueryInputError);
+  });
+
+  it("matches the deterministic leaderboard snapshot", async () => {
+    const carol = await createUser(handle, { login: "carol" });
+    const dave = await createUser(handle, { login: "dave" });
+    const bob = await createUser(handle, { login: "bob" });
+    const alice = await createUser(handle, { login: "alice" });
+    await addEvent(alice.id, "PR_a1", 100, new Date("2026-01-01T10:00:00.000Z"));
+    await addEvent(alice.id, "PR_a2", -20, new Date("2026-03-01T10:00:00.000Z"));
+    await addEvent(bob.id, "PR_b1", 50, new Date("2026-01-01T09:00:00.000Z"));
+    await addEvent(bob.id, "PR_b2", 50, new Date("2026-02-01T09:00:00.000Z"));
+    await addEvent(carol.id, "PR_c1", 100, new Date("2026-01-15T09:00:00.000Z"));
+    await addEvent(dave.id, "PR_d1", 100, new Date("2026-01-15T09:00:00.000Z"));
+    await refreshLeaderboards(handle.db);
+
+    const snapshotProjection = async (period: "all_time" | "monthly", month?: string) => {
+      const result = [];
+      let cursor: string | null = null;
+      do {
+        const page = await getLeaderboard(handle.db, {
+          period,
+          ...(month === undefined ? {} : { month }),
+          limit: 2,
+          ...(cursor === null ? {} : { cursor }),
+        });
+        result.push(
+          ...page.items.map((item) => ({
+            rank: item.rank,
+            login: item.login,
+            totalPoints: item.totalPoints,
+            eventCount: item.eventCount,
+            reachedAt: item.reachedAt,
+          })),
+        );
+        cursor = page.nextCursor;
+      } while (cursor !== null);
+      return result;
+    };
+
+    await expect(snapshotProjection("all_time")).resolves.toMatchSnapshot("all-time leaderboard");
+    await expect(snapshotProjection("monthly", "2026-01")).resolves.toMatchSnapshot(
+      "January 2026 leaderboard",
+    );
   });
 
   it("computes exact all-time and current-month totals from the ledger", async () => {

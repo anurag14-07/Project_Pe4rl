@@ -51,6 +51,9 @@ describe("migrations", () => {
         "repo_maintainers",
         "repo_snapshots",
         "ai_daily_usage",
+        "user_equipped_frames",
+        "user_equipped_badges",
+        "user_notifications",
       ]) {
         expect(tableNames).toContain(expected);
       }
@@ -89,7 +92,46 @@ describe("migrations", () => {
       );
       expect(views.rows.map((row) => row.matviewname).sort()).toEqual([
         "leaderboard_all_time",
+        "leaderboard_language",
         "leaderboard_monthly",
+      ]);
+
+      const userGamificationColumns = await client.query<{
+        column_name: string;
+        is_nullable: string;
+        column_default: string | null;
+      }>(
+        `SELECT column_name, is_nullable, column_default FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'users'
+           AND column_name IN ('profile_public', 'email_notifications')`,
+      );
+      expect(
+        userGamificationColumns.rows.map((row) => ({
+          name: row.column_name,
+          nullable: row.is_nullable,
+          hasDefault: row.column_default !== null,
+        })),
+      ).toEqual(
+        expect.arrayContaining([
+          { name: "profile_public", nullable: "NO", hasDefault: true },
+          { name: "email_notifications", nullable: "NO", hasDefault: true },
+        ]),
+      );
+
+      const leaderboardColumns = await client.query<{ column_name: string }>(
+        `SELECT attname AS column_name FROM pg_attribute
+         WHERE attrelid = 'leaderboard_all_time'::regclass AND attnum > 0 AND NOT attisdropped`,
+      );
+      expect(leaderboardColumns.rows.map((row) => row.column_name)).toContain("reached_at");
+      const equippedTriggers = await client.query<{ tgname: string }>(
+        `SELECT tgname FROM pg_trigger WHERE tgname IN (
+           'user_equipped_frames_set_updated_at',
+           'user_equipped_badges_set_updated_at'
+         ) ORDER BY tgname`,
+      );
+      expect(equippedTriggers.rows.map((row) => row.tgname)).toEqual([
+        "user_equipped_badges_set_updated_at",
+        "user_equipped_frames_set_updated_at",
       ]);
 
       const mentionedColumn = await client.query<{ is_nullable: string }>(

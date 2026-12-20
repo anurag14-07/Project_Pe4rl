@@ -66,6 +66,9 @@ const TEST_TABLES = [
   "email_deliveries",
   "http_cache",
   "job_runs",
+  "user_equipped_badges",
+  "user_equipped_frames",
+  "user_notifications",
   "user_decorations",
   "decorations",
   "point_events",
@@ -103,6 +106,7 @@ export async function resetTestData(handle: DatabaseHandle): Promise<void> {
     );
     await client.query(`REFRESH MATERIALIZED VIEW leaderboard_all_time`);
     await client.query(`REFRESH MATERIALIZED VIEW leaderboard_monthly`);
+    await client.query(`REFRESH MATERIALIZED VIEW leaderboard_language`);
   } finally {
     await client.query(`ALTER TABLE "point_events" ENABLE TRIGGER USER`).catch(() => {});
     client.release();

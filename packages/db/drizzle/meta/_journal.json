@@ -57,6 +57,13 @@
       "when": 1797712849126,
       "tag": "0007_lethal_sage",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797724621289,
+      "tag": "0008_gamification",
+      "breakpoints": true
     }
   ]
 }

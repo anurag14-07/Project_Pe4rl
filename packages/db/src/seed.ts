@@ -1,4 +1,5 @@
 import { resolveDatabaseUrl, resolveTestDatabaseUrl } from "@osquest/config";
+import { DECORATION_CATALOG } from "@osquest/core";
 import { createDb } from "./client";
 import { refreshLeaderboards } from "./queries";
 import {
@@ -14,6 +15,9 @@ import {
   repos,
   submissions,
   userDecorations,
+  userEquippedBadges,
+  userEquippedFrames,
+  userNotifications,
   users,
 } from "./schema";
 import { seededUuid } from "./seed-ids";
@@ -50,7 +54,6 @@ const LANGUAGES = ["TypeScript", "Rust", "Python", "Go", "JavaScript"] as const;
 const CLAIM_STATUSES = ["active", "merged", "abandoned", "expired", "rejected"] as const;
 const SUBMISSION_STATUSES = ["pending", "approved", "rejected", "auto_rejected"] as const;
 const MAINTAINER_SOURCES = ["contributor", "codeowners", "submitter"] as const;
-const RARITIES = ["common", "rare", "epic", "legendary"] as const;
 
 /**
  * Deterministic, idempotent development seed: every row has a stable UUID derived
@@ -223,6 +226,8 @@ async function main(): Promise<void> {
     }
 
     const pointEventRows: Array<typeof pointEvents.$inferInsert> = [];
+    const issueById = new Map(issueRows.map((issue) => [issue.id, issue]));
+    const repoById = new Map(repoRows.map((repo) => [repo.id, repo]));
     let mergedIndex = 0;
     for (const [index, claim] of claimRows.entries()) {
       if (claim.status !== "merged" || claim.resolvedPrNodeId === null) {
@@ -230,17 +235,26 @@ async function main(): Promise<void> {
       }
       mergedIndex += 1;
       const eventAgeDays = index % 70;
+      const claimIssue = issueById.get(claim.issueId);
+      const claimRepo = claimIssue === undefined ? undefined : repoById.get(claimIssue.repoId);
+      const prUrl = `https://github.com/${claimRepo?.fullName ?? "seed"}/pull/${mergedIndex}`;
       pointEventRows.push({
         id: seededUuid(`point:merged:${index}`),
         userId: claim.userId,
         claimId: claim.id,
         prNodeId: claim.resolvedPrNodeId,
-        prUrl: `https://github.com/${repoRows[0]?.fullName ?? "seed"}/pull/${mergedIndex}`,
+        prUrl,
         points: claim.pointsAtClaim,
         reason: "merged_pr",
         meta: {
           difficulty: claim.difficultyAtClaim,
           rating: claim.ratingAtClaim,
+          repoFullName: claimRepo?.fullName ?? null,
+          repoLanguage: claimRepo?.primaryLanguage ?? null,
+          repoStars: claimRepo?.stars ?? null,
+          repoListedAt: claimRepo?.listedAt?.toISOString() ?? null,
+          ratingAtClaim: claim.ratingAtClaim,
+          prNumber: mergedIndex,
         },
         createdAt: new Date(now.getTime() - eventAgeDays * DAY_MS),
       });
@@ -250,7 +264,7 @@ async function main(): Promise<void> {
           userId: claim.userId,
           claimId: claim.id,
           prNodeId: claim.resolvedPrNodeId,
-          prUrl: `https://github.com/${repoRows[0]?.fullName ?? "seed"}/pull/${mergedIndex}`,
+          prUrl,
           points: -claim.pointsAtClaim,
           reason: "revert",
           meta: { reason: "regression" },
@@ -313,27 +327,83 @@ async function main(): Promise<void> {
       };
     });
 
-    const decorationRows = RARITIES.map((rarity) => ({
-      id: seededUuid(`decoration:${rarity}`),
-      key: `seed-${rarity}`,
-      name: `${rarity[0]?.toUpperCase() ?? ""}${rarity.slice(1)} badge`,
-      description: `Seed decoration with ${rarity} rarity.`,
-      rarity,
-      assetRef: `decorations/seed-${rarity}.svg`,
+    const decorationRows = DECORATION_CATALOG.map((decoration) => ({
+      id: seededUuid(`decoration:${decoration.key}`),
+      key: decoration.key,
+      name: decoration.name,
+      description: decoration.description,
+      rarity: decoration.rarity,
+      kind: decoration.kind,
+      assetRef: decoration.assetRef,
     }));
+    const decorationIdByKey = new Map<string, string>(
+      decorationRows.map((row) => [row.key, row.id]),
+    );
+    function seedDecorationId(key: string): string {
+      const id = decorationIdByKey.get(key);
+      if (id === undefined) throw new Error(`Seed decoration ${key} missing`);
+      return id;
+    }
     const userDecorationRows = userRows.slice(0, 10).flatMap((user, index) => {
-      const decoration = decorationRows[index % decorationRows.length];
-      if (decoration === undefined) {
-        return [];
+      const keys = new Set<string>(["first_merge", "five_merges"]);
+      if (index === 0) {
+        for (const key of ["ten_merges", "polyglot_5", "frame_kindled", "frame_blazing"]) {
+          keys.add(key);
+        }
       }
-      return [
-        {
-          userId: user.id,
-          decorationId: decoration.id,
-          awardedAt: new Date(now.getTime() - (index + 1) * DAY_MS),
-        },
-      ];
+      if (index < 4) keys.add("frame_kindled");
+      return [...keys].map((key, keyIndex) => ({
+        userId: user.id,
+        decorationId: seedDecorationId(key),
+        awardedAt: new Date(now.getTime() - (index * 3 + keyIndex + 1) * DAY_MS),
+      }));
     });
+    const firstSeedUser = userRows[0];
+    const userEquippedFrameRows = userRows.slice(0, 4).map((user) => ({
+      userId: user.id,
+      decorationId: seedDecorationId("frame_kindled"),
+    }));
+    const userEquippedBadgeRows = userRows.slice(0, 10).flatMap((user, index) => {
+      const keys =
+        index === 0
+          ? ["first_merge", "five_merges", "ten_merges"]
+          : index < 3
+            ? ["first_merge", "five_merges"]
+            : ["first_merge"];
+      return keys.map((key, slotIndex) => ({
+        userId: user.id,
+        slot: slotIndex + 1,
+        decorationId: seedDecorationId(key),
+      }));
+    });
+    const userNotificationRows =
+      firstSeedUser === undefined
+        ? []
+        : [
+            {
+              id: seededUuid("notification:seed:points"),
+              userId: firstSeedUser.id,
+              kind: "points_awarded" as const,
+              dedupeKey: `seed:points:${firstSeedUser.id}`,
+              title: "+50 points",
+              body: "A merged seed pull request earned 50 points.",
+              href: "/points",
+              payload: { points: 50 },
+              createdAt: new Date(now.getTime() - 60 * 60 * 1000),
+            },
+            {
+              id: seededUuid("notification:seed:decoration"),
+              userId: firstSeedUser.id,
+              kind: "decoration_unlocked" as const,
+              dedupeKey: `seed:decoration:${firstSeedUser.id}`,
+              title: "Decoration unlocked: First Merge",
+              body: "Merged your first pull request.",
+              href: `/u/${firstSeedUser.login}`,
+              payload: { decorationKey: "first_merge" },
+              readAt: new Date(now.getTime() - 30 * 60 * 1000),
+              createdAt: new Date(now.getTime() - 2 * 60 * 60 * 1000),
+            },
+          ];
 
     const maintainerRows = repoRows.flatMap((repo, repoIndex) =>
       Array.from({ length: 1 + (repoIndex % 3) }, (_, k) => ({
@@ -438,6 +508,9 @@ async function main(): Promise<void> {
     await handle.db.insert(submissions).values(submissionRows).onConflictDoNothing();
     await handle.db.insert(decorations).values(decorationRows).onConflictDoNothing();
     await handle.db.insert(userDecorations).values(userDecorationRows).onConflictDoNothing();
+    await handle.db.insert(userEquippedFrames).values(userEquippedFrameRows).onConflictDoNothing();
+    await handle.db.insert(userEquippedBadges).values(userEquippedBadgeRows).onConflictDoNothing();
+    await handle.db.insert(userNotifications).values(userNotificationRows).onConflictDoNothing();
     await handle.db.insert(jobRuns).values(jobRunRows).onConflictDoNothing();
     await handle.db.insert(httpCache).values(cacheRows).onConflictDoNothing();
     await handle.db.insert(auditLog).values(auditRows).onConflictDoNothing();
