@@ -11,12 +11,7 @@ import {
 } from "@/lib/claims";
 import { getDb } from "@/lib/db";
 import { readBoundedJsonBody, validateSameOriginJsonMutation } from "@/lib/http-boundary";
-import {
-  CLAIM_RATE_LIMITS,
-  checkClaimRateLimit,
-  clientIpFromHeaders,
-  getClaimRateLimiter,
-} from "@/lib/rate-limit";
+import { checkClaimRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 /**
  * Abandon an active claim (same-origin JSON POST `{ issueId }`). Frozen rating
@@ -42,11 +37,11 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const ip = clientIpFromHeaders(request.headers);
-    const limiter = getClaimRateLimiter();
+    const db = getDb();
     const access = await getClaimActor();
 
     if (access.kind !== "authenticated") {
-      const ipOnly = limiter.check(`ip:abandon:${ip}`, CLAIM_RATE_LIMITS.abandonPerIp);
+      const ipOnly = await checkClaimRateLimit(db, { action: "abandon", userId: null, ip });
       if (!ipOnly.allowed) return rateLimitedJsonResponse(ipOnly.retryAfterSeconds);
       if (access.kind === "banned") {
         return claimJsonResponse(
@@ -60,8 +55,7 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
 
-    const decision = checkClaimRateLimit({
-      limiter,
+    const decision = await checkClaimRateLimit(db, {
       action: "abandon",
       userId: access.actor.id,
       ip,
@@ -78,7 +72,7 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const outcome = mapAbandonClaimResult(
-      await abandonClaim(getDb(), { userId: access.actor.id, issueId: parsed.issueId }),
+      await abandonClaim(db, { userId: access.actor.id, issueId: parsed.issueId }),
     );
     return claimJsonResponse(outcome.body, outcome.status);
   } catch (error) {

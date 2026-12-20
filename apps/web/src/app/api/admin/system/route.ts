@@ -8,6 +8,8 @@ import {
   validateAdminSystemMutation,
 } from "@/lib/admin-system";
 import { getDb } from "@/lib/db";
+import { rateLimitedResponse } from "@/lib/http-boundary";
+import { checkAdminMutationRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 /**
  * Admin system actions endpoint (same-origin JSON POST only, admin-only).
@@ -53,6 +55,13 @@ async function handleAdminSystem(request: Request): Promise<Response> {
     );
   }
 
+  const db = getDb();
+  const limit = await checkAdminMutationRateLimit(db, {
+    userId: access.actor.id,
+    ip: clientIpFromHeaders(request.headers),
+  });
+  if (!limit.allowed) return rateLimitedResponse(limit.retryAfterSeconds);
+
   const body = await readSystemJsonBody(request);
   if (!body.ok) {
     return respond({ ok: false, error: body.error }, body.status);
@@ -64,7 +73,7 @@ async function handleAdminSystem(request: Request): Promise<Response> {
   }
 
   const outcome = await executeAdminSystemAction({
-    db: getDb(),
+    db,
     action: parsed.action,
     actorId: access.actor.id,
     now: new Date(),

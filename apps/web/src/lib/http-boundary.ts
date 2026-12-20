@@ -119,6 +119,38 @@ export type ReadJsonBodyResult =
       readonly error: "invalid_json" | "payload_too_large";
     };
 
+export interface JsonErrorResponseOptions {
+  readonly extraHeaders?: HeadersInit;
+  readonly body?: unknown;
+  readonly cacheControl?: string;
+}
+
+/**
+ * Generic no-store JSON response for same-origin routes. Defaults to the
+ * shared `{ ok: false, error }` error shape.
+ */
+export function jsonErrorResponse(
+  status: number,
+  error: string,
+  options: JsonErrorResponseOptions = {},
+): Response {
+  const headers = new Headers(options.extraHeaders);
+  headers.set("cache-control", options.cacheControl ?? "no-store");
+  headers.set("content-type", "application/json");
+  return new Response(JSON.stringify(options.body ?? { ok: false, error }), {
+    status,
+    headers,
+  });
+}
+
+/** 429 response with a stable Retry-After header derived from the DB bucket. */
+export function rateLimitedResponse(retryAfterSeconds: number): Response {
+  const seconds = Math.max(1, Math.ceil(retryAfterSeconds));
+  return jsonErrorResponse(429, "rate_limited", {
+    extraHeaders: { "retry-after": String(seconds) },
+  });
+}
+
 export async function readBoundedJsonBody(
   request: Request,
   maxBytes: number = DEFAULT_MAX_JSON_BODY_BYTES,

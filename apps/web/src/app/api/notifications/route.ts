@@ -13,7 +13,12 @@ import {
   parseNotificationMutation,
   safeNotificationHref,
 } from "@/lib/gamification";
-import { readBoundedJsonBody, validateSameOriginJsonMutation } from "@/lib/http-boundary";
+import {
+  rateLimitedResponse,
+  readBoundedJsonBody,
+  validateSameOriginJsonMutation,
+} from "@/lib/http-boundary";
+import { checkNotificationRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 /**
  * Lightweight in-app notifications for the signed-in owner.
@@ -40,7 +45,14 @@ export async function GET(): Promise<Response> {
       return jsonResponse({ ok: false, error: "banned" }, 403);
     }
 
-    const rows = await listUnreadNotifications(getDb(), {
+    const db = getDb();
+    const readLimit = await checkNotificationRateLimit(db, {
+      action: "read",
+      userId: access.actor.id,
+    });
+    if (!readLimit.allowed) return rateLimitedResponse(readLimit.retryAfterSeconds);
+
+    const rows = await listUnreadNotifications(db, {
       userId: access.actor.id,
       limit: NOTIFICATION_TOAST_LIMIT,
     });
@@ -84,6 +96,14 @@ export async function POST(request: Request): Promise<Response> {
       return jsonResponse({ ok: false, error: "banned" }, 403);
     }
 
+    const db = getDb();
+    const writeLimit = await checkNotificationRateLimit(db, {
+      action: "write",
+      userId: access.actor.id,
+      ip: clientIpFromHeaders(request.headers),
+    });
+    if (!writeLimit.allowed) return rateLimitedResponse(writeLimit.retryAfterSeconds);
+
     const body = await readBoundedJsonBody(request);
     if (!body.ok) {
       return jsonResponse({ ok: false, error: body.error }, body.status);
@@ -93,7 +113,6 @@ export async function POST(request: Request): Promise<Response> {
       return jsonResponse({ ok: false, error: "invalid_body", fields: parsed.fields }, 400);
     }
 
-    const db = getDb();
     const now = new Date();
     if (parsed.data.action === "read") {
       const outcome = await markNotificationRead(db, {

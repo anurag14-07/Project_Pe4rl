@@ -9,6 +9,8 @@ import {
   validateAdminMutationRequest,
 } from "@/lib/admin-review";
 import { getDb } from "@/lib/db";
+import { rateLimitedResponse } from "@/lib/http-boundary";
+import { checkAdminMutationRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 /**
  * Admin review mutation endpoint (same-origin JSON POST only).
@@ -59,6 +61,13 @@ async function handleAdminReview(request: Request): Promise<Response> {
     );
   }
 
+  const db = getDb();
+  const limit = await checkAdminMutationRateLimit(db, {
+    userId: access.actor.id,
+    ip: clientIpFromHeaders(request.headers),
+  });
+  if (!limit.allowed) return rateLimitedResponse(limit.retryAfterSeconds);
+
   const body = await readJsonBody(request);
   if (!body.ok) {
     return respond({ ok: false, error: body.error }, body.status);
@@ -71,7 +80,7 @@ async function handleAdminReview(request: Request): Promise<Response> {
   }
 
   const outcome = await executeAdminReviewAction({
-    db: getDb(),
+    db,
     action: parsed.action,
     actorId: access.actor.id,
     now,

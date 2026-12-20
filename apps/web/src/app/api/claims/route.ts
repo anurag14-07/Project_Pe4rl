@@ -11,12 +11,7 @@ import {
 } from "@/lib/claims";
 import { getDb } from "@/lib/db";
 import { readBoundedJsonBody, validateSameOriginJsonMutation } from "@/lib/http-boundary";
-import {
-  CLAIM_RATE_LIMITS,
-  checkClaimRateLimit,
-  clientIpFromHeaders,
-  getClaimRateLimiter,
-} from "@/lib/rate-limit";
+import { checkClaimRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 /**
  * Claim start endpoint (same-origin JSON POST only).
@@ -45,11 +40,11 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const ip = clientIpFromHeaders(request.headers);
-    const limiter = getClaimRateLimiter();
+    const db = getDb();
     const access = await getClaimActor();
 
     if (access.kind !== "authenticated") {
-      const ipOnly = limiter.check(`ip:start:${ip}`, CLAIM_RATE_LIMITS.startPerIp);
+      const ipOnly = await checkClaimRateLimit(db, { action: "start", userId: null, ip });
       if (!ipOnly.allowed) return rateLimitedJsonResponse(ipOnly.retryAfterSeconds);
       if (access.kind === "banned") {
         return claimJsonResponse(
@@ -63,8 +58,7 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
 
-    const decision = checkClaimRateLimit({
-      limiter,
+    const decision = await checkClaimRateLimit(db, {
       action: "start",
       userId: access.actor.id,
       ip,
@@ -80,7 +74,7 @@ export async function POST(request: Request): Promise<Response> {
       return claimJsonResponse({ ok: false, error: "invalid_body", fields: parsed.fields }, 400);
     }
 
-    const result = await startClaim(getDb(), {
+    const result = await startClaim(db, {
       userId: access.actor.id,
       issueId: parsed.issueId,
       aiRatingEnabled: env.AI_RATING_ENABLED,

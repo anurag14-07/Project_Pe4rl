@@ -2,7 +2,12 @@ import { loadWebEnv } from "@osquest/config";
 import { QueryInputError } from "@osquest/db";
 import { getClaimActor } from "@/lib/claim-auth";
 import { getDb } from "@/lib/db";
-import { readBoundedJsonBody, validateSameOriginJsonMutation } from "@/lib/http-boundary";
+import {
+  rateLimitedResponse,
+  readBoundedJsonBody,
+  validateSameOriginJsonMutation,
+} from "@/lib/http-boundary";
+import { checkSubmissionRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 import {
   executeSubmissionAction,
   parseSubmissionRequest,
@@ -59,6 +64,13 @@ async function handleSubmit(request: Request): Promise<Response> {
     );
   }
 
+  const db = getDb();
+  const decision = await checkSubmissionRateLimit(db, {
+    userId: access.actor.id,
+    ip: clientIpFromHeaders(request.headers),
+  });
+  if (!decision.allowed) return rateLimitedResponse(decision.retryAfterSeconds);
+
   const body = await readBoundedJsonBody(request, SUBMISSION_MAX_BODY_BYTES);
   if (!body.ok) {
     return respond({ ok: false, error: body.error }, body.status);
@@ -78,7 +90,7 @@ async function handleSubmit(request: Request): Promise<Response> {
   }
 
   const outcome = await executeSubmissionAction({
-    db: getDb(),
+    db,
     actorId: access.actor.id,
     action: parsed.action,
     now: new Date(),

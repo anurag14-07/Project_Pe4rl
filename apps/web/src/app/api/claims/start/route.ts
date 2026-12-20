@@ -12,12 +12,7 @@ import {
   rateLimitedPageResponse,
 } from "@/lib/claims";
 import { getDb } from "@/lib/db";
-import {
-  CLAIM_RATE_LIMITS,
-  checkClaimRateLimit,
-  clientIpFromHeaders,
-  getClaimRateLimiter,
-} from "@/lib/rate-limit";
+import { checkClaimRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 /**
  * Browser claim entry (GET /api/claims/start?issue=<uuid>).
@@ -47,11 +42,11 @@ export async function GET(request: Request): Promise<Response> {
 
     const env = loadWebEnv();
     const ip = clientIpFromHeaders(request.headers);
-    const limiter = getClaimRateLimiter();
+    const db = getDb();
     const access = await getClaimActor();
 
     if (access.kind !== "authenticated") {
-      const ipOnly = limiter.check(`ip:start:${ip}`, CLAIM_RATE_LIMITS.startPerIp);
+      const ipOnly = await checkClaimRateLimit(db, { action: "start", userId: null, ip });
       if (!ipOnly.allowed) return rateLimitedPageResponse(ipOnly.retryAfterSeconds);
       if (access.kind === "banned") {
         return noStoreRedirect(claimErrorRedirect("banned"), 303);
@@ -59,15 +54,14 @@ export async function GET(request: Request): Promise<Response> {
       return noStoreRedirect(loginRedirectForIssue(issueId), 303);
     }
 
-    const decision = checkClaimRateLimit({
-      limiter,
+    const decision = await checkClaimRateLimit(db, {
       action: "start",
       userId: access.actor.id,
       ip,
     });
     if (!decision.allowed) return rateLimitedPageResponse(decision.retryAfterSeconds);
 
-    const result = await startClaim(getDb(), {
+    const result = await startClaim(db, {
       userId: access.actor.id,
       issueId,
       aiRatingEnabled: env.AI_RATING_ENABLED,

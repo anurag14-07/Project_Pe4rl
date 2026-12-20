@@ -7,18 +7,24 @@ const mocks = vi.hoisted(() => ({
   listUnreadNotifications: vi.fn(),
   markNotificationRead: vi.fn(),
   markAllNotificationsRead: vi.fn(),
+  consumeRateLimit: vi.fn(),
   QueryInputError: class QueryInputError extends Error {},
 }));
 
 vi.mock("@osquest/config", () => ({ loadWebEnv: mocks.loadWebEnv }));
 vi.mock("@/lib/claim-auth", () => ({ getClaimActor: mocks.getClaimActor }));
 vi.mock("@/lib/db", () => ({ getDb: mocks.getDb }));
-vi.mock("@osquest/db", () => ({
-  listUnreadNotifications: mocks.listUnreadNotifications,
-  markNotificationRead: mocks.markNotificationRead,
-  markAllNotificationsRead: mocks.markAllNotificationsRead,
-  QueryInputError: mocks.QueryInputError,
-}));
+vi.mock("@osquest/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@osquest/db")>();
+  return {
+    ...actual,
+    listUnreadNotifications: mocks.listUnreadNotifications,
+    markNotificationRead: mocks.markNotificationRead,
+    markAllNotificationsRead: mocks.markAllNotificationsRead,
+    consumeRateLimit: mocks.consumeRateLimit,
+    QueryInputError: mocks.QueryInputError,
+  };
+});
 
 import { GET, POST } from "./route";
 
@@ -73,6 +79,12 @@ beforeEach(() => {
   ]);
   mocks.markNotificationRead.mockResolvedValue({ kind: "ok" });
   mocks.markAllNotificationsRead.mockResolvedValue(2);
+  mocks.consumeRateLimit.mockResolvedValue({
+    allowed: true,
+    limit: 120,
+    remaining: 119,
+    retryAfterSeconds: 0,
+  });
 });
 
 describe("GET /api/notifications", () => {
@@ -118,6 +130,21 @@ describe("GET /api/notifications", () => {
         },
       ],
     });
+  });
+
+  it("returns 429 with Retry-After when the user read bucket is exhausted", async () => {
+    mocks.consumeRateLimit.mockResolvedValueOnce({
+      allowed: false,
+      limit: 120,
+      remaining: 0,
+      retryAfterSeconds: 15,
+    });
+    const response = await GET();
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("15");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ ok: false, error: "rate_limited" });
+    expect(mocks.listUnreadNotifications).not.toHaveBeenCalled();
   });
 
   it("returns 500 on unexpected errors without leaking details", async () => {
@@ -182,6 +209,20 @@ describe("POST /api/notifications", () => {
       userId: USER_ID,
       now: expect.any(Date),
     });
+  });
+
+  it("returns 429 with Retry-After before reading the body when the write bucket is full", async () => {
+    mocks.consumeRateLimit.mockResolvedValueOnce({
+      allowed: false,
+      limit: 120,
+      remaining: 0,
+      retryAfterSeconds: 30,
+    });
+    const response = await POST(postRequest({ action: "read_all" }));
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("30");
+    expect(await response.json()).toEqual({ ok: false, error: "rate_limited" });
+    expect(mocks.markAllNotificationsRead).not.toHaveBeenCalled();
   });
 
   it("validates the narrow mutation payload with zod", async () => {
