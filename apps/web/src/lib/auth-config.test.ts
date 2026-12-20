@@ -1,11 +1,17 @@
 import type { NextAuthConfig } from "next-auth";
 import { describe, expect, it, vi } from "vitest";
-import { createAuthConfig, createSafeAuthLogger, parseGitHubOAuthProfile } from "./auth-config";
+import {
+  createAuthConfig,
+  createSafeAuthLogger,
+  createStrictAuthCookies,
+  parseGitHubOAuthProfile,
+} from "./auth-config";
 
 const ENV = {
   AUTH_SECRET: "test-auth-secret-at-least-32-characters-long",
   AUTH_GITHUB_ID: "github-client-id",
   AUTH_GITHUB_SECRET: "github-client-secret",
+  SITE_URL: "https://osquest.example",
 };
 
 const db = {} as never;
@@ -116,6 +122,43 @@ describe("createAuthConfig", () => {
       login: "octocat",
       avatarUrl: null,
     });
+  });
+
+  it("sets explicit hardened Auth.js cookies with secure prefixes over HTTPS", () => {
+    const config = createAuthConfig({ env: ENV, db });
+    expect(config.cookies).toEqual(createStrictAuthCookies(true));
+    expect(config.cookies?.sessionToken?.name).toBe("__Secure-authjs.session-token");
+    expect(config.cookies?.csrfToken?.name).toBe("__Host-authjs.csrf-token");
+    for (const cookie of Object.values(createStrictAuthCookies(true))) {
+      expect(cookie.options).toMatchObject({
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure: true,
+      });
+    }
+    expect(createStrictAuthCookies(true).pkceCodeVerifier?.options?.maxAge).toBe(900);
+    expect(createStrictAuthCookies(true).state?.options?.maxAge).toBe(900);
+    expect(createStrictAuthCookies(true).webauthnChallenge?.options?.maxAge).toBe(900);
+  });
+
+  it("keeps unprefixed, non-Secure cookies for local HTTP development", () => {
+    const cookies = createStrictAuthCookies(false);
+    expect(cookies.sessionToken?.name).toBe("authjs.session-token");
+    expect(cookies.csrfToken?.name).toBe("authjs.csrf-token");
+    for (const cookie of Object.values(cookies)) {
+      expect(cookie.options).toMatchObject({
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure: false,
+      });
+    }
+    const config = createAuthConfig({
+      env: { ...ENV, SITE_URL: "http://localhost:3000" },
+      db,
+    });
+    expect(config.cookies).toEqual(cookies);
   });
 
   it("signIn rejects banned adapter users and allows normal or non-adapter users", async () => {

@@ -1,5 +1,6 @@
 import { MIN_REPO_AGE_DAYS, MIN_REPO_STARS, RATING_RANGES } from "@osquest/core";
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FilterForm } from "@/components/FilterForm";
@@ -49,6 +50,7 @@ export default async function RepoPage({ params, searchParams }: RepoPageProps) 
   if (repo === null || repo.status !== "listed") {
     notFound();
   }
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
 
   const ageDays = repoAgeDays(repo.githubCreatedAt);
   const tooYoung = ageDays < MIN_REPO_AGE_DAYS;
@@ -73,7 +75,9 @@ export default async function RepoPage({ params, searchParams }: RepoPageProps) 
 
   return (
     <div className="shell">
-      <script type="application/ld+json">{JSON.stringify(jsonLd).replace(/</g, "\\u003c")}</script>
+      <script type="application/ld+json" nonce={nonce}>
+        {JSON.stringify(jsonLd).replace(/</g, "\\u003c")}
+      </script>
       <p className="eyebrow">
         <Link href="/repos">← All repositories</Link>
       </p>

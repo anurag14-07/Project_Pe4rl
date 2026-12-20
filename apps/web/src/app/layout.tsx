@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import type { ReactNode } from "react";
 import { AnnouncementBar } from "@/components/AnnouncementBar";
 import { NotificationToast } from "@/components/NotificationToast";
@@ -21,7 +22,11 @@ export const metadata: Metadata = {
   robots: { index: true, follow: true },
 };
 
-export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
+  // A fresh proxy nonce is attached to every request, so pages cannot be
+  // statically pre-rendered without one. Data stays cached in `unstable_cache`
+  // (home/trending/leaderboard/repo tags); only the HTML shell is dynamic.
+  await connection();
   return (
     <html lang="en">
       <body>

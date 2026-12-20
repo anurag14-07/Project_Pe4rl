@@ -5,8 +5,63 @@ import GitHub from "next-auth/providers/github";
 import { z } from "zod";
 import { createAuthAdapter, type OsQuestAdapterUser } from "./auth-adapter";
 import { resolveAuthRedirect } from "./callback-url";
+import { siteUrlUsesHttps } from "./security-headers";
 
-export type AuthEnv = Pick<WebEnv, "AUTH_SECRET" | "AUTH_GITHUB_ID" | "AUTH_GITHUB_SECRET">;
+export type AuthEnv = Pick<
+  WebEnv,
+  "AUTH_SECRET" | "AUTH_GITHUB_ID" | "AUTH_GITHUB_SECRET" | "SITE_URL"
+>;
+
+/**
+ * Explicit hardened Auth.js cookie settings. SameSite=Lax is required for the
+ * OAuth state/PKCE cookies (GitHub redirects back cross-site) and keeps the
+ * session usable when following an external link. Every cookie is HttpOnly,
+ * scoped to `/`, and Secure with `__Secure-`/`__Host-` names when the site URL
+ * is HTTPS. Short-lived OAuth handshake cookies expire after 15 minutes.
+ */
+export function createStrictAuthCookies(
+  useSecureCookies: boolean,
+): NonNullable<NextAuthConfig["cookies"]> {
+  const securePrefix = useSecureCookies ? "__Secure-" : "";
+  const hostPrefix = useSecureCookies ? "__Host-" : "";
+  const baseOptions = {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    path: "/",
+    secure: useSecureCookies,
+  };
+  const handshakeOptions = { ...baseOptions, maxAge: 15 * 60 };
+  return {
+    sessionToken: {
+      name: `${securePrefix}authjs.session-token`,
+      options: { ...baseOptions },
+    },
+    callbackUrl: {
+      name: `${securePrefix}authjs.callback-url`,
+      options: { ...baseOptions },
+    },
+    csrfToken: {
+      name: `${hostPrefix}authjs.csrf-token`,
+      options: { ...baseOptions },
+    },
+    pkceCodeVerifier: {
+      name: `${securePrefix}authjs.pkce.code_verifier`,
+      options: { ...handshakeOptions },
+    },
+    state: {
+      name: `${securePrefix}authjs.state`,
+      options: { ...handshakeOptions },
+    },
+    nonce: {
+      name: `${securePrefix}authjs.nonce`,
+      options: { ...baseOptions },
+    },
+    webauthnChallenge: {
+      name: `${securePrefix}authjs.challenge`,
+      options: { ...handshakeOptions },
+    },
+  };
+}
 
 const githubIdSchema = z
   .union([
@@ -97,6 +152,7 @@ export function createAuthConfig({ env, db }: CreateAuthConfigInput): NextAuthCo
     trustHost: true,
     debug: false,
     logger: createSafeAuthLogger(),
+    cookies: createStrictAuthCookies(siteUrlUsesHttps(env.SITE_URL)),
     adapter: createAuthAdapter(db),
     session: { strategy: "database" },
     providers: [

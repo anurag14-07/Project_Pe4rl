@@ -95,16 +95,12 @@ function TierProgressPanel({ totalPoints }: Readonly<{ totalPoints: string }>) {
             : "Top tier reached"}
         </p>
       </div>
-      <div
+      <progress
         className="tier-progress-track"
-        role="progressbar"
         aria-label="Progress to next tier"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-      >
-        <span className="tier-progress-fill" style={{ width: `${percent}%` }} />
-      </div>
+        max={100}
+        value={percent}
+      />
       <p className="profile-tier-caption">{tier.caption}</p>
     </section>
   );

@@ -28,8 +28,11 @@ export const metadata: Metadata = {
     "See OSQuest contributors ranked by points earned from merged pull requests that close claimed open-source issues.",
 };
 
-/** Leaderboard reads are cached for a short window over materialized views. */
-export const revalidate = 60;
+/**
+ * Leaderboard reads are cached for a short window over materialized views.
+ * HTML rendering is dynamic for the per-request CSP nonce; the data cache
+ * lives in getCachedLeaderboardPage/getCachedLeaderboardLanguages.
+ */
 
 interface LoadedLeaderboard {
   readonly page: Page<LeaderboardEntry>;

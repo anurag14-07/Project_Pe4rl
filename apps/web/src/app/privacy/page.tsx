@@ -25,11 +25,14 @@ export default function PrivacyPage() {
         advertising cookies. OSQuest sets no third-party trackers and loads no analytics scripts.
       </p>
       <p>
-        Like most web servers, the hosting platform and our request logs record basic technical
-        information needed to run and secure the site: a per-request ID, HTTP method and path,
-        response status, duration, and error type. Authentication headers, cookies, request bodies,
-        email addresses, and client IP addresses are not written to application logs. Error reports
-        are scrubbed before logging and omit request bodies, cookies, and tokens.
+        Like most web servers, the hosting platform&apos;s access logs record basic technical
+        information needed to run and secure the site, such as the HTTP method, path, response
+        status, duration, and network details like your IP address. Our application&apos;s own
+        structured request log records only a per-request ID, HTTP method, and path — never query
+        strings, authentication headers, cookies, request bodies, email addresses, or IP addresses.
+        Error logs and optional error reports are scrubbed and include only the error type, message,
+        stack trace, and sanitized route context; they omit request headers, cookies, bodies,
+        tokens, and user identities.
       </p>
 
       <h2>What is stored when you sign in</h2>
@@ -38,8 +41,10 @@ export default function PrivacyPage() {
         your numeric GitHub user ID, login, display name, avatar URL, and public email address if
         you have one. OAuth access tokens are discarded when the sign-in completes and are never
         stored in the database, logs, or error reports. A random session token is stored in Postgres
-        and linked to an HttpOnly, Secure, SameSite=Lax cookie in your browser. Signing out or
-        deleting your account removes the server-side session.
+        and linked to an HttpOnly, SameSite=Lax cookie in your browser; the cookie is Secure and
+        prefixed when the site is served over HTTPS. Signing out or deleting your account removes
+        the server-side session, and account deletion also clears browser session cookies on a
+        best-effort basis.
       </p>
 
       <h2>What you create on OSQuest</h2>

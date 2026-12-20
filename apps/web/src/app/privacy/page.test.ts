@@ -13,6 +13,9 @@ describe("PrivacyPage", () => {
     expect(html).toContain('href="/settings/account"');
     expect(html).toContain('href="/terms"');
     expect(html).toContain("SameSite=Lax");
+    expect(html).toContain("per-request ID, HTTP method, and path");
+    expect(html).toContain("never query");
+    expect(html).toContain("omit request headers, cookies");
     expect(html).not.toContain("Placeholder");
   });
 });

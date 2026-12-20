@@ -6,7 +6,8 @@ import { getTrendingRepos } from "@/lib/data";
 import { SITE_TAGLINE } from "@/lib/site";
 
 // Queries (1): listRepos(trending, limit 12) via tag-cached getTrendingRepos.
-export const revalidate = 60;
+// HTML is dynamic because the proxy supplies a per-request CSP nonce; data
+// caching remains in getCachedTrendingRepos (`unstable_cache`, home tag, 60s).
 
 const QUICK_FILTERS = [
   { href: "/repos?beginner=1", label: "Beginner issues" },

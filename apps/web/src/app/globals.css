@@ -2055,17 +2055,25 @@ h3 {
 }
 
 .tier-progress-track {
+  display: block;
   width: 100%;
   height: 0.65rem;
+  appearance: none;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 999px;
   overflow: hidden;
 }
 
-.tier-progress-fill {
-  display: block;
-  height: 100%;
+.tier-progress-track::-webkit-progress-bar {
+  background: var(--surface-2);
+}
+
+.tier-progress-track::-webkit-progress-value {
+  background: var(--fg);
+}
+
+.tier-progress-track::-moz-progress-bar {
   background: var(--fg);
 }
 
