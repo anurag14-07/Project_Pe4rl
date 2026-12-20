@@ -16,8 +16,9 @@ test("catalog operators filter by language via URL", async ({ page }) => {
 });
 
 test("repo page shows issues and keyboard reaches Work on this", async ({ page }) => {
-  await page.goto("/");
-  await page.locator(".repo-card h3 a").first().click();
+  // Seeded repo 2 always has open issues; the home page order is deterministic
+  // but ties in trending score can surface a repo with no open issues first.
+  await page.goto("/repos/seed-org-2/seed-repo-02");
   await expect(page.getByRole("heading", { name: /Maintainers/ })).toBeVisible();
   const workButton = page.getByTestId("work-on").first();
   await expect(workButton).toBeVisible();
@@ -37,6 +38,22 @@ test("repo page shows issues and keyboard reaches Work on this", async ({ page }
     await page.keyboard.press("Tab");
   }
   expect(focused).toBe(true);
+});
+
+test("home switcher toggles REPOS and OVERVIEW and the dock is present", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: /Trending now/ })).toBeVisible();
+
+  await page.getByRole("tab", { name: /OVERVIEW/ }).click();
+  await expect(page.getByRole("heading", { name: "How OSQuest works" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Trending now/ })).toBeHidden();
+
+  await page.getByRole("tab", { name: /REPOS/ }).click();
+  await expect(page.getByRole("heading", { name: /Trending now/ })).toBeVisible();
+
+  const dock = page.getByRole("navigation", { name: "Quick navigation" });
+  await expect(dock.getByRole("link", { name: /Leaderboard/ })).toBeVisible();
+  await expect(page.getByRole("img", { name: /Git Cat/ })).toBeVisible();
 });
 
 test("axe reports no critical violations on home and a repo page", async ({ page }) => {
