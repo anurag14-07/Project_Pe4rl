@@ -1,4 +1,19 @@
 export {
+  type AccountExportClaim,
+  type AccountExportData,
+  type AccountExportDecoration,
+  type AccountExportNotification,
+  type AccountExportPointEvent,
+  type AccountExportSubmission,
+  type DeleteAccountInput,
+  type DeleteAccountResult,
+  deleteAccount,
+  deriveDeletedGitHubId,
+  type ExportAccountInput,
+  type ExportAccountResult,
+  exportAccount,
+} from "./account";
+export {
   type AuthAccountRecord,
   type AuthSessionRecord,
   type AuthSessionTokenInput,
@@ -143,6 +158,15 @@ export {
   listLeaderboardLanguages,
   refreshLeaderboards,
 } from "./leaderboard";
+export {
+  type ConsumeRateLimitInput,
+  consumeRateLimit,
+  RATE_LIMITS,
+  type RateLimitConsumption,
+  type RateLimitPolicy,
+  type RateLimitRule,
+  type RateLimitWindow,
+} from "./rate-limit";
 export {
   getRepoFilterOptions,
   getRepoFullNameById,

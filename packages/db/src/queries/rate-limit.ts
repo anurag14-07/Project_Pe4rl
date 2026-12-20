@@ -103,7 +103,10 @@ export const RATE_LIMITS = {
   notificationWritePerUser: { limit: 60, windowSeconds: 60 },
   notificationWritePerIp: { limit: 120, windowSeconds: 60 },
   accountExportPerUser: { limit: 5, windowSeconds: 60 * 60 },
+  accountExportPerIp: { limit: 20, windowSeconds: 60 * 60 },
   accountDeletePerUser: { limit: 3, windowSeconds: 60 * 60 },
+  accountDeletePerIp: { limit: 10, windowSeconds: 60 * 60 },
   adminMutationPerUser: { limit: 60, windowSeconds: 60 },
+  adminMutationPerIp: { limit: 120, windowSeconds: 60 },
   revalidatePerIp: { limit: 60, windowSeconds: 60 },
 } as const satisfies Record<string, RateLimitPolicy>;

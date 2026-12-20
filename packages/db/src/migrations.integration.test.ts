@@ -54,6 +54,7 @@ describe("migrations", () => {
         "user_equipped_frames",
         "user_equipped_badges",
         "user_notifications",
+        "rate_limit_buckets",
       ]) {
         expect(tableNames).toContain(expected);
       }
@@ -126,13 +127,31 @@ describe("migrations", () => {
       const equippedTriggers = await client.query<{ tgname: string }>(
         `SELECT tgname FROM pg_trigger WHERE tgname IN (
            'user_equipped_frames_set_updated_at',
-           'user_equipped_badges_set_updated_at'
+           'user_equipped_badges_set_updated_at',
+           'rate_limit_buckets_set_updated_at'
          ) ORDER BY tgname`,
       );
       expect(equippedTriggers.rows.map((row) => row.tgname)).toEqual([
+        "rate_limit_buckets_set_updated_at",
         "user_equipped_badges_set_updated_at",
         "user_equipped_frames_set_updated_at",
       ]);
+
+      const deletedAtColumn = await client.query<{ is_nullable: string; data_type: string }>(
+        `SELECT is_nullable, data_type FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'users'
+           AND column_name = 'deleted_at'`,
+      );
+      expect(deletedAtColumn.rows).toEqual([
+        { is_nullable: "YES", data_type: "timestamp with time zone" },
+      ]);
+
+      await client.query(
+        "INSERT INTO rate_limit_buckets (bucket_key, hit_count) VALUES ('migration:test', 1)",
+      );
+      await client.query(
+        "UPDATE rate_limit_buckets SET hit_count = 2 WHERE bucket_key = 'migration:test'",
+      );
 
       const mentionedColumn = await client.query<{ is_nullable: string }>(
         `SELECT is_nullable FROM information_schema.columns
@@ -741,6 +760,83 @@ describe("migrations", () => {
         violation = error;
       }
       expect(errorCode(violation)).toBe("23514");
+    } finally {
+      try {
+        await resetToEmptySchema(client);
+        await migrate(drizzle(client), { migrationsFolder });
+      } finally {
+        await client.end();
+      }
+    }
+  });
+
+  it("adds 0009 tombstones/rate-limit buckets when upgrading from 0008 without touching users", async () => {
+    const client = new Client({ connectionString: resolveSafeTestDatabaseUrl() });
+    await client.connect();
+    try {
+      await resetToEmptySchema(client);
+
+      const journalRaw = await readFile(join(migrationsFolder, "meta", "_journal.json"), "utf8");
+      const journal = JSON.parse(journalRaw) as {
+        entries: Array<{ idx: number; when: number; tag: string }>;
+      };
+      const priorEntries = journal.entries.filter((entry) => entry.idx <= 8);
+      for (const entry of priorEntries) {
+        const sql = await readFile(join(migrationsFolder, `${entry.tag}.sql`), "utf8");
+        await client.query(sql);
+      }
+      const lastPrior = priorEntries.at(-1);
+      if (lastPrior === undefined) throw new Error("Missing prior migration entries");
+      await client.query("CREATE SCHEMA drizzle");
+      await client.query(
+        `CREATE TABLE drizzle.__drizzle_migrations (
+           id SERIAL PRIMARY KEY,
+           hash text NOT NULL,
+           created_at bigint
+         )`,
+      );
+      await client.query(
+        "INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ($1, $2)",
+        ["prior-schema-0008-test", lastPrior.when],
+      );
+      const before = await client.query<{ id: string; login: string; created_at: Date }>(
+        "INSERT INTO users (github_id, login, name) VALUES (940001, 'pre-0009', 'Pre 0009') RETURNING id, login, created_at",
+      );
+      const beforeUser = before.rows[0];
+      if (beforeUser === undefined) throw new Error("0009 upgrade fixture missing");
+
+      await migrate(drizzle(client), { migrationsFolder });
+
+      const after = await client.query<{
+        login: string;
+        name: string | null;
+        github_id: string;
+        deleted_at: Date | null;
+      }>("SELECT login, name, github_id::text AS github_id, deleted_at FROM users WHERE id = $1", [
+        beforeUser.id,
+      ]);
+      expect(after.rows).toEqual([
+        {
+          login: beforeUser.login,
+          name: "Pre 0009",
+          github_id: "940001",
+          deleted_at: null,
+        },
+      ]);
+      const bucket = await client.query<{ bucket_key: string }>(
+        "SELECT bucket_key FROM rate_limit_buckets",
+      );
+      expect(bucket.rows).toEqual([]);
+
+      let badBucket: unknown;
+      try {
+        await client.query(
+          "INSERT INTO rate_limit_buckets (bucket_key, hit_count) VALUES ('bad', 0)",
+        );
+      } catch (error) {
+        badBucket = error;
+      }
+      expect(errorCode(badBucket)).toBe("23514");
     } finally {
       try {
         await resetToEmptySchema(client);
