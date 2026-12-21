@@ -2,10 +2,13 @@ import type { Metadata } from "next";
 import { connection } from "next/server";
 import type { ReactNode } from "react";
 import { NotificationToast } from "@/components/NotificationToast";
+import { PaperFooter } from "@/components/PaperFooter";
 import { SiteDock } from "@/components/SiteDock";
+import { SiteHeader } from "@/components/SiteHeader";
 import { getAdminActor } from "@/lib/admin-auth";
 import { pageTitle, SITE_NAME, SITE_TAGLINE, siteUrl } from "@/lib/site";
 import "./globals.css";
+import "./paper.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl()),
@@ -33,32 +36,15 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const showAdminPanel = adminActor?.kind === "admin";
   return (
     <html lang="en">
-      <body>
+      <body className="paper-body">
         <a className="skip-link" href="#main">
           Skip to content
         </a>
+        <SiteHeader showAdminPanel={showAdminPanel} />
         <main id="main" className="site-main">
           {children}
         </main>
-        <footer className="site-footer">
-          <div className="shell footer-inner">
-            <div>
-              <p className="footer-brand mono">{SITE_NAME} / v2.0</p>
-              <p className="footer-copy">
-                Hand-curated open-source repositories and their beginner-friendly issues. No account
-                needed to browse.
-              </p>
-            </div>
-            <nav className="footer-links" aria-label="Footer">
-              <a href="/leaderboard">Leaderboard</a>
-              <a href="/how-points-work">How points work</a>
-              <a href="/submit">Submit a repo</a>
-              <a href="/about">About</a>
-              <a href="/privacy">Privacy</a>
-              <a href="/terms">Terms</a>
-            </nav>
-          </div>
-        </footer>
+        <PaperFooter showAdminPanel={showAdminPanel} />
         <SiteDock showAdminPanel={showAdminPanel} />
         <NotificationToast />
       </body>

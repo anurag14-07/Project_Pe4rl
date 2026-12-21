@@ -96,6 +96,38 @@ export const getTrendingRepos = cache(async (limit = 12): Promise<RepoCardData[]
   return fetchTrending(limit);
 });
 
+export interface StageIssueData {
+  readonly id: string;
+  readonly repoFullName: string;
+  readonly number: number;
+  readonly title: string;
+  readonly rating: number;
+  readonly points: number;
+}
+
+const fetchHomeStageIssues = unstable_cache(
+  async (limit: number) => {
+    const page = await listIssues(getDb(), { state: "open", sort: "newest", limit });
+    return page.items.map(
+      (issue): StageIssueData => ({
+        id: issue.id,
+        repoFullName: issue.repoFullName,
+        number: issue.number,
+        title: issue.title,
+        rating: issue.rating,
+        points: issue.points,
+      }),
+    );
+  },
+  ["home-stage-issues"],
+  { tags: ["home", "issues"], revalidate: 60 },
+);
+
+/** Real open issues for the home stage; never invented titles. */
+export const getHomeStageIssues = cache(
+  async (limit = 6): Promise<StageIssueData[]> => fetchHomeStageIssues(limit),
+);
+
 function repoPageCache(owner: string, name: string) {
   return unstable_cache(
     async (

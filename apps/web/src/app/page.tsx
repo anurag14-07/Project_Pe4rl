@@ -1,142 +1,92 @@
 import Link from "next/link";
-import { GitCat } from "@/components/GitCat";
-import { HomeSwitcher } from "@/components/HomeSwitcher";
-import { RepoCard } from "@/components/RepoCard";
-import { getTrendingRepos } from "@/lib/data";
-import { SITE_TAGLINE } from "@/lib/site";
+import { OctocatStage } from "@/components/OctocatStage";
+import { PaperHero } from "@/components/PaperHero";
+import { RepoExplorer } from "@/components/RepoExplorer";
+import { getHomeStageIssues, getTrendingRepos } from "@/lib/data";
 
-// Queries (1): listRepos(trending, limit 12) via tag-cached getTrendingRepos.
-// HTML is dynamic because the proxy supplies a per-request CSP nonce; data
-// caching remains in getCachedTrendingRepos (`unstable_cache`, home tag, 60s).
-
-const QUICK_FILTERS = [
-  { href: "/repos?beginner=1", label: "Beginner issues" },
-  { href: "/repos?language=TypeScript", label: "TypeScript" },
-  { href: "/repos?language=Python", label: "Python" },
-  { href: "/repos?language=Rust", label: "Rust" },
-  { href: "/repos?language=Go", label: "Go" },
-  { href: "/issues?rating=500-700", label: "Starter issues (500–700)" },
-] as const;
+// Queries (2): listRepos(trending, limit 24) and listIssues(open, newest, limit 6),
+// both tag-cached (`home`, `issues`) with a 60s revalidate. The page HTML is
+// dynamic only because the proxy supplies a per-request CSP nonce.
 
 const STEPS = [
   {
     number: "01",
     title: "Pick a repo",
-    body: "Every project is hand-reviewed. No dead repos, no abandoned experiments.",
+    body: "Hand-reviewed projects only.",
     href: "/repos",
-    action: "Browse repos",
   },
   {
     number: "02",
     title: "Claim an issue",
-    body: "Sign in with GitHub once, claim the issue you want, and keep the rating frozen on your claim.",
+    body: "Sign in with GitHub; the rating freezes.",
     href: "/issues",
-    action: "Explore issues",
   },
   {
     number: "03",
-    title: "Merge your fix",
-    body: "When your pull request merges and closes the issue, points land in your ledger.",
+    title: "Ship the fix",
+    body: "Open a pull request that closes it.",
     href: "/how-points-work",
-    action: "How points work",
   },
   {
     number: "04",
-    title: "Level up",
-    body: "Climb the leaderboard, unlock permanent decorations and show them on your profile.",
+    title: "Earn points",
+    body: "Merged work lands in your ledger.",
     href: "/leaderboard",
-    action: "See leaderboard",
   },
 ] as const;
 
 export default async function HomePage() {
-  const repos = await getTrendingRepos(12);
-
-  const reposPanel = (
-    <section aria-labelledby="trending-heading">
-      <div className="section-heading">
-        <h2 id="trending-heading">Trending now</h2>
-        <Link href="/repos" className="section-link mono">
-          ALL REPOS →
-        </Link>
-      </div>
-      {repos.length === 0 ? (
-        <div className="empty-state">
-          <p>No listed repositories yet. Check back soon.</p>
-        </div>
-      ) : (
-        <ul className="repo-grid">
-          {repos.map((repo) => (
-            <li key={repo.id}>
-              <RepoCard repo={repo} />
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-
-  const overviewPanel = (
-    <section aria-labelledby="overview-heading">
-      <div className="section-heading">
-        <h2 id="overview-heading">How MUGEN works</h2>
-        <Link href="/about" className="section-link mono">
-          ABOUT →
-        </Link>
-      </div>
-      <ol className="overview-steps">
-        {STEPS.map((step) => (
-          <li key={step.number} className="overview-step">
-            <span className="overview-step-number mono">{step.number}</span>
-            <h3>{step.title}</h3>
-            <p>{step.body}</p>
-            <Link href={step.href} className="section-link mono">
-              {step.action} →
-            </Link>
-          </li>
-        ))}
-      </ol>
-    </section>
-  );
+  const [repos, issues] = await Promise.all([getTrendingRepos(24), getHomeStageIssues(6)]);
 
   return (
-    <div className="shell home-page">
-      <section className="hero" aria-labelledby="hero-heading">
-        <div className="hero-copy">
-          <p className="eyebrow">
-            <span className="eyebrow-dot" aria-hidden="true" />
-            Hand-curated open source
+    <div className="paper-home">
+      <PaperHero />
+
+      <section
+        id="companion-stage"
+        className="paper-stage"
+        aria-labelledby="companion-stage-heading"
+      >
+        <div className="paper-stage-copy">
+          <p className="paper-eyebrow">
+            <span className="paper-eyebrow-index">01</span>
+            <span aria-hidden="true"> / </span>
+            <span>Open source companion</span>
           </p>
-          <h1 id="hero-heading">{SITE_TAGLINE}</h1>
-          <p className="lede hero-lede">
-            Browse real, actively maintained projects, pick an issue sized for you, and — once you
-            have a GitHub login — claim it. Merged work earns points.
+
+          <h2 id="companion-stage-heading" className="paper-stage-heading">
+            <span>Pick your first issue.</span>
+            <span className="paper-stage-heading-muted">Here’s how</span>
+            <span className="paper-stage-heading-muted">to ship it.</span>
+          </h2>
+
+          <p className="paper-stage-lede">
+            Every featured repository comes with open issues rated for effort. Cycle through the
+            stage or open the issue explorer to claim your first pull request with confidence.
           </p>
-          <div className="hero-actions">
-            <Link href="/issues" className="btn btn-primary">
-              Browse issues <span aria-hidden="true">→</span>
-            </Link>
-            <Link href="/leaderboard" className="btn">
-              View leaderboard
-            </Link>
-          </div>
-          <nav className="quick-filters" aria-label="Quick filters">
-            {QUICK_FILTERS.map((filter) => (
-              <Link key={filter.href} href={filter.href}>
-                {filter.label}
-              </Link>
+
+          <ol className="paper-step-list">
+            {STEPS.map((step) => (
+              <li key={step.number}>
+                <Link className="paper-step" href={step.href}>
+                  <span className="paper-step-number">{step.number}</span>
+                  <span className="paper-step-text">
+                    <strong>{step.title}</strong>
+                    <span>{step.body}</span>
+                  </span>
+                  <span className="paper-step-arrow" aria-hidden="true">
+                    →
+                  </span>
+                </Link>
+              </li>
             ))}
-          </nav>
+          </ol>
         </div>
-        <div className="hero-art">
-          <div className="hero-art-frame">
-            <GitCat />
-            <span className="hero-art-label mono">GIT CAT / ONLINE</span>
-          </div>
-        </div>
+
+        <OctocatStage issues={issues} />
       </section>
 
-      <HomeSwitcher repos={reposPanel} overview={overviewPanel} />
+      <RepoExplorer repos={repos} />
     </div>
   );
 }
