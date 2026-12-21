@@ -19,15 +19,7 @@ import {
   reverseAwardForClaim,
   startClaim,
 } from "./queries";
-import {
-  auditLog,
-  claims,
-  emailDeliveries,
-  issues,
-  pointEvents,
-  userNotifications,
-  users,
-} from "./schema";
+import { auditLog, claims, issues, pointEvents, userNotifications, users } from "./schema";
 import { openTestDatabase, resetTestData } from "./test-support/database";
 import { createIssue, createRepo, createUser } from "./test-support/fixtures";
 
@@ -268,17 +260,10 @@ describe("claim verification data and awarding", () => {
     });
   });
 
-  it("records decoration inputs in award meta and creates one notification and optional email", async () => {
+  it("records decoration inputs in award meta and creates one idempotent notification", async () => {
     const fixture = await activeClaim({ repoStars: 120, rating: 1200 });
-    await handle.db
-      .update(users)
-      .set({ email: "award@example.com", emailNotifications: true })
-      .where(eq(users.id, fixture.userId));
 
-    const awarded = await awardMergedClaim(
-      handle.db,
-      awardInput(fixture, { siteUrl: "https://osquest.example/" }),
-    );
+    const awarded = await awardMergedClaim(handle.db, awardInput(fixture));
     expect(awarded.kind).toBe("awarded");
     if (awarded.kind !== "awarded") throw new Error("expected awarded");
 
@@ -305,48 +290,14 @@ describe("claim verification data and awarding", () => {
     expect(notifications[0]).toMatchObject({
       kind: "points_awarded",
       dedupeKey: `points_awarded:${awarded.eventId}`,
-      title: "+144 points",
+      title: "+144 EXP",
       href: "/points",
     });
 
-    const emails = await handle.db.select().from(emailDeliveries);
-    expect(emails).toHaveLength(1);
-    expect(emails[0]).toMatchObject({
-      key: `points_awarded:${awarded.eventId}`,
-      kind: "points_awarded",
-      recipient: "award@example.com",
-      status: "pending",
-    });
-    expect(emails[0]?.text).toContain("https://osquest.example/points");
-
-    // Repeating the award never duplicates notification or email rows.
-    const repeated = await awardMergedClaim(
-      handle.db,
-      awardInput(fixture, { siteUrl: "https://osquest.example/" }),
-    );
+    // Repeating the award never duplicates notification rows.
+    const repeated = await awardMergedClaim(handle.db, awardInput(fixture));
     expect(repeated.kind).toBe("already_awarded");
     expect((await handle.db.select().from(userNotifications)).length).toBe(1);
-    expect((await handle.db.select().from(emailDeliveries)).length).toBe(1);
-
-    const muted = await activeClaim({ rating: 1200 });
-    await handle.db
-      .update(users)
-      .set({ email: "muted@example.com", emailNotifications: false })
-      .where(eq(users.id, muted.userId));
-    const mutedAward = await awardMergedClaim(
-      handle.db,
-      awardInput(muted, { siteUrl: "https://osquest.example/" }),
-    );
-    expect(mutedAward.kind).toBe("awarded");
-    expect(
-      (
-        await handle.db
-          .select()
-          .from(userNotifications)
-          .where(eq(userNotifications.userId, muted.userId))
-      ).length,
-    ).toBe(1);
-    expect((await handle.db.select().from(emailDeliveries)).length).toBe(1);
   });
 
   it("emits exactly one ledger row when three verifies run concurrently", async () => {

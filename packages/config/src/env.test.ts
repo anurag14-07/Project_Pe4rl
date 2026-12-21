@@ -143,26 +143,6 @@ describe("workerEnvSchema", () => {
     expect(Object.isFrozen(worker.GITHUB_TOKENS)).toBe(true);
     expect("AUTH_SECRET" in worker).toBe(false);
     expect("ADMIN_GITHUB_IDS" in worker).toBe(false);
-    expect(worker.RESEND_API_KEY).toBe("re_local_dev_placeholder_key");
-    expect(worker.EMAIL_FROM).toBe("MUGEN <onboarding@resend.dev>");
-    expect(worker.CURATOR_EMAIL).toBe("curator@example.com");
-  });
-
-  it("allows email delivery settings to be omitted for a local worker", () => {
-    const worker = parseWorkerEnv(
-      without(without(without(exampleEnv, "RESEND_API_KEY"), "CURATOR_EMAIL"), "EMAIL_FROM"),
-    );
-    expect(worker.RESEND_API_KEY).toBeUndefined();
-    expect(worker.CURATOR_EMAIL).toBeUndefined();
-    expect(worker.EMAIL_FROM).toBe("MUGEN <onboarding@resend.dev>");
-  });
-
-  it("rejects a malformed CURATOR_EMAIL naming the variable only", () => {
-    const error = captureEnvError(() =>
-      parseWorkerEnv({ ...exampleEnv, CURATOR_EMAIL: "not-an-email" }),
-    );
-    expect(error.variables).toEqual(["CURATOR_EMAIL"]);
-    expect(error.message).not.toContain("not-an-email");
   });
 
   it("does not require web-only variables", () => {

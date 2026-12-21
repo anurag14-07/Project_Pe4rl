@@ -12,7 +12,6 @@ import { refreshLeaderboardsHandler } from "./refresh-leaderboards";
 import { rerateIssuesHandler } from "./rerate-issues";
 import { revalidateWebHandler } from "./revalidate-web";
 import { scheduleSyncHandler } from "./schedule-sync";
-import { sendEmailsHandler } from "./send-emails";
 import { snapshotStarsHandler } from "./snapshot-stars";
 import { syncIssuesHandler } from "./sync-issues";
 import { syncRepoHandler } from "./sync-repo";
@@ -35,6 +34,5 @@ export const JOB_HANDLERS: Readonly<Record<JobName, JobHandler>> = Object.freeze
   "detect-reversals": detectReversalsHandler as JobHandler<"detect-reversals">,
   "expire-claims": expireClaimsHandler as JobHandler<"expire-claims">,
   "check-submissions": checkSubmissionsHandler as JobHandler<"check-submissions">,
-  "send-emails": sendEmailsHandler as JobHandler<"send-emails">,
   "evaluate-decorations": evaluateDecorationsHandler as JobHandler<"evaluate-decorations">,
 });

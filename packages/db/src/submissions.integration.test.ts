@@ -14,23 +14,13 @@ import {
   listAbuseFlaggedUsers,
   listFailedJobRuns,
   listLatestJobRuns,
-  listSubmissionEmailDeliveries,
   listSubmissionQueue,
   listUserSubmissions,
-  markEmailDeliverySent,
   rejectSubmission,
   setUserRole,
   unbanUser,
 } from "./queries";
-import {
-  auditLog,
-  emailDeliveries,
-  jobRuns,
-  repoIngestionQueue,
-  repos,
-  submissions,
-  users,
-} from "./schema";
+import { auditLog, jobRuns, repoIngestionQueue, repos, submissions, users } from "./schema";
 import { openTestDatabase, resetTestData } from "./test-support/database";
 import { createRepo, createUser } from "./test-support/fixtures";
 
@@ -51,7 +41,6 @@ afterAll(async () => {
 const NOW = new Date("2026-12-19T12:00:00.000Z");
 const PITCH =
   "A carefully written pitch about a repository that helps newcomers contribute safely.";
-const SITE_URL = "https://osquest.example";
 
 function makeFacts(overrides: Record<string, unknown> = {}) {
   return submissionRepoFactsSchema.parse({
@@ -221,7 +210,7 @@ describe("createSubmission", () => {
 });
 
 describe("checks, approve and reject", () => {
-  it("requires a checked submission, then approves idempotently with repo, outbox, audit and email", async () => {
+  it("requires a checked submission, then approves idempotently with repo, outbox and audit", async () => {
     const submitter = await createUser(handle, { email: "submitter@example.com" });
     const reviewer = await createUser(handle, { role: "reviewer" });
     const id = await createSubmissionFor(submitter.id);
@@ -230,7 +219,6 @@ describe("checks, approve and reject", () => {
       submissionId: id,
       actorId: reviewer.id,
       now: NOW,
-      siteUrl: SITE_URL,
     });
     expect(early.kind).toBe("conflict");
 
@@ -250,20 +238,13 @@ describe("checks, approve and reject", () => {
       gates: [...evaluation.results],
       rejectReason: null,
       now: NOW,
-      email: {
-        recipient: "curator@example.com",
-        event: "curator_pending",
-        rendered: { subject: "New submission", html: "<p>New</p>", text: "New" },
-      },
     });
     expect(completed.kind).toBe("completed");
-    if (completed.kind === "completed") expect(completed.emailQueued).toBe(true);
 
     const approved = await approveSubmission(handle.db, {
       submissionId: id,
       actorId: reviewer.id,
       now: NOW,
-      siteUrl: SITE_URL,
       curatedSummary: "  Curated summary for the repo.  ",
       difficultyHint: "medium",
       difficultyHintIssueCount: 5,
@@ -274,7 +255,6 @@ describe("checks, approve and reject", () => {
     expect(approved.submission.status).toBe("approved");
     expect(approved.submission.curatedSummary).toBe("Curated summary for the repo.");
     expect(approved.outboxQueued).toBe(true);
-    expect(approved.emailQueued).toBe(true);
 
     const repoRows = await handle.db.select().from(repos);
     expect(repoRows).toHaveLength(1);
@@ -295,21 +275,13 @@ describe("checks, approve and reject", () => {
     expect(outbox).toHaveLength(1);
     expect(outbox[0]?.repoId).toBe(approved.repoId);
 
-    const deliveries = await listSubmissionEmailDeliveries(handle.db, { submissionId: id });
-    expect(deliveries.map((delivery) => delivery.key)).toEqual([
-      `submission:${id}:curator_pending`,
-      `submission:${id}:approved`,
-    ]);
-
     const again = await approveSubmission(handle.db, {
       submissionId: id,
       actorId: reviewer.id,
       now: new Date(NOW.getTime() + 60_000),
-      siteUrl: SITE_URL,
     });
     expect(again.kind).toBe("already");
     if (again.kind === "already") expect(again.repoId).toBe(approved.repoId);
-    expect(await listSubmissionEmailDeliveries(handle.db, { submissionId: id })).toHaveLength(2);
     expect(await handle.db.select().from(repoIngestionQueue)).toHaveLength(1);
     expect(await handle.db.select().from(repos)).toHaveLength(1);
 
@@ -324,7 +296,7 @@ describe("checks, approve and reject", () => {
     );
   });
 
-  it("rejects with a required reason, stores it, emails the submitter, and repeats idempotently", async () => {
+  it("rejects with a required reason, stores it, and repeats idempotently", async () => {
     const submitter = await createUser(handle, { email: "submitter@example.com" });
     const reviewer = await createUser(handle, { role: "reviewer" });
     const id = await createSubmissionFor(submitter.id);
@@ -336,7 +308,6 @@ describe("checks, approve and reject", () => {
         actorId: reviewer.id,
         reason: "   ",
         now: NOW,
-        siteUrl: SITE_URL,
       }),
     ).rejects.toThrow();
 
@@ -345,34 +316,26 @@ describe("checks, approve and reject", () => {
       actorId: reviewer.id,
       reason: "Already covered by another listing.",
       now: NOW,
-      siteUrl: SITE_URL,
     });
     expect(rejected.kind).toBe("rejected");
     if (rejected.kind !== "rejected") return;
     expect(rejected.submission.status).toBe("rejected");
     expect(rejected.submission.rejectReason).toBe("Already covered by another listing.");
-    expect(rejected.emailQueued).toBe(true);
-
-    const deliveries = await listSubmissionEmailDeliveries(handle.db, { submissionId: id });
-    expect(deliveries.map((delivery) => delivery.key)).toContain(`submission:${id}:rejected`);
 
     const again = await rejectSubmission(handle.db, {
       submissionId: id,
       actorId: reviewer.id,
       reason: "Second reason should not overwrite.",
       now: new Date(NOW.getTime() + 60_000),
-      siteUrl: SITE_URL,
     });
     expect(again.kind).toBe("already");
     const detail = await getSubmissionForReview(handle.db, { submissionId: id });
     expect(detail?.rejectReason).toBe("Already covered by another listing.");
-    expect(await listSubmissionEmailDeliveries(handle.db, { submissionId: id })).toHaveLength(1);
 
     const approveAfterReject = await approveSubmission(handle.db, {
       submissionId: id,
       actorId: reviewer.id,
       now: NOW,
-      siteUrl: SITE_URL,
     });
     expect(approveAfterReject.kind).toBe("conflict");
 
@@ -384,7 +347,6 @@ describe("checks, approve and reject", () => {
       actorId: normalUser.id,
       reason: "Not allowed.",
       now: NOW,
-      siteUrl: SITE_URL,
     });
     expect(forbidden.kind).toBe("actor_forbidden");
   });
@@ -397,7 +359,6 @@ describe("checks, approve and reject", () => {
       submissionId: id,
       actorId: admin.id,
       now: NOW,
-      siteUrl: SITE_URL,
     });
     expect(queuedApproval.kind).toBe("conflict");
 
@@ -420,7 +381,6 @@ describe("checks, approve and reject", () => {
       submissionId: id,
       actorId: admin.id,
       now: NOW,
-      siteUrl: SITE_URL,
     });
     expect(failedApproval.kind).toBe("conflict");
   });
@@ -501,7 +461,7 @@ describe("admin system helpers", () => {
         finishedAt: new Date("2026-12-19T11:01:00Z"),
       },
       {
-        name: "send-emails",
+        name: "revalidate-web",
         status: "failed",
         stats: { errors: [{ message: "boom" }] },
         startedAt: new Date("2026-12-19T09:00:00Z"),
@@ -509,10 +469,10 @@ describe("admin system helpers", () => {
       },
     ]);
     const latest = await listLatestJobRuns(handle.db);
-    expect(latest.map((run) => run.name)).toEqual(["sync-repo", "send-emails"]);
+    expect(latest.map((run) => run.name)).toEqual(["sync-repo", "revalidate-web"]);
     expect(latest[0]?.startedAt.toISOString()).toBe("2026-12-19T11:00:00.000Z");
     const failed = await listFailedJobRuns(handle.db);
-    expect(failed.map((run) => run.name)).toEqual(["send-emails"]);
+    expect(failed.map((run) => run.name)).toEqual(["revalidate-web"]);
 
     await createUser(handle, {
       login: "flagged",
@@ -613,40 +573,5 @@ describe("admin system helpers", () => {
     expect(auditRows.map((row) => row.action)).toEqual(
       expect.arrayContaining(["user.banned", "user.unbanned", "user.role_changed"]),
     );
-  });
-
-  it("marks email deliveries sent only once", async () => {
-    const user = await createUser(handle, { email: "a@example.com" });
-    const id = await createSubmissionFor(user.id);
-    await handle.db.insert(emailDeliveries).values({
-      key: `submission:${id}:approved`,
-      kind: "approved",
-      submissionId: id,
-      recipient: "a@example.com",
-      subject: "s",
-      html: "h",
-      text: "t",
-      nextAttemptAt: NOW,
-    });
-    const [delivery] = await handle.db
-      .select({ id: emailDeliveries.id })
-      .from(emailDeliveries)
-      .where(eq(emailDeliveries.key, `submission:${id}:approved`));
-    if (delivery === undefined) throw new Error("delivery insert failed");
-    const deliveryId = delivery.id;
-    expect(
-      await markEmailDeliverySent(handle.db, {
-        id: deliveryId,
-        providerId: "email_1",
-        now: NOW,
-      }),
-    ).toBe(true);
-    expect(
-      await markEmailDeliverySent(handle.db, {
-        id: deliveryId,
-        providerId: "email_2",
-        now: NOW,
-      }),
-    ).toBe(false);
   });
 });

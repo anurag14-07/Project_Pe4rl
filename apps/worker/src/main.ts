@@ -80,11 +80,6 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     isDev: workerEnv.NODE_ENV !== "production",
     ai,
     errorReporter,
-    email: {
-      resendApiKey: workerEnv.RESEND_API_KEY ?? null,
-      from: workerEnv.EMAIL_FROM,
-      curatorEmail: workerEnv.CURATOR_EMAIL ?? null,
-    },
   });
 
   await boss.start();

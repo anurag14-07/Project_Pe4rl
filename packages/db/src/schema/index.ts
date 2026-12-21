@@ -1,6 +1,5 @@
 export * from "./claims";
 export * from "./decorations";
-export * from "./email";
 export * from "./enums";
 export * from "./issues";
 export * from "./ledger";

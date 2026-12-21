@@ -15,7 +15,6 @@ import {
   auditLog,
   claims,
   decorations,
-  emailDeliveries,
   pointEvents,
   sessions,
   submissions,
@@ -58,7 +57,6 @@ async function seedFullAccount() {
     role: "reviewer",
     abuseFlaggedAt: NOW,
     abuseFlagReason: "manual test flag",
-    emailNotifications: true,
   });
   const repo = await createRepo(handle);
   const issue = await createIssue(handle, repo.id, { number: 42 });
@@ -147,36 +145,6 @@ async function seedFullAccount() {
     .insert(userEquippedBadges)
     .values({ userId: user.id, slot: 1, decorationId: badge.id });
 
-  await handle.db.insert(emailDeliveries).values([
-    {
-      key: `decoration_unlocked:${user.id}:${frame.key}`,
-      kind: "decoration_unlocked",
-      submissionId: null,
-      recipient: EMAIL,
-      subject: "Unlocked",
-      html: "<p>Unlocked</p>",
-      text: "Unlocked",
-    },
-    {
-      key: `submission:${submission.id}:approved`,
-      kind: "approved",
-      submissionId: submission.id,
-      recipient: EMAIL,
-      subject: "Approved",
-      html: "<p>Approved</p>",
-      text: "Approved",
-    },
-    {
-      key: "unrelated:delivery",
-      kind: "approved",
-      submissionId: null,
-      recipient: "someone-else@example.test",
-      subject: "Other",
-      html: "<p>Other</p>",
-      text: "Other",
-    },
-  ]);
-
   return { user, repo, issue, claim, event, submission, frame, badge };
 }
 
@@ -201,7 +169,6 @@ describe("account export", () => {
       email: EMAIL,
       role: "reviewer",
       profilePublic: true,
-      emailNotifications: true,
     });
     expect(data.linkedAccounts).toEqual([
       expect.objectContaining({ provider: "github", providerAccountId: "555001" }),
@@ -229,7 +196,7 @@ describe("account export", () => {
       status: "pending",
     });
     expect(data.notifications).toHaveLength(1);
-    expect(data.notifications[0]).toMatchObject({ title: "+120 points", href: "/points" });
+    expect(data.notifications[0]).toMatchObject({ title: "+120 EXP", href: "/points" });
     expect(data.decorations.owned.map((decoration) => decoration.key).sort()).toEqual(
       [seeded.frame.key, seeded.badge.key].sort(),
     );
@@ -285,7 +252,6 @@ describe("account deletion", () => {
       bannedAt: deletedAt,
       deletedAt,
       profilePublic: false,
-      emailNotifications: false,
       abuseFlaggedAt: null,
       abuseFlagReason: null,
       claimsCheckedAt: null,
@@ -331,11 +297,6 @@ describe("account deletion", () => {
           .where(eq(userEquippedBadges.userId, seeded.user.id))
       ).length,
     ).toBe(0);
-
-    const remainingEmails = await handle.db
-      .select({ key: emailDeliveries.key })
-      .from(emailDeliveries);
-    expect(remainingEmails).toEqual([{ key: "unrelated:delivery" }]);
 
     const keptClaims = await handle.db
       .select({ id: claims.id })

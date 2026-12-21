@@ -6,7 +6,6 @@ import {
   MS_PER_DAY,
   REVERSAL_CAUSES,
   type ReversalCause,
-  renderPointsAwardedEmail,
   reverseAward,
 } from "@osquest/core";
 import { and, asc, desc, eq, gte, isNull, lt, lte, or, type SQL, sql } from "drizzle-orm";
@@ -14,11 +13,7 @@ import { z } from "zod";
 import type { Database } from "../client";
 import { auditLog, claims, issues, pointEvents, repoMaintainers, repos, users } from "../schema";
 import { decodeCursor, encodeCursor, parseInput, UUID_REGEX } from "./cursor";
-import {
-  insertNotificationEmail,
-  insertUserNotification,
-  trimSiteUrl,
-} from "./notification-outbox";
+import { insertUserNotification } from "./notification-outbox";
 
 /**
  * Worker-side claim verification persistence helpers (Part 07).
@@ -195,8 +190,6 @@ const awardMergedClaimSchema = z
     deletions: nonNegativeInt,
     touchesTests: z.boolean(),
     now: validDateSchema,
-    /** Public site origin used to render optional notification emails. */
-    siteUrl: z.string().url().optional(),
   })
   .strict();
 export type AwardMergedClaimInput = z.input<typeof awardMergedClaimSchema>;
@@ -283,9 +276,6 @@ export async function awardMergedClaim(
       .select({
         id: users.id,
         bannedAt: users.bannedAt,
-        login: users.login,
-        email: users.email,
-        emailNotifications: users.emailNotifications,
       })
       .from(users)
       .where(eq(users.id, claim.userId));
@@ -429,8 +419,8 @@ export async function awardMergedClaim(
         userId: claim.userId,
         kind: "points_awarded",
         dedupeKey: `points_awarded:${eventId}`,
-        title: `+${award.points} points`,
-        body: `Merged PR #${parsed.prNumber} in ${issueRow.repoFullName} earned ${award.points} points.`,
+        title: `+${award.points} EXP`,
+        body: `Merged PR #${parsed.prNumber} in ${issueRow.repoFullName} earned ${award.points} EXP.`,
         href: "/points",
         payload: {
           eventId,
@@ -442,21 +432,6 @@ export async function awardMergedClaim(
         },
         createdAt: parsed.now,
       });
-      if (parsed.siteUrl !== undefined && user.email !== null && user.emailNotifications) {
-        const rendered = renderPointsAwardedEmail({
-          login: user.login,
-          points: award.points,
-          repoFullName: issueRow.repoFullName,
-          prNumber: parsed.prNumber,
-          pointsUrl: `${trimSiteUrl(parsed.siteUrl)}/points`,
-        });
-        await insertNotificationEmail(tx, {
-          key: `points_awarded:${eventId}`,
-          kind: "points_awarded",
-          recipient: user.email,
-          rendered,
-        });
-      }
       return {
         kind: "awarded",
         claimId: claim.id,

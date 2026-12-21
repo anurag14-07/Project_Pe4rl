@@ -24,7 +24,6 @@ jobs:
       AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
       AUTH_GITHUB_ID: ci-placeholder
       AUTH_GITHUB_SECRET: ci-placeholder
-      RESEND_API_KEY: ci-placeholder
       ADMIN_GITHUB_IDS: "1"
       REVALIDATE_SECRET: ci-placeholder-revalidate-secret-32chars
     steps:

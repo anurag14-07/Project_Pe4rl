@@ -112,12 +112,7 @@ describe("migrations", () => {
           nullable: row.is_nullable,
           hasDefault: row.column_default !== null,
         })),
-      ).toEqual(
-        expect.arrayContaining([
-          { name: "profile_public", nullable: "NO", hasDefault: true },
-          { name: "email_notifications", nullable: "NO", hasDefault: true },
-        ]),
-      );
+      ).toEqual([{ name: "profile_public", nullable: "NO", hasDefault: true }]);
 
       const leaderboardColumns = await client.query<{ column_name: string }>(
         `SELECT attname AS column_name FROM pg_attribute

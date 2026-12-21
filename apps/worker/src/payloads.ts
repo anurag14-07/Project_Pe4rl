@@ -16,7 +16,6 @@ export const JOB_NAMES = [
   "detect-reversals",
   "expire-claims",
   "check-submissions",
-  "send-emails",
   "evaluate-decorations",
 ] as const;
 
@@ -114,13 +113,6 @@ export const checkSubmissionsPayloadSchema = z
   .strict();
 export type CheckSubmissionsPayload = z.infer<typeof checkSubmissionsPayloadSchema>;
 
-export const sendEmailsPayloadSchema = z
-  .object({
-    limit: z.number().int().min(1).max(200).optional(),
-  })
-  .strict();
-export type SendEmailsPayload = z.infer<typeof sendEmailsPayloadSchema>;
-
 export const evaluateDecorationsPayloadSchema = z
   .object({
     userId: uuidSchema.optional(),
@@ -145,7 +137,6 @@ export const jobPayloadSchemas = {
   "detect-reversals": detectReversalsPayloadSchema,
   "expire-claims": emptyPayloadSchema,
   "check-submissions": checkSubmissionsPayloadSchema,
-  "send-emails": sendEmailsPayloadSchema,
   "evaluate-decorations": evaluateDecorationsPayloadSchema,
 } as const;
 

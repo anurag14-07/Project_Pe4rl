@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import type { PgBoss } from "pg-boss";
 import type { Logger } from "pino";
 import type { AiRuntime } from "./ai/runtime";
-import type { EmailConfig, RuntimeParts } from "./context";
+import type { RuntimeParts } from "./context";
 import type { WorkerErrorReporter } from "./error-tracking";
 import type { GitHubPort } from "./github-port";
 import { JOB_HANDLERS } from "./jobs/index";
@@ -23,15 +23,8 @@ export interface RuntimeOptions {
   readonly revalidateSecret: string;
   readonly isDev: boolean;
   readonly ai?: AiRuntime | null;
-  readonly email?: Partial<EmailConfig>;
   readonly errorReporter?: WorkerErrorReporter | null;
 }
-
-const DEFAULT_EMAIL_CONFIG: EmailConfig = {
-  resendApiKey: null,
-  from: "MUGEN <onboarding@resend.dev>",
-  curatorEmail: null,
-};
 
 function deferredSingletonKey(name: JobName, data: unknown): string {
   if (data !== null && typeof data === "object" && "repoId" in data) {
@@ -62,7 +55,6 @@ export function createRuntime(options: RuntimeOptions): {
     revalidateSecret: options.revalidateSecret,
     isDev: options.isDev,
     ai: options.ai ?? null,
-    email: { ...DEFAULT_EMAIL_CONFIG, ...options.email },
     errorReporter: options.errorReporter ?? null,
     enqueue: async (name, data, enqueueOptions) => {
       if (boss !== null) {

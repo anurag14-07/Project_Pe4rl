@@ -66,14 +66,11 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>Notifications:</strong> in-app notification titles, bodies, links, read times, and
-          stored payload metadata. If you enable email notifications, the rendered notification
-          email is queued in the email outbox and sent through our email provider; delivery records
-          include the recipient address, subject, and send status.
+          stored payload metadata. MUGEN does not send email notifications.
         </li>
         <li>
-          <strong>Profile and decorations:</strong> profile visibility and email-notification
-          settings, owned decorations, equipped frame and badges, and public display name, avatar,
-          and login.
+          <strong>Profile and decorations:</strong> profile visibility settings, owned decorations,
+          equipped frame and badges, and public display name, avatar, and login.
         </li>
         <li>
           <strong>Audit history:</strong> administrative and security-relevant actions keyed to your
@@ -85,10 +82,10 @@ export default function PrivacyPage() {
       <p>
         We use this data to run your account, record and verify claims, keep the points ledger
         consistent, calculate leaderboards and decorations, show your public profile if you make it
-        public, send optional notifications, review repository submissions, prevent abuse, and
-        satisfy security and audit needs. Public pages show your login, avatar, display name,
-        profile activity, points, decorations, and repositories only according to your privacy
-        settings. Your email address is never shown on public pages.
+        public, show in-app notifications, review repository submissions, prevent abuse, and satisfy
+        security and audit needs. Public pages show your login, avatar, display name, profile
+        activity, points, decorations, and repositories only according to your privacy settings.
+        Your email address is never shown on public pages.
       </p>
 
       <h2>Sharing</h2>

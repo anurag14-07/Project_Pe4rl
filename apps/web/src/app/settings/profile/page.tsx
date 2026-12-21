@@ -172,28 +172,14 @@ export default async function ProfileSettingsPage({
 
       <form action={updateProfileSettingsAction} className="settings-form">
         <section className="settings-section" aria-labelledby="settings-privacy-heading">
-          <h2 id="settings-privacy-heading">Privacy and notifications</h2>
+          <h2 id="settings-privacy-heading">Privacy</h2>
           <label className="settings-toggle">
             <input type="checkbox" name="profilePublic" defaultChecked={settings.profilePublic} />
             <span>
               <strong>Public profile</strong>
               <span className="settings-help">
                 When off, only you can see your profile at /u/{access.actor.login}. Your leaderboard
-                entry stays ranked by points.
-              </span>
-            </span>
-          </label>
-          <label className="settings-toggle">
-            <input
-              type="checkbox"
-              name="emailNotifications"
-              defaultChecked={settings.emailNotifications}
-            />
-            <span>
-              <strong>Email notifications</strong>
-              <span className="settings-help">
-                Receive an optional email when you earn points or unlock a decoration. In-app
-                notifications stay on either way.
+                entry stays ranked by EXP.
               </span>
             </span>
           </label>

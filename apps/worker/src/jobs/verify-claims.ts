@@ -188,7 +188,6 @@ async function processClaim(
     // "unknown" is treated as false so no test bonus is granted.
     touchesTests: pr.testsTouched === "yes",
     now,
-    siteUrl: ctx.siteUrl,
   });
   switch (awardResult.kind) {
     case "awarded":

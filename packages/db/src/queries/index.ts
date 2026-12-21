@@ -120,18 +120,6 @@ export {
   requeueDiscoveryRequest,
 } from "./discovery";
 export {
-  type EmailDeliveryRecord,
-  type EmailDeliveryStatus,
-  type ListDueEmailDeliveriesInput,
-  type ListSubmissionEmailDeliveriesInput,
-  listDueEmailDeliveries,
-  listSubmissionEmailDeliveries,
-  type MarkEmailDeliveryFailedInput,
-  type MarkEmailDeliverySentInput,
-  markEmailDeliveryFailed,
-  markEmailDeliverySent,
-} from "./email";
-export {
   type AwardDecorationsInput,
   type AwardDecorationsResult,
   awardDecorations,

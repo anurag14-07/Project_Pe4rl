@@ -17,17 +17,16 @@
   facts and README once with the worker's GitHub tokens, stores the snapshot and
   gate results, auto-rejects failing submissions with a specific reason (queuing
   the submitter email), or marks passing submissions `checked` (queuing the
-  curator email). Approval is refused by the database helper until `checked`.
-- All notification email rows live in `email_deliveries` with a unique
-  `submission:<id>:<event>` key; the worker's `send-emails` job sends them through
-  Resend with `Idempotency-Key` equal to that key and exponential retries.
+  curator review). Approval is refused by the database helper until `checked`.
+- Approvals and rejections are idempotent (`kind: "already"`) and each real
+  transition writes `audit_log` rows in one transaction with the decision.
 - Reviewer authorization is resolved fresh from Postgres on every request:
   unauthenticated → sign-in gate; banned or neither an allow-listed admin nor a
   stored reviewer → forbidden. The queue, detail and action APIs use this check.
   `/admin` repository review and `/admin/system` (ban/unban/role changes) remain
   strict allow-listed admins only.
 - Approvals and rejections are idempotent (`kind: "already"`) and each real
-  transition writes `audit_log` rows and an email outbox row in one transaction.
+  transition writes an `audit_log` row in the same transaction.
 - Manual difficulty hints chosen at approval are stored in
   `repos.discovery_evidence` and applied by the worker's `sync-issues` job to the
   lowest-numbered issues as `rating_source = 'manual'`.

@@ -24,13 +24,11 @@ const USER_ID = "11111111-1111-4111-8111-111111111111";
 
 function buildFormData(fields: {
   profilePublic?: boolean;
-  emailNotifications?: boolean;
   frameKey?: string;
   badgeKeys?: string[];
 }): FormData {
   const form = new FormData();
   if (fields.profilePublic) form.set("profilePublic", "on");
-  if (fields.emailNotifications) form.set("emailNotifications", "on");
   if (fields.frameKey !== undefined) form.set("frameKey", fields.frameKey);
   for (const badge of fields.badgeKeys ?? []) form.append("badgeKeys", badge);
   return form;
@@ -62,7 +60,6 @@ beforeEach(() => {
     kind: "ok",
     settings: {
       profilePublic: true,
-      emailNotifications: false,
       ownedDecorations: [],
       equippedFrameKey: null,
       equippedBadgeKeys: [],
@@ -95,7 +92,6 @@ describe("updateProfileSettingsAction", () => {
     const url = await runAction(
       buildFormData({
         profilePublic: false,
-        emailNotifications: true,
         frameKey: "",
         badgeKeys: ["badge-five-merges", "badge-first-merge"],
       }),
@@ -104,7 +100,6 @@ describe("updateProfileSettingsAction", () => {
     expect(mocks.updateProfileSettings).toHaveBeenCalledWith(expect.anything(), {
       userId: USER_ID,
       profilePublic: false,
-      emailNotifications: true,
       frameKey: null,
       badgeKeys: ["badge-five-merges", "badge-first-merge"],
     });

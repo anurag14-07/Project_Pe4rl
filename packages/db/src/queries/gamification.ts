@@ -4,7 +4,6 @@ import {
   type DecorationMerge,
   decorationByKey,
   MAX_EQUIPPED_BADGES,
-  renderDecorationUnlockedEmail,
 } from "@osquest/core";
 import { eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -17,16 +16,12 @@ import {
   users,
 } from "../schema";
 import { decodeCursor, encodeCursor, parseInput, UUID_REGEX } from "./cursor";
-import {
-  insertNotificationEmail,
-  insertUserNotification,
-  trimSiteUrl,
-} from "./notification-outbox";
+import { insertUserNotification } from "./notification-outbox";
 import type { Page } from "./repos";
 
 /**
  * Part 09 gamification persistence helpers: catalog sync, deterministic
- * decoration evaluation inputs, idempotent awards with notifications/emails,
+ * decoration evaluation inputs, idempotent awards with notifications,
  * public profile and settings reads/writes, points history and notifications.
  *
  * Business rules (tier boundaries, decoration predicates, streak math) stay in
@@ -222,7 +217,7 @@ export async function getDecorationInputs(
 }
 
 // ---------------------------------------------------------------------------
-// Award decorations (idempotent, with notification/email)
+// Award decorations (idempotent, with notification)
 // ---------------------------------------------------------------------------
 
 const awardDecorationsSchema = z
@@ -230,7 +225,6 @@ const awardDecorationsSchema = z
     userId: uuidSchema,
     keys: z.array(z.string().trim().min(1).max(100)).max(DECORATION_CATALOG.length),
     now: validDateSchema,
-    siteUrl: z.string().url().optional(),
   })
   .strict();
 export type AwardDecorationsInput = z.input<typeof awardDecorationsSchema>;
@@ -242,7 +236,6 @@ export type AwardDecorationsResult =
       /** Decoration keys inserted on this call only, in catalog order. */
       readonly newlyAwarded: string[];
       readonly notificationsCreated: number;
-      readonly emailsQueued: number;
       /** Requested keys that are not in the catalog or database. */
       readonly unknownKeys: string[];
     }
@@ -251,7 +244,7 @@ export type AwardDecorationsResult =
 /**
  * Insert newly unlocked decorations for one user inside a transaction.
  * Existing `(user_id, decoration_id)` rows are left untouched, so repeated
- * calls create no duplicate decorations, notifications or emails.
+ * calls create no duplicate decorations or notifications.
  */
 export async function awardDecorations(
   db: Database,
@@ -264,8 +257,6 @@ export async function awardDecorations(
       .select({
         id: users.id,
         login: users.login,
-        email: users.email,
-        emailNotifications: users.emailNotifications,
       })
       .from(users)
       .where(eq(users.id, parsed.userId));
@@ -277,7 +268,6 @@ export async function awardDecorations(
         userId: user.id,
         newlyAwarded: [],
         notificationsCreated: 0,
-        emailsQueued: 0,
         unknownKeys: [],
       };
     }
@@ -317,7 +307,6 @@ export async function awardDecorations(
     const newlyAwardedRows = catalogRowsInOrder.filter((row) => insertedSet.has(row.id));
 
     let notificationsCreated = 0;
-    let emailsQueued = 0;
     for (const row of newlyAwardedRows) {
       const definition = decorationByKey(row.key);
       if (definition === null) continue;
@@ -338,22 +327,6 @@ export async function awardDecorations(
         createdAt: parsed.now,
       });
       if (notificationInserted) notificationsCreated += 1;
-
-      if (parsed.siteUrl !== undefined && user.email !== null && user.emailNotifications) {
-        const rendered = renderDecorationUnlockedEmail({
-          login: user.login,
-          decorationName: row.name,
-          decorationDescription: row.description,
-          profileUrl: `${trimSiteUrl(parsed.siteUrl)}/u/${user.login}`,
-        });
-        const queued = await insertNotificationEmail(tx, {
-          key: `decoration_unlocked:${user.id}:${row.key}`,
-          kind: "decoration_unlocked",
-          recipient: user.email,
-          rendered,
-        });
-        if (queued) emailsQueued += 1;
-      }
     }
 
     return {
@@ -361,7 +334,6 @@ export async function awardDecorations(
       userId: user.id,
       newlyAwarded: newlyAwardedRows.map((row) => row.key),
       notificationsCreated,
-      emailsQueued,
       unknownKeys,
     };
   });
@@ -617,7 +589,6 @@ export async function getPublicProfile(
 
 export interface ProfileSettings {
   readonly profilePublic: boolean;
-  readonly emailNotifications: boolean;
   readonly ownedDecorations: readonly ProfileDecoration[];
   readonly equippedFrameKey: string | null;
   readonly equippedBadgeKeys: readonly string[];
@@ -629,7 +600,7 @@ export type GetProfileSettingsResult =
 const getProfileSettingsSchema = z.object({ userId: uuidSchema }).strict();
 export type GetProfileSettingsInput = z.input<typeof getProfileSettingsSchema>;
 
-/** Owner-only settings: privacy/email toggles, owned shelf and equipped keys. */
+/** Owner-only settings: privacy toggle, owned shelf and equipped keys. */
 export async function getProfileSettings(
   db: Database,
   input: GetProfileSettingsInput,
@@ -639,7 +610,6 @@ export async function getProfileSettings(
     .select({
       id: users.id,
       profilePublic: users.profilePublic,
-      emailNotifications: users.emailNotifications,
     })
     .from(users)
     .where(eq(users.id, userId));
@@ -651,7 +621,6 @@ export async function getProfileSettings(
     kind: "ok",
     settings: {
       profilePublic: user.profilePublic,
-      emailNotifications: user.emailNotifications,
       ownedDecorations,
       equippedFrameKey: equipped.frameKey,
       equippedBadgeKeys: equipped.badgeKeys,
@@ -660,14 +629,13 @@ export async function getProfileSettings(
 }
 
 // ---------------------------------------------------------------------------
-// Profile settings mutations (privacy, email mute, equip frame/badges)
+// Profile settings mutations (privacy toggle, equip frame/badges)
 // ---------------------------------------------------------------------------
 
 const updateProfileSettingsSchema = z
   .object({
     userId: uuidSchema,
     profilePublic: z.boolean().optional(),
-    emailNotifications: z.boolean().optional(),
     /** Owned frame decoration key to equip, or null to unequip. */
     frameKey: z.string().trim().min(1).max(100).nullable().optional(),
     /** Owned badge keys in slot order (1..3); [] unequips all badges. */
@@ -691,7 +659,7 @@ export type UpdateProfileSettingsResult =
   | { readonly kind: "not_owned"; readonly keys: string[] };
 
 /**
- * Atomically update privacy/email toggles and equip one owned frame plus up to
+ * Atomically update the privacy toggle and equip one owned frame plus up to
  * three owned badges. Any key not owned with the right kind aborts the whole
  * change and returns the offending keys; the UI only renders owned options.
  */
@@ -760,15 +728,10 @@ export async function updateProfileSettings(
       return { kind: "not_owned" as const, keys: invalidKeys };
     }
 
-    if (parsed.profilePublic !== undefined || parsed.emailNotifications !== undefined) {
+    if (parsed.profilePublic !== undefined) {
       await tx
         .update(users)
-        .set({
-          ...(parsed.profilePublic !== undefined ? { profilePublic: parsed.profilePublic } : {}),
-          ...(parsed.emailNotifications !== undefined
-            ? { emailNotifications: parsed.emailNotifications }
-            : {}),
-        })
+        .set({ profilePublic: parsed.profilePublic })
         .where(eq(users.id, user.id));
     }
 

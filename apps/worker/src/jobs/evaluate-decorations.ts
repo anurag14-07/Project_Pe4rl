@@ -26,7 +26,6 @@ async function evaluateOneUser(
   counters: {
     decorationsAwarded: number;
     notificationsCreated: number;
-    emailsQueued: number;
   },
 ): Promise<void> {
   const inputs = await getDecorationInputs(ctx.db, { userId });
@@ -39,14 +38,12 @@ async function evaluateOneUser(
     userId,
     keys: evaluation.awardedKeys,
     now,
-    siteUrl: ctx.siteUrl,
   });
   if (result.kind === "user_not_found") {
     return;
   }
   counters.decorationsAwarded += result.newlyAwarded.length;
   counters.notificationsCreated += result.notificationsCreated;
-  counters.emailsQueued += result.emailsQueued;
   if (result.unknownKeys.length > 0) {
     ctx.stats.errors.push({
       kind: "decoration_catalog_mismatch",
@@ -58,9 +55,9 @@ async function evaluateOneUser(
 /**
  * Evaluate deterministic decoration rules for a single user (enqueued after an
  * award) or for every non-banned user with ledger rows (nightly sweep). Rows
- * are inserted idempotently, so reruns never duplicate decorations,
- * notifications or emails. Per-user failures are recorded and the batch
- * continues; a shutdown signal stops between users/pages.
+ * are inserted idempotently, so reruns never duplicate decorations or
+ * notifications. Per-user failures are recorded and the batch continues; a
+ * shutdown signal stops between users/pages.
  */
 export async function evaluateDecorationsHandler(
   ctx: JobContext,
@@ -71,11 +68,9 @@ export async function evaluateDecorationsHandler(
   const counters = {
     decorationsAwarded: 0,
     notificationsCreated: 0,
-    emailsQueued: 0,
   };
   ctx.stats.decorationsAwarded = 0;
   ctx.stats.notificationsCreated = 0;
-  ctx.stats.emailsQueued = 0;
 
   await ensureDecorationCatalog(ctx.db);
 
@@ -95,7 +90,6 @@ export async function evaluateDecorationsHandler(
     ctx.stats.itemsProcessed = 1;
     ctx.stats.decorationsAwarded = counters.decorationsAwarded;
     ctx.stats.notificationsCreated = counters.notificationsCreated;
-    ctx.stats.emailsQueued = counters.emailsQueued;
     return;
   }
 
@@ -131,5 +125,4 @@ export async function evaluateDecorationsHandler(
   ctx.stats.itemsProcessed = itemsProcessed;
   ctx.stats.decorationsAwarded = counters.decorationsAwarded;
   ctx.stats.notificationsCreated = counters.notificationsCreated;
-  ctx.stats.emailsQueued = counters.emailsQueued;
 }

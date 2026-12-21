@@ -19,9 +19,8 @@ import { parseInput, UUID_REGEX } from "./cursor";
  * Deletion never hard-deletes a user: claims, point_events, submissions and
  * audit_log reference the UUID and the ledger is append-only. Instead the row
  * becomes a deterministic tombstone that keeps its UUID and history while all
- * personal/auth fields are cleared. OAuth links, sessions, notifications,
- * decoration shelves and queued email bodies are removed in the same
- * transaction.
+ * personal/auth fields are cleared. OAuth links, sessions, notifications and
+ * decoration shelves are removed in the same transaction.
  */
 
 const uuidSchema = z.string().regex(UUID_REGEX, "must be a UUID");
@@ -150,7 +149,6 @@ export interface AccountExportData {
     readonly image: string | null;
     readonly role: string;
     readonly profilePublic: boolean;
-    readonly emailNotifications: boolean;
     readonly createdAt: string;
     readonly updatedAt: string;
   };
@@ -370,7 +368,6 @@ export async function exportAccount(
             image: user.image,
             role: user.role,
             profilePublic: user.profilePublic,
-            emailNotifications: user.emailNotifications,
             createdAt: toIsoRequired(user.createdAt),
             updatedAt: toIsoRequired(user.updatedAt),
           },
@@ -484,9 +481,9 @@ export type DeleteAccountResult =
 /**
  * Anonymize the signed-in user in one transaction. Keeps the UUID, claims,
  * ledger events, submissions and audit history; removes auth links, sessions,
- * notifications, equipped/owned decorations and queued emails. Sets the
- * deterministic tombstone login/GitHub ID, clears profile fields, bans the
- * tombstone and appends a PII-free `user.deleted` audit entry.
+ * notifications and equipped/owned decorations. Sets the deterministic
+ * tombstone login/GitHub ID, clears profile fields, bans the tombstone and
+ * appends a PII-free `user.deleted` audit entry.
  */
 export async function deleteAccount(
   db: Database,
@@ -499,7 +496,6 @@ export async function deleteAccount(
     const [user] = await tx
       .select({
         id: users.id,
-        email: users.email,
         deletedAt: users.deletedAt,
       })
       .from(users)
@@ -519,25 +515,6 @@ export async function deleteAccount(
     await tx.delete(userDecorations).where(eq(userDecorations.userId, user.id));
     await tx.delete(userNotifications).where(eq(userNotifications.userId, user.id));
 
-    // Queued/sent email bodies for this person are not part of the ledger.
-    // Remove direct notification emails and every delivery tied to their
-    // submissions (their email address, login and pitch can be in the body).
-    const emailMatch =
-      user.email !== null ? sql`OR lower(recipient) = lower(${user.email})` : sql``;
-    await tx.execute(sql`
-      DELETE FROM email_deliveries
-      WHERE submission_id IN (
-          SELECT id FROM submissions WHERE submitted_by = ${user.id}::uuid
-        )
-        OR key LIKE ${`decoration_unlocked:${user.id}:%`}
-        OR EXISTS (
-          SELECT 1 FROM point_events pe
-          WHERE pe.user_id = ${user.id}::uuid
-            AND email_deliveries.key = 'points_awarded:' || pe.id::text
-        )
-        ${emailMatch}
-    `);
-
     const [tombstone] = await tx
       .update(users)
       .set({
@@ -552,7 +529,6 @@ export async function deleteAccount(
         bannedAt: now,
         deletedAt: now,
         profilePublic: false,
-        emailNotifications: false,
         abuseFlaggedAt: null,
         abuseFlagReason: null,
         claimsCheckedAt: null,

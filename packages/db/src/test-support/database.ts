@@ -64,7 +64,6 @@ const TEST_TABLES = [
   "rate_limit_buckets",
   "ai_daily_usage",
   "audit_log",
-  "email_deliveries",
   "http_cache",
   "job_runs",
   "user_equipped_badges",

@@ -90,13 +90,8 @@ export const JOB_SCHEDULES: Readonly<Record<JobName, JobScheduleConfig>> = Objec
     localConcurrency: 1,
     queue: BASE_QUEUE,
   },
-  // Part 08: poll queued submission fact checks and drain the email outbox.
+  // Part 08: poll queued submission fact checks.
   "check-submissions": {
-    cron: "* * * * *",
-    localConcurrency: 1,
-    queue: { ...BASE_QUEUE, expireInSeconds: 300, retryDelay: 10 },
-  },
-  "send-emails": {
     cron: "* * * * *",
     localConcurrency: 1,
     queue: { ...BASE_QUEUE, expireInSeconds: 300, retryDelay: 10 },

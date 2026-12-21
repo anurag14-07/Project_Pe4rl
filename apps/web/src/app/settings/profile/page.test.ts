@@ -49,7 +49,6 @@ function decoration(overrides: Record<string, unknown> = {}) {
 function settings(overrides: Record<string, unknown> = {}) {
   return {
     profilePublic: true,
-    emailNotifications: true,
     ownedDecorations: [
       decoration(),
       decoration({
@@ -129,7 +128,6 @@ describe("ProfileSettingsPage", () => {
     });
     expect(html).toContain("Profile settings");
     expect(html).toContain('name="profilePublic"');
-    expect(html).toContain('name="emailNotifications"');
     expect(html).toContain('name="frameKey"');
     expect(html).toContain('<option value="frame-kindled" selected="">Kindled Frame');
     expect(html).toContain('name="badgeKeys"');
@@ -147,7 +145,6 @@ describe("ProfileSettingsPage", () => {
       kind: "ok",
       settings: settings({
         profilePublic: false,
-        emailNotifications: false,
         ownedDecorations: [],
         equippedFrameKey: null,
         equippedBadgeKeys: [],

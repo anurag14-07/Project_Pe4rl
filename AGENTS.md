@@ -18,7 +18,7 @@ Maintainers submit repos by form; the owner (a single human) reviews and approve
 - packages/config: zod-validated environment variables
 - Job queue: pg-boss (Postgres-backed). No Redis in v1.
 - Auth: Auth.js (GitHub provider), minimum scope (read:user)
-- Email: Resend. Tests: Vitest. Lint/format: Biome. Logs: pino.
+- Email: none. All communication is in-app notifications. Tests: Vitest. Lint/format: Biome. Logs: pino.
 
 ## Repository layout
 apps/web, apps/worker, packages/db, packages/core, packages/github, packages/config, docs/

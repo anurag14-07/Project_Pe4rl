@@ -47,22 +47,14 @@ async function seedUser(
   handle: DatabaseHandle,
   input: {
     login: string;
-    email?: string | null;
-    emailNotifications?: boolean;
     bannedAt?: Date;
   },
 ): Promise<string> {
   const result = await handle.pool.query<{ id: string }>(
-    `INSERT INTO users (github_id, login, email, email_notifications, banned_at)
-     VALUES ($1::bigint, $2, $3, $4, $5)
+    `INSERT INTO users (github_id, login, banned_at)
+     VALUES ($1::bigint, $2, $3)
      RETURNING id::text AS id`,
-    [
-      nextBigIntString(),
-      input.login,
-      input.email ?? null,
-      input.emailNotifications ?? true,
-      input.bannedAt ?? null,
-    ],
+    [nextBigIntString(), input.login, input.bannedAt ?? null],
   );
   const id = result.rows[0]?.id;
   if (id === undefined) throw new Error("seedUser failed");
@@ -122,10 +114,9 @@ describe.skipIf(!hasTestDb)("evaluate-decorations job", () => {
     await handle.close();
   });
 
-  it("sweeps non-banned users once, creates notifications/emails, and keeps decorations after reversal", async () => {
+  it("sweeps non-banned users once, creates notifications, and keeps decorations after reversal", async () => {
     const alice = await seedUser(handle, {
       login: "deco-alice",
-      email: "alice@example.com",
     });
     const banned = await seedUser(handle, {
       login: "deco-banned",
@@ -153,7 +144,6 @@ describe.skipIf(!hasTestDb)("evaluate-decorations job", () => {
     expect(stats.itemsProcessed).toBe(1);
     expect(stats.decorationsAwarded).toBe(5);
     expect(stats.notificationsCreated).toBe(5);
-    expect(stats.emailsQueued).toBe(5);
     expect(stats.errors).toEqual([]);
 
     const owned = await handle.pool.query<{ key: string }>(
@@ -177,11 +167,6 @@ describe.skipIf(!hasTestDb)("evaluate-decorations job", () => {
       [alice],
     );
     expect(notified.rows[0]?.count).toBe(5);
-    const emails = await handle.pool.query<{ count: number; text: string }>(
-      "SELECT count(*)::int AS count, min(text) AS text FROM email_deliveries",
-    );
-    expect(emails.rows[0]?.count).toBe(5);
-    expect(emails.rows[0]?.text).toContain(`${SITE_URL}u/deco-alice`);
 
     const bannedOwned = await handle.pool.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM user_decorations WHERE user_id = $1::uuid",
@@ -193,19 +178,11 @@ describe.skipIf(!hasTestDb)("evaluate-decorations job", () => {
     expect(repeat.itemsProcessed).toBe(1);
     expect(repeat.decorationsAwarded).toBe(0);
     expect(repeat.notificationsCreated).toBe(0);
-    expect(repeat.emailsQueued).toBe(0);
     expect(
       (
         await handle.pool.query<{ count: number }>(
           "SELECT count(*)::int AS count FROM user_notifications WHERE user_id = $1::uuid",
           [alice],
-        )
-      ).rows[0]?.count,
-    ).toBe(5);
-    expect(
-      (
-        await handle.pool.query<{ count: number }>(
-          "SELECT count(*)::int AS count FROM email_deliveries",
         )
       ).rows[0]?.count,
     ).toBe(5);
@@ -231,13 +208,11 @@ describe.skipIf(!hasTestDb)("evaluate-decorations job", () => {
     ).toBe(5);
   });
 
-  it("evaluates a single user payload and honors muted emails and missing users", async () => {
+  it("evaluates a single user payload and ignores other users and missing users", async () => {
     const target = await seedUser(handle, {
       login: "deco-target",
-      email: "target@example.com",
-      emailNotifications: false,
     });
-    const other = await seedUser(handle, { login: "deco-other", email: "other@example.com" });
+    const other = await seedUser(handle, { login: "deco-other" });
     await insertEvent(handle, {
       userId: target,
       prNodeId: "PR_t1",
@@ -258,7 +233,6 @@ describe.skipIf(!hasTestDb)("evaluate-decorations job", () => {
     expect(stats.itemsProcessed).toBe(1);
     expect(stats.decorationsAwarded).toBe(5);
     expect(stats.notificationsCreated).toBe(5);
-    expect(stats.emailsQueued).toBe(0);
     expect(
       (
         await handle.pool.query<{ count: number }>(

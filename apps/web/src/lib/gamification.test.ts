@@ -159,7 +159,6 @@ describe("profile settings form parsing", () => {
       ok: true,
       data: {
         profilePublic: true,
-        emailNotifications: false,
         frameKey: "frame_blazing",
         badgeKeys: ["first_merge", "five_merges"],
       },
@@ -172,7 +171,6 @@ describe("profile settings form parsing", () => {
       ok: true,
       data: {
         profilePublic: false,
-        emailNotifications: false,
         frameKey: null,
         badgeKeys: [],
       },

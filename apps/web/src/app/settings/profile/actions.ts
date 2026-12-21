@@ -35,7 +35,6 @@ export async function updateProfileSettingsAction(formData: FormData): Promise<v
   const result = await updateProfileSettings(db, {
     userId: access.actor.id,
     profilePublic: parsed.data.profilePublic,
-    emailNotifications: parsed.data.emailNotifications,
     frameKey: parsed.data.frameKey,
     badgeKeys: [...parsed.data.badgeKeys],
   });

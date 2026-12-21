@@ -119,7 +119,6 @@ export interface AdminSubmissionSuccessBody {
   readonly submission: SubmissionRecord;
   readonly repoId?: string;
   readonly outboxQueued?: boolean;
-  readonly emailQueued?: boolean;
 }
 
 export interface AdminSubmissionErrorBody {
@@ -159,14 +158,12 @@ export async function executeAdminSubmissionAction({
   action,
   actorId,
   now,
-  siteUrl,
 }: ExecuteAdminSubmissionInput): Promise<AdminSubmissionOutcome> {
   if (action.action === "approve") {
     const result = await approveSubmission(db, {
       submissionId: action.submissionId,
       actorId,
       now,
-      siteUrl,
       curatedSummary: action.curatedSummary,
       difficultyHint: action.difficultyHint,
       difficultyHintIssueCount: action.difficultyHintIssueCount,
@@ -181,7 +178,6 @@ export async function executeAdminSubmissionAction({
             submission: result.submission,
             repoId: result.repoId,
             outboxQueued: true,
-            emailQueued: result.emailQueued,
           },
         };
       case "already":
@@ -209,7 +205,6 @@ export async function executeAdminSubmissionAction({
     actorId,
     reason: action.reason,
     now,
-    siteUrl,
   });
   switch (result.kind) {
     case "rejected":
@@ -219,7 +214,6 @@ export async function executeAdminSubmissionAction({
           ok: true,
           kind: "rejected",
           submission: result.submission,
-          emailQueued: result.emailQueued,
         },
       };
     case "already":

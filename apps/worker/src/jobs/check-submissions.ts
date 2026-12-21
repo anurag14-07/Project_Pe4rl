@@ -1,7 +1,5 @@
 import {
   evaluateSubmissionGates,
-  renderSubmissionCuratorEmail,
-  renderSubmissionDecisionEmail,
   SUBMISSION_README_EXCERPT_MAX_LENGTH,
   type SubmissionRepoFacts,
   submissionReadmeExcerpt,
@@ -105,7 +103,6 @@ async function processSubmission(
   now: Date,
 ): Promise<{
   readonly outcome: "checked" | "auto_rejected" | "skipped";
-  readonly emailQueued: boolean;
 }> {
   const repo = await fetchRepoFacts(ctx, item.owner, item.name);
   const readme = await fetchReadmeExcerpt(ctx, item.owner, item.name);
@@ -131,47 +128,6 @@ async function processSubmission(
   });
   const evaluation = evaluateSubmissionGates({ facts, nowMs: now.getTime() });
   const outcome = evaluation.passed ? "checked" : "auto_rejected";
-  const submissionsUrl = `${ctx.siteUrl.replace(/\/+$/, "")}/my/submissions`;
-
-  let email: {
-    readonly recipient: string;
-    readonly event: "curator_pending" | "auto_rejected";
-    readonly rendered: { readonly subject: string; readonly html: string; readonly text: string };
-  } | null = null;
-
-  if (outcome === "auto_rejected") {
-    if (item.submitterEmail !== null && item.submitterEmail.trim().length > 0) {
-      email = {
-        recipient: item.submitterEmail,
-        event: "auto_rejected",
-        rendered: renderSubmissionDecisionEmail({
-          submissionId: item.id,
-          event: "auto_rejected",
-          repoUrl: item.repoUrl,
-          repoFullName: facts.fullName,
-          submitterLogin: item.submitterLogin,
-          reason: evaluation.rejectReason,
-          curatedSummary: null,
-          submissionsUrl,
-        }),
-      };
-    }
-  } else if (ctx.email.curatorEmail !== null) {
-    email = {
-      recipient: ctx.email.curatorEmail,
-      event: "curator_pending",
-      rendered: renderSubmissionCuratorEmail({
-        submissionId: item.id,
-        repoUrl: item.repoUrl,
-        facts,
-        pitch: item.pitch,
-        submitterLogin: item.submitterLogin,
-        submitterIsOwner: item.submitterIsOwner,
-        submitterDeclaredMaintainer: item.submitterDeclaredMaintainer,
-        reviewUrl: `${ctx.siteUrl.replace(/\/+$/, "")}/admin/submissions/${item.id}`,
-      }),
-    };
-  }
 
   const completed = await completeSubmissionCheck(ctx.db, {
     submissionId: item.id,
@@ -180,12 +136,11 @@ async function processSubmission(
     gates: [...evaluation.results],
     rejectReason: evaluation.rejectReason,
     now,
-    email,
   });
   if (completed.kind !== "completed") {
-    return { outcome: "skipped", emailQueued: false };
+    return { outcome: "skipped" };
   }
-  return { outcome, emailQueued: completed.emailQueued };
+  return { outcome };
 }
 
 function errorMessage(error: unknown): string {
@@ -196,9 +151,9 @@ function errorMessage(error: unknown): string {
 /**
  * Claim up to `limit` queued (or stale `checking`) submissions and fetch each
  * repository's facts and README exactly once. Gates are evaluated by
- * `@osquest/core`; failures auto-reject with a specific reason and queue the
- * submitter email, while passing submissions queue the curator email.
- * Per-item errors are recorded on the submission and never fail the batch.
+ * `@osquest/core`; failures auto-reject with a specific reason while passing
+ * submissions await curator review. Per-item errors are recorded on the
+ * submission and never fail the batch.
  */
 export async function checkSubmissionsHandler(
   ctx: JobContext,
@@ -213,14 +168,12 @@ export async function checkSubmissionsHandler(
   });
   let checked = 0;
   let autoRejected = 0;
-  let emailsQueued = 0;
   let failedCount = 0;
   try {
     for (const item of items) {
       if (ctx.signal.aborted) break;
       try {
         const result = await processSubmission(ctx, item, ctx.now());
-        if (result.emailQueued) emailsQueued += 1;
         if (result.outcome === "checked") checked += 1;
         if (result.outcome === "auto_rejected") autoRejected += 1;
       } catch (error) {
@@ -246,7 +199,6 @@ export async function checkSubmissionsHandler(
     ctx.stats.claimed = items.length;
     ctx.stats.checked = checked;
     ctx.stats.autoRejected = autoRejected;
-    ctx.stats.emailsQueued = emailsQueued;
     ctx.stats.failed = failedCount;
   }
 }

@@ -46,8 +46,6 @@ export const users = pgTable(
     abuseFlagReason: text("abuse_flag_reason"),
     /** Public profile visibility (owner can toggle; private profiles are hidden from others). */
     profilePublic: boolean("profile_public").notNull().default(true),
-    /** Whether points/decoration notifications also queue email deliveries. */
-    emailNotifications: boolean("email_notifications").notNull().default(true),
   },
   (table) => [
     uniqueIndex("users_github_id_key").on(table.githubId),

@@ -108,15 +108,13 @@ environment, never `.env`) at `osquest_test`, both on `localhost:5432`. Required
 differ by runtime:
 
 - **Web:** `DATABASE_URL`, `AUTH_SECRET`, `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`,
-  `RESEND_API_KEY`, `ADMIN_GITHUB_IDS`, `REVALIDATE_SECRET`, `SITE_URL`; optional `LOG_LEVEL`,
+  `ADMIN_GITHUB_IDS`, `REVALIDATE_SECRET`, `SITE_URL`; optional `LOG_LEVEL`,
   `AI_RATING_ENABLED` (default `false`; must match whether the worker AI rater is configured).
 - **Worker:** `DATABASE_URL`, `GITHUB_TOKENS`, `REVALIDATE_SECRET`, `SITE_URL`; optional
-  `LOG_LEVEL`. Email delivery: optional `RESEND_API_KEY`, `EMAIL_FROM` (default
-  `MUGEN <onboarding@resend.dev>`) and `CURATOR_EMAIL` for submission notifications;
-  without `RESEND_API_KEY` queued emails stay pending. Optional AI ratings: set
-  `AI_BASE_URL`, `AI_MODEL` and `AI_API_KEY` together to enable the worker AI rater;
-  optional `AI_DAILY_CALL_BUDGET` (default 500 calls per UTC day). Leaving all three AI
-  variables unset disables AI and keeps heuristic/label ratings.
+  `LOG_LEVEL`. Optional AI ratings: set `AI_BASE_URL`, `AI_MODEL` and `AI_API_KEY` together
+  to enable the worker AI rater; optional `AI_DAILY_CALL_BUDGET` (default 500 calls per UTC
+  day). Leaving all three AI variables unset disables AI and keeps heuristic/label ratings.
+  MUGEN sends no email; all notifications are in-app.
 
 Startup fails fast with the variable name (never its value) when a required variable is
 missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order, the
@@ -168,13 +166,12 @@ missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order,
   `https://github.com/owner/repo` URLs with a 50–1500 char pitch at `/submit`, track
   outcomes at `/my/submissions`, and reviewers/admins work the queue at
   `/admin/submissions`; admins get job/failure/abuse and role management at
-  `/admin/system`. Migration `0007_lethal_sage.sql` adds submission check state, fact/gate
-  snapshots, curated summary/manual difficulty fields and the idempotent
-  `email_deliveries` outbox. The worker's `check-submissions` job is the only GitHub fact
-  fetch and auto-gates (license, not archived/fork, pushed within 12 months, ≥3 open
-  issues, README) before human review; `send-emails` delivers notifications through
-  Resend with stable idempotency keys and retries. Approvals are POST-only same-origin
-  JSON mutations, audit-logged and idempotent.
+  `/admin/system`. Migration `0007_lethal_sage.sql` adds submission check state,
+  fact/gate snapshots and curated summary/manual difficulty fields. The worker's
+  `check-submissions` job is the only GitHub fact fetch and runs automated checks
+  before human review. Approvals are POST-only same-origin JSON mutations,
+  audit-logged and idempotent. Migration `0013` removes the former email outbox;
+  MUGEN has no email delivery and communicates through in-app notifications only.
 - Part 09 (gamification) is wired: `/leaderboard` has all-time, UTC-monthly and
   per-language tabs with SQL-ranked materialized views, deterministic tie-breaks, keyset
   pagination, tier badges and an auth-gated `GET /api/leaderboard/me` "Jump to me" panel.
@@ -187,7 +184,8 @@ missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order,
   `GET/POST /api/notifications` and the polling toast. The worker's
   `evaluate-decorations` job awards unlocks after merged claims and nightly. Playwright
   coverage lives in `apps/web/tests/gamification-flow.spec.ts` (mocked GitHub OAuth as a
-  seeded user).
+  seeded user). Migration `0013` removes email notifications, keeping only in-app
+  notifications.
 - The MUGEN monochrome visual redesign is live: fixed light `#F9F9F9` canvas, white
   `#111111`-bordered cards, hero Git Cat, REPOS/OVERVIEW home
   switcher, fixed bottom dock and cursor-reactive cat (respects reduced motion). The top

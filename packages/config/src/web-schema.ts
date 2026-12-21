@@ -21,7 +21,6 @@ export const webEnvSchema = z.object({
   AUTH_SECRET: requiredString("AUTH_SECRET", 32),
   AUTH_GITHUB_ID: requiredString("AUTH_GITHUB_ID"),
   AUTH_GITHUB_SECRET: requiredString("AUTH_GITHUB_SECRET"),
-  RESEND_API_KEY: requiredString("RESEND_API_KEY"),
   ADMIN_GITHUB_IDS: commaSeparatedStringList(
     "ADMIN_GITHUB_IDS",
     "must be a comma-separated list of numeric GitHub user IDs",

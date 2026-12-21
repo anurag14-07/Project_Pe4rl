@@ -252,7 +252,6 @@ export function parseProfileSettingsFormSearchParams(
 const profileSettingsDataSchema = z
   .object({
     profilePublic: z.boolean(),
-    emailNotifications: z.boolean(),
     frameKey: z.string().trim().min(1).max(100).nullable(),
     badgeKeys: z
       .array(z.string().trim().min(1).max(100))
@@ -263,7 +262,6 @@ const profileSettingsDataSchema = z
 
 export interface ProfileSettingsFormData {
   readonly profilePublic: boolean;
-  readonly emailNotifications: boolean;
   readonly frameKey: string | null;
   readonly badgeKeys: readonly string[];
 }
@@ -301,7 +299,6 @@ export function parseProfileSettingsForm(formData: FormData): ParseProfileSettin
   }
   const parsed = profileSettingsDataSchema.safeParse({
     profilePublic: checkboxChecked(formData, "profilePublic"),
-    emailNotifications: checkboxChecked(formData, "emailNotifications"),
     frameKey: frameText.length === 0 ? null : frameText,
     badgeKeys,
   });

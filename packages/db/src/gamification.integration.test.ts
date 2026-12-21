@@ -20,7 +20,6 @@ import {
 import {
   claims,
   decorations,
-  emailDeliveries,
   pointEvents,
   userDecorations,
   userEquippedBadges,
@@ -46,7 +45,6 @@ afterAll(async () => {
 });
 
 const NOW = new Date("2026-12-20T12:00:00.000Z");
-const SITE_URL = "https://osquest.example/";
 
 async function addLedgerEvent(
   userId: string,
@@ -208,7 +206,7 @@ describe("decoration catalog and worker inputs", () => {
 });
 
 describe("awardDecorations", () => {
-  it("unlocks once, creates notification and optional email once, and keeps unknown keys visible", async () => {
+  it("unlocks once, creates each notification once, and keeps unknown keys visible", async () => {
     await ensureDecorationCatalog(handle.db);
     const user = await createUser(handle, {
       login: "deco-alice",
@@ -219,14 +217,12 @@ describe("awardDecorations", () => {
       userId: user.id,
       keys: ["frame_kindled", "first_merge", "not_real"],
       now: NOW,
-      siteUrl: SITE_URL,
     });
     expect(first).toEqual({
       kind: "ok",
       userId: user.id,
       newlyAwarded: ["first_merge", "frame_kindled"],
       notificationsCreated: 2,
-      emailsQueued: 2,
       unknownKeys: ["not_real"],
     });
 
@@ -252,37 +248,16 @@ describe("awardDecorations", () => {
     expect(notifications.every((row) => row.kind === "decoration_unlocked")).toBe(true);
     expect(notifications.every((row) => row.href === "/u/deco-alice")).toBe(true);
 
-    const emails = await handle.db
-      .select({
-        key: emailDeliveries.key,
-        kind: emailDeliveries.kind,
-        recipient: emailDeliveries.recipient,
-        text: emailDeliveries.text,
-      })
-      .from(emailDeliveries);
-    expect(emails).toHaveLength(2);
-    expect(emails.map((row) => row.key).sort()).toEqual([
-      `decoration_unlocked:${user.id}:first_merge`,
-      `decoration_unlocked:${user.id}:frame_kindled`,
-    ]);
-    expect(emails.every((row) => row.kind === "decoration_unlocked")).toBe(true);
-    expect(emails.every((row) => row.recipient === "alice@example.com")).toBe(true);
-    expect(emails.some((row) => row.text.includes("https://osquest.example/u/deco-alice"))).toBe(
-      true,
-    );
-
     const second = await awardDecorations(handle.db, {
       userId: user.id,
       keys: ["first_merge", "frame_kindled"],
       now: new Date(NOW.getTime() + 60_000),
-      siteUrl: SITE_URL,
     });
     expect(second).toEqual({
       kind: "ok",
       userId: user.id,
       newlyAwarded: [],
       notificationsCreated: 0,
-      emailsQueued: 0,
       unknownKeys: [],
     });
     expect(
@@ -293,39 +268,18 @@ describe("awardDecorations", () => {
           .where(eq(userDecorations.userId, user.id))
       ).length,
     ).toBe(2);
-    expect((await handle.db.select().from(emailDeliveries)).length).toBe(2);
     expect((await handle.db.select().from(userNotifications)).length).toBe(2);
   });
 
-  it("respects the email mute toggle, missing email and missing users", async () => {
+  it("returns typed results for missing users and empty key lists", async () => {
     await ensureDecorationCatalog(handle.db);
-    const muted = await createUser(handle, {
-      login: "muted-user",
-      email: "muted@example.com",
-      emailNotifications: false,
-    });
-    const mutedResult = await awardDecorations(handle.db, {
-      userId: muted.id,
-      keys: ["first_merge"],
+    const user = await createUser(handle, { login: "no-email-user", email: null });
+    const empty = await awardDecorations(handle.db, {
+      userId: user.id,
+      keys: [],
       now: NOW,
-      siteUrl: SITE_URL,
     });
-    expect(mutedResult).toMatchObject({
-      kind: "ok",
-      newlyAwarded: ["first_merge"],
-      notificationsCreated: 1,
-      emailsQueued: 0,
-    });
-    expect((await handle.db.select().from(emailDeliveries)).length).toBe(0);
-
-    const noEmail = await createUser(handle, { login: "no-email-user", email: null });
-    const noEmailResult = await awardDecorations(handle.db, {
-      userId: noEmail.id,
-      keys: ["first_merge"],
-      now: NOW,
-      siteUrl: SITE_URL,
-    });
-    expect(noEmailResult).toMatchObject({ kind: "ok", emailsQueued: 0, notificationsCreated: 1 });
+    expect(empty).toMatchObject({ kind: "ok", newlyAwarded: [], notificationsCreated: 0 });
 
     expect(
       await awardDecorations(handle.db, {
@@ -334,13 +288,6 @@ describe("awardDecorations", () => {
         now: NOW,
       }),
     ).toEqual({ kind: "user_not_found" });
-
-    const empty = await awardDecorations(handle.db, {
-      userId: noEmail.id,
-      keys: [],
-      now: NOW,
-    });
-    expect(empty).toMatchObject({ kind: "ok", newlyAwarded: [] });
   });
 });
 
@@ -443,14 +390,13 @@ describe("public profile and profile settings", () => {
     });
   });
 
-  it("equips an owned frame and badges, persists privacy/email toggles and rejects unowned keys", async () => {
+  it("equips an owned frame and badges, persists privacy and rejects unowned keys", async () => {
     const { userId, login } = await seedProfileUser();
     await ensureDecorationCatalog(handle.db);
 
     const updated = await updateProfileSettings(handle.db, {
       userId,
       profilePublic: false,
-      emailNotifications: false,
       frameKey: "frame_kindled",
       badgeKeys: ["five_merges", "first_merge"],
     });
@@ -458,7 +404,6 @@ describe("public profile and profile settings", () => {
     if (updated.kind === "ok") {
       expect(updated.settings).toMatchObject({
         profilePublic: false,
-        emailNotifications: false,
         equippedFrameKey: "frame_kindled",
         equippedBadgeKeys: ["five_merges", "first_merge"],
       });
@@ -737,17 +682,13 @@ describe("notification schema constraints", () => {
     ).rejects.toThrow();
   });
 
-  it("checks profile settings booleans default to true", async () => {
+  it("defaults the profile privacy setting to public", async () => {
     const user = await createUser(handle);
     expect(user.profilePublic).toBe(true);
-    expect(user.emailNotifications).toBe(true);
     const [fromDb] = await handle.db
-      .select({
-        profilePublic: users.profilePublic,
-        emailNotifications: users.emailNotifications,
-      })
+      .select({ profilePublic: users.profilePublic })
       .from(users)
       .where(eq(users.id, user.id));
-    expect(fromDb).toEqual({ profilePublic: true, emailNotifications: true });
+    expect(fromDb).toEqual({ profilePublic: true });
   });
 });

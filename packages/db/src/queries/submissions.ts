@@ -1,9 +1,6 @@
 import {
-  type EmailEvent,
-  emailEventSchema,
   MIN_SUBMISSION_OPEN_ISSUES,
   parseSubmissionRepoUrl,
-  renderSubmissionDecisionEmail,
   SUBMISSION_GATES,
   type SubmissionGateResult,
   type SubmissionRepoFacts,
@@ -13,14 +10,7 @@ import {
 import { and, asc, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../client";
-import {
-  auditLog,
-  emailDeliveries,
-  repoIngestionQueue,
-  repos,
-  submissions,
-  users,
-} from "../schema";
+import { auditLog, repoIngestionQueue, repos, submissions, users } from "../schema";
 import { decodeCursor, encodeCursor, parseInput, QueryInputError, UUID_REGEX } from "./cursor";
 import type { Page } from "./repos";
 
@@ -33,10 +23,9 @@ import type { Page } from "./repos";
  * completes; approval requires `check_state = 'checked'`.
  *
  * Every transition locks its row(s) in one transaction, writes an audit_log
- * entry and durably queues notification emails in `email_deliveries` using
- * `submission:<id>:<event>` idempotency keys. Repeated approve calls are
- * idempotent (`kind: "already"`) and never duplicate the repo, outbox row or
- * email. Manual difficulty hints are stored in `repos.discovery_evidence` and
+ * entry and records the decision on the submission. Repeated approve calls
+ * are idempotent (`kind: "already"`) and never duplicate the repo or outbox
+ * row. Manual difficulty hints are stored in `repos.discovery_evidence` and
  * applied to the first issues by the worker's `sync-issues` job.
  */
 
@@ -83,7 +72,6 @@ export interface SubmissionDetail extends SubmissionRecord {
 
 export interface SubmissionCheckItem extends SubmissionRecord {
   readonly submitterLogin: string;
-  readonly submitterEmail: string | null;
 }
 
 function parseStoredFacts(raw: Record<string, unknown>): SubmissionRepoFacts | null {
@@ -120,57 +108,7 @@ function toSubmissionRecord(row: typeof submissions.$inferSelect): SubmissionRec
   };
 }
 
-// ---------------------------------------------------------------------------
-// Email outbox helper (used inside submission transactions)
-// ---------------------------------------------------------------------------
-
-const renderedEmailSchema = z
-  .object({
-    subject: z.string().min(1).max(500),
-    html: z.string().min(1).max(200_000),
-    text: z.string().min(1).max(200_000),
-  })
-  .strict();
-
-const emailRecipientSchema = z.string().trim().min(3).max(320).email();
-
-export interface SubmissionEmailEnqueue {
-  readonly recipient: string;
-  readonly event: EmailEvent;
-  readonly rendered: {
-    readonly subject: string;
-    readonly html: string;
-    readonly text: string;
-  };
-}
-
 type DbTransaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
-
-async function insertEmailDelivery(
-  tx: DbTransaction,
-  submissionId: string,
-  input: SubmissionEmailEnqueue,
-): Promise<boolean> {
-  const event = emailEventSchema.parse(input.event);
-  const rendered = renderedEmailSchema.parse(input.rendered);
-  const recipient = emailRecipientSchema.safeParse(input.recipient);
-  if (!recipient.success) return false;
-  const inserted = await tx
-    .insert(emailDeliveries)
-    .values({
-      key: `submission:${submissionId}:${event}`,
-      kind: event,
-      submissionId,
-      recipient: recipient.data,
-      subject: rendered.subject,
-      html: rendered.html,
-      text: rendered.text,
-      status: "pending",
-    })
-    .onConflictDoNothing({ target: emailDeliveries.key })
-    .returning({ id: emailDeliveries.id });
-  return inserted.length > 0;
-}
 
 async function insertSubmissionAudit(
   tx: DbTransaction,
@@ -378,7 +316,6 @@ export async function claimSubmissionChecks(
       .select({
         submission: submissions,
         login: users.login,
-        email: users.email,
       })
       .from(submissions)
       .innerJoin(users, eq(submissions.submittedBy, users.id))
@@ -407,7 +344,6 @@ export async function claimSubmissionChecks(
       ...toSubmissionRecord(row.submission),
       checkState: "checking" as const,
       submitterLogin: row.login,
-      submitterEmail: row.email,
     }));
   });
 }
@@ -428,15 +364,6 @@ const completeCheckSchema = z
     ),
     rejectReason: z.string().trim().max(1000).nullable(),
     now: validDateSchema,
-    email: z
-      .object({
-        recipient: z.string(),
-        event: emailEventSchema,
-        rendered: renderedEmailSchema,
-      })
-      .strict()
-      .nullable()
-      .optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -457,7 +384,6 @@ export type CompleteSubmissionCheckResult =
   | {
       readonly kind: "completed";
       readonly submission: SubmissionRecord;
-      readonly emailQueued: boolean;
     }
   | { readonly kind: "not_found" }
   | { readonly kind: "skipped"; readonly reason: "not_pending_or_not_checking" };
@@ -465,8 +391,7 @@ export type CompleteSubmissionCheckResult =
 /**
  * Finish a worker check atomically: stores facts/gates, either leaves the row
  * pending (checked) for the curator or marks it auto_rejected with the exact
- * gate message, writes the audit entry and queues the matching notification
- * email idempotently.
+ * failure message and writes the audit entry.
  */
 export async function completeSubmissionCheck(
   db: Database,
@@ -503,15 +428,6 @@ export async function completeSubmissionCheck(
       .returning();
     if (updated === undefined) throw new Error("Submission check update returned no row");
 
-    let emailQueued = false;
-    if (parsed.email !== undefined && parsed.email !== null) {
-      emailQueued = await insertEmailDelivery(tx, existing.id, {
-        recipient: parsed.email.recipient,
-        event: parsed.email.event,
-        rendered: parsed.email.rendered,
-      });
-    }
-
     await insertSubmissionAudit(tx, {
       actorId: null,
       action: autoRejected ? "submission.auto_rejected" : "submission.checked",
@@ -520,15 +436,12 @@ export async function completeSubmissionCheck(
         outcome: parsed.outcome,
         gates: parsed.gates,
         rejectReason: autoRejected ? parsed.rejectReason : null,
-        emailEvent: parsed.email?.event ?? null,
-        emailQueued,
       },
     });
 
     return {
       kind: "completed" as const,
       submission: toSubmissionRecord(updated),
-      emailQueued,
     };
   });
 }
@@ -605,7 +518,6 @@ const approveSubmissionSchema = z
     submissionId: uuidSchema,
     actorId: uuidSchema,
     now: validDateSchema,
-    siteUrl: z.string().url(),
     curatedSummary: curatedSummarySchema,
     difficultyHint: difficultyHintSchema,
     difficultyHintIssueCount: difficultyHintCountSchema,
@@ -619,7 +531,6 @@ export type ApproveSubmissionResult =
       readonly submission: SubmissionRecord;
       readonly repoId: string;
       readonly outboxQueued: true;
-      readonly emailQueued: boolean;
     }
   | {
       readonly kind: "already";
@@ -634,7 +545,7 @@ export type ApproveSubmissionResult =
 /**
  * Approve a checked pending submission: update the submission decision, create
  * or update the listed+approved repo row, upsert the durable ingestion outbox
- * (high-priority sync-repo), write audit rows and queue the submitter email.
+ * (high-priority sync-repo) and write audit rows.
  * Repeating an approval is an idempotent `already` no-op.
  */
 export async function approveSubmission(
@@ -813,30 +724,6 @@ export async function approveSubmission(
       throw new Error("Submission approval update returned no row");
     }
 
-    const [submitter] = await tx
-      .select({ login: users.login, email: users.email })
-      .from(users)
-      .where(eq(users.id, submission.submittedBy));
-
-    let emailQueued = false;
-    if (submitter !== undefined && submitter.email !== null && submitter.email.trim().length > 0) {
-      const rendered = renderSubmissionDecisionEmail({
-        submissionId: submission.id,
-        event: "approved",
-        repoUrl: submission.repoUrl,
-        repoFullName: fullName,
-        submitterLogin: submitter.login,
-        reason: null,
-        curatedSummary,
-        submissionsUrl: `${parsed.siteUrl.replace(/\/+$/, "")}/my/submissions`,
-      });
-      emailQueued = await insertEmailDelivery(tx, submission.id, {
-        recipient: submitter.email,
-        event: "approved",
-        rendered,
-      });
-    }
-
     await insertSubmissionAudit(tx, {
       actorId: actor.id,
       action: "submission.approved",
@@ -847,7 +734,6 @@ export async function approveSubmission(
         curatedSummary,
         difficultyHint,
         difficultyHintIssueCount,
-        emailQueued,
         actorLogin: actor.login,
       },
     });
@@ -871,7 +757,6 @@ export async function approveSubmission(
       submission: toSubmissionRecord(updatedSubmission),
       repoId: repoRow.id,
       outboxQueued: true as const,
-      emailQueued,
     };
   });
 }
@@ -882,7 +767,6 @@ const rejectSubmissionSchema = z
     actorId: uuidSchema,
     reason: reasonSchema,
     now: validDateSchema,
-    siteUrl: z.string().url(),
   })
   .strict();
 export type RejectSubmissionInput = z.input<typeof rejectSubmissionSchema>;
@@ -891,7 +775,6 @@ export type RejectSubmissionResult =
   | {
       readonly kind: "rejected";
       readonly submission: SubmissionRecord;
-      readonly emailQueued: boolean;
     }
   | { readonly kind: "already"; readonly submission: SubmissionRecord }
   | { readonly kind: "not_found" }
@@ -901,7 +784,7 @@ export type RejectSubmissionResult =
 
 /**
  * Reject a pending submission with a mandatory one-line-plus reason. Stores the
- * reason atomically, audits the decision and queues the submitter email.
+ * reason atomically and audits the decision.
  */
 export async function rejectSubmission(
   db: Database,
@@ -944,29 +827,6 @@ export async function rejectSubmission(
     if (updated === undefined) throw new Error("Submission reject update returned no row");
 
     const fullName = `${submission.owner}/${submission.name}`;
-    const [submitter] = await tx
-      .select({ login: users.login, email: users.email })
-      .from(users)
-      .where(eq(users.id, submission.submittedBy));
-
-    let emailQueued = false;
-    if (submitter !== undefined && submitter.email !== null && submitter.email.trim().length > 0) {
-      const rendered = renderSubmissionDecisionEmail({
-        submissionId: submission.id,
-        event: "rejected",
-        repoUrl: submission.repoUrl,
-        repoFullName: fullName,
-        submitterLogin: submitter.login,
-        reason: parsed.reason,
-        curatedSummary: null,
-        submissionsUrl: `${parsed.siteUrl.replace(/\/+$/, "")}/my/submissions`,
-      });
-      emailQueued = await insertEmailDelivery(tx, submission.id, {
-        recipient: submitter.email,
-        event: "rejected",
-        rendered,
-      });
-    }
 
     await insertSubmissionAudit(tx, {
       actorId: actor.id,
@@ -975,7 +835,6 @@ export async function rejectSubmission(
       meta: {
         fullName,
         reason: parsed.reason,
-        emailQueued,
         actorLogin: actor.login,
       },
     });
@@ -983,7 +842,6 @@ export async function rejectSubmission(
     return {
       kind: "rejected" as const,
       submission: toSubmissionRecord(updated),
-      emailQueued,
     };
   });
 }

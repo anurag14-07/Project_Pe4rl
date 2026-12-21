@@ -1,10 +1,6 @@
-import { evaluateSubmissionGates, pointsForRating, submissionRepoFactsSchema } from "@osquest/core";
+﻿import { evaluateSubmissionGates, pointsForRating, submissionRepoFactsSchema } from "@osquest/core";
 import type { DatabaseHandle } from "@osquest/db";
-import {
-  createSubmission,
-  getSubmissionForReview,
-  listSubmissionEmailDeliveries,
-} from "@osquest/db";
+import { createSubmission, getSubmissionForReview } from "@osquest/db";
 import {
   openTestDatabase,
   resetTestData,
@@ -15,7 +11,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createRuntime } from "../runtime";
 import { type IssueUpsertRow, upsertIssuesAndClose } from "../store";
 import { FakeGitHub, makeRepoFacts } from "../testing/fake-github";
-import { EMAIL_RETRY_BASE_SECONDS, emailRetryDelaySeconds } from "./send-emails";
 import { readManualDifficultyHint } from "./sync-issues";
 
 let hasTestDb = true;
@@ -75,8 +70,6 @@ function makeRuntime(
   fake: FakeGitHub,
   options: {
     now?: () => Date;
-    resendApiKey?: string | null;
-    curatorEmail?: string | null;
     fetchFn?: typeof fetch;
   } = {},
 ) {
@@ -92,12 +85,6 @@ function makeRuntime(
     siteUrl: "http://localhost:3000/",
     revalidateSecret: "test-revalidate-secret-0123456789",
     isDev: true,
-    email: {
-      resendApiKey: options.resendApiKey === undefined ? null : options.resendApiKey,
-      from: "MUGEN <onboarding@resend.dev>",
-      curatorEmail:
-        options.curatorEmail === undefined ? "curator@example.com" : options.curatorEmail,
-    },
   });
 }
 
@@ -116,7 +103,7 @@ describe.runIf(hasTestDb)("check-submissions integration", () => {
     fake = new FakeGitHub();
   });
 
-  it("fetches facts once, stores gates and queues the curator email for a passing submission", async () => {
+  it("fetches facts once and stores passed gates for a passing submission", async () => {
     const user = await seedUser(handle);
     const id = await seedSubmission(handle, user.userId, "https://github.com/OctoCat/Good-Repo/");
     fake.repos.set(
@@ -136,7 +123,6 @@ describe.runIf(hasTestDb)("check-submissions integration", () => {
     expect(stats.claimed).toBe(1);
     expect(stats.checked).toBe(1);
     expect(stats.autoRejected).toBe(0);
-    expect(stats.emailsQueued).toBe(1);
     expect(fake.calls.filter((call) => call.startsWith("getRepo:"))).toHaveLength(1);
     expect(fake.calls.filter((call) => call.startsWith("readme:"))).toHaveLength(1);
 
@@ -147,25 +133,18 @@ describe.runIf(hasTestDb)("check-submissions integration", () => {
     expect(detail?.gates).toHaveLength(6);
     expect(detail?.gates.every((gate) => gate.passed)).toBe(true);
 
-    const deliveries = await listSubmissionEmailDeliveries(handle.db, { submissionId: id });
-    expect(deliveries).toHaveLength(1);
-    expect(deliveries[0]?.key).toBe(`submission:${id}:curator_pending`);
-    expect(deliveries[0]?.recipient).toBe("curator@example.com");
-    expect(deliveries[0]?.status).toBe("pending");
-
     const audits = await handle.pool.query<{ action: string }>(
       "SELECT action FROM audit_log WHERE target = $1 ORDER BY created_at",
       [id],
     );
     expect(audits.rows.map((row) => row.action)).toContain("submission.checked");
 
-    // A second tick does not re-fetch the checked submission or duplicate the email.
+    // A second tick does not re-fetch the checked submission.
     const again = await runtime.runner.run("check-submissions", {});
     expect(again.claimed).toBe(0);
-    expect(await listSubmissionEmailDeliveries(handle.db, { submissionId: id })).toHaveLength(1);
   });
 
-  it("auto-rejects failing gates with a specific reason and emails the submitter only", async () => {
+  it("auto-rejects failing gates with a specific reason", async () => {
     const user = await seedUser(handle, { email: "submitter@example.com" });
     const id = await seedSubmission(handle, user.userId, "https://github.com/octocat/bad-repo");
     fake.repos.set(
@@ -191,15 +170,9 @@ describe.runIf(hasTestDb)("check-submissions integration", () => {
     expect(detail?.rejectReason).toBe("The repository is archived.");
     const archivedGate = detail?.gates.find((gate) => gate.gate === "not_archived");
     expect(archivedGate?.passed).toBe(false);
-
-    const deliveries = await listSubmissionEmailDeliveries(handle.db, { submissionId: id });
-    expect(deliveries).toHaveLength(1);
-    expect(deliveries[0]?.key).toBe(`submission:${id}:auto_rejected`);
-    expect(deliveries[0]?.recipient).toBe("submitter@example.com");
-    expect(deliveries[0]?.text).toContain("The repository is archived.");
   });
 
-  it("treats a missing README as a failed gate and omits the email when the submitter has none", async () => {
+  it("treats a missing README as a failed gate", async () => {
     const user = await seedUser(handle, { email: null });
     const id = await seedSubmission(handle, user.userId, "https://github.com/octocat/no-readme");
     fake.repos.set(
@@ -212,7 +185,6 @@ describe.runIf(hasTestDb)("check-submissions integration", () => {
     const detail = await getSubmissionForReview(handle.db, { submissionId: id });
     expect(detail?.status).toBe("auto_rejected");
     expect(detail?.rejectReason).toBe("No README file was found on the default branch.");
-    expect(await listSubmissionEmailDeliveries(handle.db, { submissionId: id })).toHaveLength(0);
   });
 
   it("records a failed fetch per item and keeps processing the batch", async () => {
@@ -266,142 +238,6 @@ describe.runIf(hasTestDb)("check-submissions integration", () => {
     expect(detail?.checkState).toBe("checked");
     expect(detail?.status).toBe("pending");
     expect(detail?.facts?.fullName).toBe("octocat/cached");
-  });
-});
-
-describe.runIf(hasTestDb)("send-emails integration", () => {
-  let handle: DatabaseHandle;
-  let fake: FakeGitHub;
-
-  beforeAll(() => {
-    handle = openTestDatabase();
-  });
-  afterAll(async () => {
-    await handle.close();
-  });
-  beforeEach(async () => {
-    await resetTestData(handle);
-    fake = new FakeGitHub();
-  });
-
-  async function seedDelivery(key: string, recipient = "submitter@example.com"): Promise<void> {
-    await handle.pool.query(
-      `INSERT INTO email_deliveries
-         (key, kind, recipient, subject, html, text, next_attempt_at)
-       VALUES ($1, 'approved', $2, 'Subject', '<p>Hello</p>', 'Hello', $3)`,
-      [key, recipient, NOW],
-    );
-  }
-
-  it("sends due deliveries with the idempotency key and marks them sent once", async () => {
-    await seedDelivery("submission:abc:approved");
-    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
-    const fetchFn = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      calls.push({ url: String(input), init });
-      return new Response(JSON.stringify({ id: "email_123" }), { status: 200 });
-    }) as typeof fetch;
-    const runtime = makeRuntime(handle, fake, {
-      resendApiKey: "re_test_key",
-      fetchFn,
-    });
-
-    const stats = await runtime.runner.run("send-emails", {});
-    expect(stats.sent).toBe(1);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe("https://api.resend.com/emails");
-    const headers = calls[0]?.init?.headers as Record<string, string>;
-    expect(headers.Authorization).toBe("Bearer re_test_key");
-    expect(headers["Idempotency-Key"]).toBe("submission:abc:approved");
-    const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>;
-    expect(body.to).toEqual(["submitter@example.com"]);
-    expect(body.from).toBe("MUGEN <onboarding@resend.dev>");
-
-    const rows = await handle.pool.query<{
-      status: string;
-      provider_id: string | null;
-      attempts: number;
-    }>("SELECT status, provider_id, attempts FROM email_deliveries WHERE key = $1", [
-      "submission:abc:approved",
-    ]);
-    expect(rows.rows[0]).toEqual({ status: "sent", provider_id: "email_123", attempts: 0 });
-
-    const second = await runtime.runner.run("send-emails", {});
-    expect(second.due).toBe(0);
-    expect(calls).toHaveLength(1);
-  });
-
-  it("records failed attempts with exponential backoff and retries after the delay", async () => {
-    await seedDelivery("submission:retry:approved");
-    let current = new Date(NOW);
-    const fetchFn = (async () =>
-      new Response(JSON.stringify({ message: "provider unavailable" }), {
-        status: 503,
-      })) as typeof fetch;
-    const runtime = makeRuntime(handle, fake, {
-      resendApiKey: "re_test_key",
-      fetchFn,
-      now: () => new Date(current),
-    });
-
-    const stats = await runtime.runner.run("send-emails", {});
-    expect(stats.failedAttempts).toBe(1);
-    let row = await handle.pool.query<{
-      status: string;
-      attempts: number;
-      last_error: string | null;
-      next_attempt_at: Date;
-    }>(
-      "SELECT status, attempts, last_error, next_attempt_at FROM email_deliveries WHERE key = $1",
-      ["submission:retry:approved"],
-    );
-    expect(row.rows[0]?.status).toBe("failed");
-    expect(row.rows[0]?.attempts).toBe(1);
-    expect(row.rows[0]?.last_error).toContain("503");
-    expect(new Date(row.rows[0]?.next_attempt_at ?? 0).getTime()).toBe(
-      NOW.getTime() + EMAIL_RETRY_BASE_SECONDS * 1000,
-    );
-
-    // Not due yet: nothing attempted.
-    const tooSoon = await runtime.runner.run("send-emails", {});
-    expect(tooSoon.due).toBe(0);
-
-    current = new Date(NOW.getTime() + EMAIL_RETRY_BASE_SECONDS * 1000 + 1000);
-    const retried = await runtime.runner.run("send-emails", {});
-    expect(retried.failedAttempts).toBe(1);
-    row = await handle.pool.query(
-      "SELECT status, attempts, last_error, next_attempt_at FROM email_deliveries WHERE key = $1",
-      ["submission:retry:approved"],
-    );
-    expect(row.rows[0]?.attempts).toBe(2);
-    expect(new Date(row.rows[0]?.next_attempt_at ?? 0).getTime()).toBe(
-      current.getTime() + EMAIL_RETRY_BASE_SECONDS * 2 * 1000,
-    );
-  });
-
-  it("leaves deliveries queued when no Resend key is configured", async () => {
-    await seedDelivery("submission:noconfig:approved");
-    let called = false;
-    const runtime = makeRuntime(handle, fake, {
-      resendApiKey: null,
-      fetchFn: (async () => {
-        called = true;
-        return new Response("{}", { status: 200 });
-      }) as typeof fetch,
-    });
-    const stats = await runtime.runner.run("send-emails", {});
-    expect(stats.skippedNoConfig).toBe(true);
-    expect(called).toBe(false);
-    const rows = await handle.pool.query<{ status: string }>(
-      "SELECT status FROM email_deliveries WHERE key = $1",
-      ["submission:noconfig:approved"],
-    );
-    expect(rows.rows[0]?.status).toBe("pending");
-  });
-
-  it("caps exponential retry delay at one hour", () => {
-    expect(emailRetryDelaySeconds(0)).toBe(60);
-    expect(emailRetryDelaySeconds(2)).toBe(240);
-    expect(emailRetryDelaySeconds(20)).toBe(3600);
   });
 });
 
