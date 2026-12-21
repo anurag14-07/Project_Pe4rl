@@ -645,6 +645,12 @@ Materialized views (not shown as entities; derived read models over `point_event
 - Grants from migration 0010 roles: `osquest_web` has `SELECT, INSERT` on
   `repo_discovery_requests` and `SELECT` on `repo_discovery_request_items`;
   `osquest_worker` has `SELECT, UPDATE` on requests and `SELECT, INSERT` on items.
+- Migration `0012_repo_discovery_notify.sql` adds `notify_repo_discovery_request_queued()`
+  (`RETURNS trigger`, calls `pg_notify('repo_discovery_request_queued', NEW.id::text)`)
+  and an `AFTER INSERT` row trigger `repo_discovery_requests_notify_queued` gated by
+  `WHEN (NEW.status = 'queued')`. `EXECUTE` on the function is revoked from `PUBLIC` and
+  granted to `osquest_web` and `osquest_worker`. Requeues (`UPDATE ... status='queued'`)
+  do not fire the trigger, so GitHub rate-limit deferral is not bypassed.
 
 ### System tables
 
@@ -706,7 +712,7 @@ Materialized views (not shown as entities; derived read models over `point_event
 | `repo_discovery_requests_single_active_idx` | partial unique `((status IN ('queued','running'))) WHERE status IN ('queued','running')` | At most one active discovery request; `createOrGetDiscoveryRequest` `ON CONFLICT DO NOTHING` reuses the active row. |
 | `repo_discovery_requests_queued_idx` | partial `(requested_at, id) WHERE status='queued'` | `claimDiscoveryRequest` oldest-first claim with `FOR UPDATE SKIP LOCKED`. |
 | `repo_discovery_requests_latest_idx` | `(created_at DESC NULLS LAST, id DESC NULLS LAST)` | `getLatestDiscoveryRequest` newest-first lookup for `/admin` and the status API. |
-| `repo_discovery_request_items_pkey`, `repo_discovery_request_items_position_key` | PK `(request_id, repo_id)`; unique `(request_id, position)` | Per-request candidate listing ordered by `position`; immutable item insertion. |
+| `repo_discovery_request_items_pkey`, `repo_discovery_request_items_position_key` | PK `(request_id, repo_id)`; unique `(request_id, position)` | Per-request candidate listing ordered by `position`; immutable item insertion. `listReviewQueue({ excludeDiscoveryRequestId })` probes the PK via `NOT EXISTS (... WHERE request_id = $id AND repo_id = repos.id)` to keep the latest discovery batch out of the pending queue (rendered once in Find repos). |
 
 Keyset pagination: cursor payloads embed the last row's sort key. Catalog cursors are
 `(trending_score, id)`, issue cursors `(github_updated_at, id)` or `(rating, id)` for

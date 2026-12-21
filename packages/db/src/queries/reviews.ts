@@ -1,7 +1,7 @@
-import { and, eq, gt, isNull, like, lt, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, like, lt, notExists, or, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../client";
-import { auditLog, repoIngestionQueue, repos, users } from "../schema";
+import { auditLog, repoDiscoveryRequestItems, repoIngestionQueue, repos, users } from "../schema";
 import { decodeCursor, encodeCursor, InvalidCursorError, parseInput, UUID_REGEX } from "./cursor";
 import type { Page } from "./repos";
 
@@ -113,6 +113,12 @@ const listReviewQueueSchema = z.object({
   status: repoStatusSchema.optional(),
   cursor: z.string().trim().min(1).optional(),
   limit: z.number().int().min(1).max(100).default(50),
+  /**
+   * Omit items attached to this discovery request. The admin pending queue
+   * uses it for the latest search batch, which is rendered once in the Find
+   * repos section instead of being duplicated below.
+   */
+  excludeDiscoveryRequestId: uuidSchema.optional(),
 });
 export type ListReviewQueueInput = z.input<typeof listReviewQueueSchema>;
 
@@ -138,6 +144,22 @@ export async function listReviewQueue(
   } else {
     // Removed rows can never be approved from the queue, so hide them by default.
     conditions.push(sql`${repos.status} <> 'removed'`);
+  }
+  if (filters.excludeDiscoveryRequestId !== undefined) {
+    // Uses repo_discovery_request_items_pkey (request_id, repo_id).
+    conditions.push(
+      notExists(
+        db
+          .select({ repoId: repoDiscoveryRequestItems.repoId })
+          .from(repoDiscoveryRequestItems)
+          .where(
+            and(
+              eq(repoDiscoveryRequestItems.requestId, filters.excludeDiscoveryRequestId),
+              eq(repoDiscoveryRequestItems.repoId, repos.id),
+            ),
+          ),
+      ),
+    );
   }
   if (filters.cursor !== undefined) {
     const cursor = decodeCursor(filters.cursor, reviewQueueCursorSchema);

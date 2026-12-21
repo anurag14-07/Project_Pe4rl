@@ -85,6 +85,13 @@
       "when": 1797796981492,
       "tag": "0011_repo_discovery_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797833400000,
+      "tag": "0012_repo_discovery_notify",
+      "breakpoints": true
     }
   ]
 }

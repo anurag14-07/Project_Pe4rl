@@ -4,6 +4,7 @@ import { createGitHubClient } from "@osquest/github";
 import { createAiRuntime } from "./ai/runtime";
 import { assertDirectDatabaseUrl, createPgBoss, registerBoss, resolveBossIntervals } from "./boss";
 import { checkDatabase } from "./db-check";
+import { enqueueDiscoveryNotifyJob, startDiscoveryNotifyListener } from "./discovery-notify";
 import { createWorkerErrorReporter } from "./error-tracking";
 import { DbETagStore } from "./etag-db";
 import { RealGitHubAdapter } from "./github-port";
@@ -89,6 +90,17 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   await boss.start();
   await registerBoss(boss, runner, selected, intervals, logger);
 
+  const discoveryNotify = selected.includes("process-discovery-requests")
+    ? startDiscoveryNotifyListener({
+        databaseUrl: workerEnv.DATABASE_URL,
+        logger,
+        onQueued: async (requestId) => {
+          const jobId = await enqueueDiscoveryNotifyJob(boss, requestId);
+          logger.info({ requestId, jobId }, "discovery request notify handled");
+        },
+      })
+    : null;
+
   const port = workerEnv.WORKER_PORT ?? 8081;
   const server = startHealthServer(handle.pool, selected, port);
   logger.info({ port, jobs: selected }, "worker ready");
@@ -102,6 +114,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       abort.abort();
       server.close();
       void (async () => {
+        await discoveryNotify?.stop().catch(() => undefined);
         await boss.stop({ graceful: true, timeout: 30_000 }).catch(() => undefined);
         await handle.close().catch(() => undefined);
         resolve();

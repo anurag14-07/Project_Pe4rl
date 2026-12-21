@@ -847,6 +847,100 @@ describe("migrations", () => {
     }
   });
 
+  it("installs the discovery notify trigger when upgrading from 0011", async () => {
+    const client = new Client({ connectionString: resolveSafeTestDatabaseUrl() });
+    await client.connect();
+    try {
+      await resetToEmptySchema(client);
+
+      const journalRaw = await readFile(join(migrationsFolder, "meta", "_journal.json"), "utf8");
+      const journal = JSON.parse(journalRaw) as {
+        entries: Array<{ idx: number; when: number; tag: string }>;
+      };
+      const priorEntries = journal.entries.filter((entry) => entry.idx <= 11);
+      for (const entry of priorEntries) {
+        const sql = await readFile(join(migrationsFolder, `${entry.tag}.sql`), "utf8");
+        await client.query(sql);
+      }
+      const lastPrior = priorEntries.at(-1);
+      if (lastPrior === undefined) throw new Error("Missing prior migration entries");
+      await client.query("CREATE SCHEMA drizzle");
+      await client.query(
+        `CREATE TABLE drizzle.__drizzle_migrations (
+           id SERIAL PRIMARY KEY,
+           hash text NOT NULL,
+           created_at bigint
+         )`,
+      );
+      await client.query(
+        "INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ($1, $2)",
+        ["prior-schema-0011-test", lastPrior.when],
+      );
+
+      const beforeTrigger = await client.query(
+        "SELECT 1 FROM pg_trigger WHERE tgname = 'repo_discovery_requests_notify_queued'",
+      );
+      expect(beforeTrigger.rows).toEqual([]);
+
+      await migrate(drizzle(client), { migrationsFolder });
+
+      const trigger = await client.query<{
+        tgname: string;
+        tgenabled: string;
+        proname: string;
+        tgtype: number;
+      }>(
+        `SELECT t.tgname, t.tgenabled, p.proname, t.tgtype
+         FROM pg_trigger t
+         JOIN pg_proc p ON p.oid = t.tgfoid
+         WHERE t.tgname = 'repo_discovery_requests_notify_queued'`,
+      );
+      expect(trigger.rows).toEqual([
+        {
+          tgname: "repo_discovery_requests_notify_queued",
+          tgenabled: "O",
+          proname: "notify_repo_discovery_request_queued",
+          // AFTER INSERT FOR EACH ROW: 4 + 1 = 5
+          tgtype: 5,
+        },
+      ]);
+
+      const grants = await client.query<{
+        web_exec: boolean;
+        worker_exec: boolean;
+        public_exec: boolean;
+      }>(
+        `SELECT
+           has_function_privilege('osquest_web', 'public.notify_repo_discovery_request_queued()', 'EXECUTE') AS web_exec,
+           has_function_privilege('osquest_worker', 'public.notify_repo_discovery_request_queued()', 'EXECUTE') AS worker_exec,
+           EXISTS (
+             SELECT 1
+             FROM pg_proc p
+             CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
+             WHERE p.proname = 'notify_repo_discovery_request_queued'
+               AND p.pronamespace = 'public'::regnamespace
+               AND acl.grantee = 0
+               AND acl.privilege_type = 'EXECUTE'
+           ) AS public_exec`,
+      );
+      expect(grants.rows).toEqual([{ web_exec: true, worker_exec: true, public_exec: false }]);
+
+      const body = await client.query<{ def: string }>(
+        "SELECT pg_get_functiondef('public.notify_repo_discovery_request_queued()'::regprocedure) AS def",
+      );
+      expect(body.rows[0]?.def).toContain(
+        "pg_notify('repo_discovery_request_queued', NEW.id::text)",
+      );
+    } finally {
+      try {
+        await resetToEmptySchema(client);
+        await migrate(drizzle(client), { migrationsFolder });
+      } finally {
+        await client.end();
+      }
+    }
+  });
+
   it("restricts web and worker database roles to least privilege", async () => {
     const client = new Client({ connectionString: resolveSafeTestDatabaseUrl() });
     await client.connect();

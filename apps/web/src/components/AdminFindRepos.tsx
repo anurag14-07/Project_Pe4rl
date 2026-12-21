@@ -124,7 +124,7 @@ export function adminDiscoveryStatusMessage(request: AdminDiscoveryRequestSummar
   if (request === null) return "No repository search has run yet.";
   switch (request.status) {
     case "queued":
-      return "Search queued. The worker will pick it up on its next run, usually within a minute.";
+      return "Search queued. The worker is notified immediately and starts within a few seconds.";
     case "running":
       return "Searching GitHub with the standard good-first-issue queries and quality gates…";
     case "completed": {

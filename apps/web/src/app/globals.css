@@ -1286,6 +1286,12 @@ h3 {
   margin-top: 0.25rem;
 }
 
+.admin-discovery-count {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
 @media (max-width: 560px) {
   .admin-discovery-controls {
     justify-items: start;

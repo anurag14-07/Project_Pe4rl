@@ -248,7 +248,7 @@ describe("AdminPage", () => {
     });
   });
 
-  it("renders completed discovery candidates for review", async () => {
+  it("renders completed discovery candidates for review and keeps them out of the pending queue", async () => {
     mocks.getAdminActor.mockResolvedValue(ACTOR);
     mocks.listReviewQueue.mockResolvedValue({ items: [], nextCursor: null });
     mocks.listRepoReviewAudit.mockResolvedValue({ items: [], nextCursor: null });
@@ -280,12 +280,132 @@ describe("AdminPage", () => {
       "",
     );
 
+    expect(mocks.listReviewQueue).toHaveBeenCalledWith(expect.anything(), {
+      reviewState: "pending",
+      limit: 50,
+      excludeDiscoveryRequestId: "44444444-4444-4444-8444-444444444444",
+    });
     expect(html).toContain('data-status="completed"');
     expect(html).toContain('aria-label="Discovered repositories"');
     expect(html).toContain("octocat/discovered-repo");
-    expect(html).toContain("Actions for octocat/discovered-repo");
+    expect(html.split("Actions for octocat/discovered-repo")).toHaveLength(2);
+    expect(html).toContain(
+      "Showing all 1 candidate from the latest search — 1 pending · 0 approved · 0 dismissed.",
+    );
+    expect(html).toContain("No other pending repositories");
+    expect(html).toContain(
+      "The latest search candidates are listed in Find repos above. No other repositories are waiting for review.",
+    );
     expect(html).not.toContain("No new repositories passed the quality gates");
     expect(html).not.toContain(ACTOR.actor.id);
+  });
+
+  it("summarizes the latest discovery batch by current review state", async () => {
+    mocks.getAdminActor.mockResolvedValue(ACTOR);
+    mocks.listReviewQueue.mockResolvedValue({ items: [], nextCursor: null });
+    mocks.listRepoReviewAudit.mockResolvedValue({ items: [], nextCursor: null });
+    mocks.getLatestDiscoveryRequest.mockResolvedValue({
+      request: {
+        id: "44444444-4444-4444-8444-444444444444",
+        requestedBy: ACTOR.actor.id,
+        status: "completed",
+        requestedAt: new Date("2026-12-21T12:00:00.000Z"),
+        startedAt: new Date("2026-12-21T12:01:00.000Z"),
+        finishedAt: new Date("2026-12-21T12:02:00.000Z"),
+        resultLimit: 50,
+        stats: { stored: 3 },
+        errorMessage: null,
+        createdAt: new Date("2026-12-21T12:00:00.000Z"),
+        updatedAt: new Date("2026-12-21T12:02:00.000Z"),
+      },
+      items: [
+        {
+          position: 1,
+          createdAt: new Date("2026-12-21T12:02:00.000Z"),
+          repo: repo({
+            id: "55555555-5555-4555-8555-555555555551",
+            fullName: "org/pending",
+            reviewState: "pending",
+          }),
+        },
+        {
+          position: 2,
+          createdAt: new Date("2026-12-21T12:02:00.000Z"),
+          repo: repo({
+            id: "55555555-5555-4555-8555-555555555552",
+            fullName: "org/approved",
+            reviewState: "approved",
+            status: "listed",
+          }),
+        },
+        {
+          position: 3,
+          createdAt: new Date("2026-12-21T12:02:00.000Z"),
+          repo: repo({
+            id: "55555555-5555-4555-8555-555555555553",
+            fullName: "org/dismissed",
+            reviewState: "dismissed",
+          }),
+        },
+      ],
+    });
+
+    const html = renderToString(await AdminPage({ searchParams: Promise.resolve({}) })).replace(
+      /<!-- -->/g,
+      "",
+    );
+
+    expect(html).toContain(
+      "Showing all 3 candidates from the latest search — 1 pending · 1 approved · 1 dismissed.",
+    );
+    expect(html).toContain("org/pending");
+    expect(html).toContain("org/approved");
+    expect(html).toContain("org/dismissed");
+  });
+
+  it("only excludes the latest discovery batch from the pending tab", async () => {
+    mocks.getAdminActor.mockResolvedValue(ACTOR);
+    const approvedRepo = repo({
+      id: "66666666-6666-4666-8666-666666666666",
+      fullName: "org/approved-row",
+      reviewState: "approved",
+      status: "listed",
+    });
+    mocks.listReviewQueue.mockResolvedValue({ items: [approvedRepo], nextCursor: null });
+    mocks.listRepoReviewAudit.mockResolvedValue({ items: [], nextCursor: null });
+    mocks.getLatestDiscoveryRequest.mockResolvedValue({
+      request: {
+        id: "44444444-4444-4444-8444-444444444444",
+        requestedBy: ACTOR.actor.id,
+        status: "completed",
+        requestedAt: new Date("2026-12-21T12:00:00.000Z"),
+        startedAt: new Date("2026-12-21T12:01:00.000Z"),
+        finishedAt: new Date("2026-12-21T12:02:00.000Z"),
+        resultLimit: 50,
+        stats: { stored: 1 },
+        errorMessage: null,
+        createdAt: new Date("2026-12-21T12:00:00.000Z"),
+        updatedAt: new Date("2026-12-21T12:02:00.000Z"),
+      },
+      items: [
+        {
+          position: 1,
+          createdAt: new Date("2026-12-21T12:02:00.000Z"),
+          repo: repo({ fullName: "org/discovered", reviewState: "approved", status: "listed" }),
+        },
+      ],
+    });
+
+    const html = renderToString(
+      await AdminPage({ searchParams: Promise.resolve({ state: "approved" }) }),
+    ).replace(/<!-- -->/g, "");
+
+    expect(mocks.listReviewQueue).toHaveBeenCalledWith(expect.anything(), {
+      reviewState: "approved",
+      limit: 50,
+    });
+    expect(html).toContain("org/approved-row");
+    expect(html).toContain("org/discovered");
   });
 
   it("explains an empty completed discovery search", async () => {

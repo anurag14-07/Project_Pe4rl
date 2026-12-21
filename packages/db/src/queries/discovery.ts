@@ -26,6 +26,8 @@ const validDateSchema = z
 export const DISCOVERY_RESULT_LIMIT_DEFAULT = 50;
 export const DISCOVERY_RESULT_LIMIT_MAX = 50;
 export const DISCOVERY_REQUEST_STALE_ERROR = "Discovery request timed out before completion.";
+/** Postgres NOTIFY channel fired when a queued discovery request is inserted. */
+export const DISCOVERY_QUEUED_CHANNEL = "repo_discovery_request_queued";
 
 const MAX_ERROR_MESSAGE_LENGTH = 1000;
 

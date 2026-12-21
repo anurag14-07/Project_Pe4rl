@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { Client } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { DatabaseHandle } from "./client";
 import {
@@ -6,6 +7,7 @@ import {
   claimDiscoveryRequest,
   completeDiscoveryRequest,
   createOrGetDiscoveryRequest,
+  DISCOVERY_QUEUED_CHANNEL,
   DISCOVERY_REQUEST_STALE_ERROR,
   type DiscoveryCandidateInput,
   expireStaleDiscoveryRequests,
@@ -15,7 +17,11 @@ import {
   requeueDiscoveryRequest,
 } from "./queries";
 import { repoDiscoveryRequestItems, repoDiscoveryRequests, repos } from "./schema";
-import { openTestDatabase, resetTestData } from "./test-support/database";
+import {
+  openTestDatabase,
+  resetTestData,
+  resolveSafeTestDatabaseUrl,
+} from "./test-support/database";
 import { createRepo, createUser } from "./test-support/fixtures";
 
 let handle: DatabaseHandle;
@@ -665,4 +671,76 @@ describe("fail, requeue, and expire", () => {
 // Local helper to keep drizzle imports minimal in this file.
 function eqGithubId(value: number) {
   return eq(repos.githubId, BigInt(value));
+}
+
+describe("repo discovery notification trigger", () => {
+  it("notifies on a queued insert and stays quiet on a requeue", async () => {
+    const admin = await createAdmin();
+    const listener = new Client({ connectionString: resolveSafeTestDatabaseUrl() });
+    await listener.connect();
+    const payloads: string[] = [];
+    listener.on("notification", (message) => {
+      if (message.channel === DISCOVERY_QUEUED_CHANNEL && message.payload !== undefined) {
+        payloads.push(message.payload);
+      }
+    });
+    try {
+      await listener.query(`LISTEN ${DISCOVERY_QUEUED_CHANNEL}`);
+      const created = await createOrGetDiscoveryRequest(handle.db, {
+        actorId: admin.id,
+        now: NOW,
+      });
+      if (created.kind !== "created") throw new Error("Expected created request");
+
+      await waitForNotifications(() => payloads.length === 1);
+      expect(payloads).toEqual([created.request.id]);
+
+      await claimDiscoveryRequest(handle.db, { now: NOW });
+      const requeued = await requeueDiscoveryRequest(handle.db, {
+        requestId: created.request.id,
+        now: LATER,
+      });
+      expect(requeued.kind).toBe("requeued");
+      await sleep(200);
+      expect(payloads).toEqual([created.request.id]);
+    } finally {
+      await listener.end();
+    }
+  });
+
+  it("keeps the trigger function executable by runtime roles only", async () => {
+    const privileges = await handle.pool.query<{
+      web_exec: boolean;
+      worker_exec: boolean;
+      public_exec: boolean;
+    }>(
+      `SELECT
+         has_function_privilege('osquest_web', 'public.notify_repo_discovery_request_queued()', 'EXECUTE') AS web_exec,
+         has_function_privilege('osquest_worker', 'public.notify_repo_discovery_request_queued()', 'EXECUTE') AS worker_exec,
+         EXISTS (
+           SELECT 1
+           FROM pg_proc p
+           CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
+           WHERE p.proname = 'notify_repo_discovery_request_queued'
+             AND p.pronamespace = 'public'::regnamespace
+             AND acl.grantee = 0
+             AND acl.privilege_type = 'EXECUTE'
+         ) AS public_exec`,
+    );
+    expect(privileges.rows).toEqual([{ web_exec: true, worker_exec: true, public_exec: false }]);
+  });
+});
+
+async function waitForNotifications(predicate: () => boolean, timeoutMs = 5_000): Promise<void> {
+  const started = Date.now();
+  while (!predicate()) {
+    if (Date.now() - started > timeoutMs) {
+      throw new Error("Timed out waiting for discovery notification");
+    }
+    await sleep(20);
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

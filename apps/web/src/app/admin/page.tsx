@@ -101,6 +101,21 @@ function metaString(meta: Record<string, unknown>, key: string): string | null {
   return typeof value === "string" ? truncate(value) : null;
 }
 
+interface ReviewStateCounts {
+  readonly pending: number;
+  readonly approved: number;
+  readonly dismissed: number;
+}
+
+/** Counts the latest discovery batch by current review state for the admin summary. */
+function countReviewStates(
+  items: readonly { readonly repo: { readonly reviewState: ReviewState } }[],
+): ReviewStateCounts {
+  const counts = { pending: 0, approved: 0, dismissed: 0 };
+  for (const item of items) counts[item.repo.reviewState] += 1;
+  return counts;
+}
+
 interface QueueLoadResult {
   readonly page: Page<RepoReviewRecord>;
   readonly invalidCursor: boolean;
@@ -109,13 +124,18 @@ interface QueueLoadResult {
 async function loadQueue(
   reviewState: ReviewState,
   cursor: string | undefined,
+  excludeDiscoveryRequestId: string | undefined,
 ): Promise<QueueLoadResult> {
   const db = getDb();
+  const filters = {
+    reviewState,
+    limit: QUEUE_LIMIT,
+    ...(excludeDiscoveryRequestId !== undefined ? { excludeDiscoveryRequestId } : {}),
+  };
   try {
     return {
       page: await listReviewQueue(db, {
-        reviewState,
-        limit: QUEUE_LIMIT,
+        ...filters,
         ...(cursor !== undefined ? { cursor } : {}),
       }),
       invalidCursor: false,
@@ -126,7 +146,7 @@ async function loadQueue(
       (error instanceof Error && error.name === "InvalidCursorError");
     if (!isInvalidCursor) throw error;
     return {
-      page: await listReviewQueue(db, { reviewState, limit: QUEUE_LIMIT }),
+      page: await listReviewQueue(db, filters),
       invalidCursor: true,
     };
   }
@@ -335,11 +355,20 @@ export default async function AdminPage({
 
   const params = parseAdminParams(await searchParams);
   const db = getDb();
-  const [queue, audit, discovery] = await Promise.all([
-    loadQueue(params.state, params.cursor),
+  const [audit, discovery] = await Promise.all([
     listRepoReviewAudit(db, { limit: AUDIT_LIMIT }),
     getLatestDiscoveryRequest(db),
   ]);
+  // The latest search batch renders once in the Find repos section; keep its
+  // rows out of the pending queue below so all candidates are not duplicated.
+  const pendingDiscoveryExcluded =
+    params.state === "pending" && discovery !== null && discovery.items.length > 0;
+  const queue = await loadQueue(
+    params.state,
+    params.cursor,
+    pendingDiscoveryExcluded ? discovery.request.id : undefined,
+  );
+  const discoveryCounts = discovery === null ? null : countReviewStates(discovery.items);
 
   return (
     <div className="shell">
@@ -378,14 +407,27 @@ export default async function AdminPage({
             }
           />
         </div>
-        {discovery !== null && discovery.items.length > 0 ? (
-          <ul className="admin-list admin-discovery-results" aria-label="Discovered repositories">
-            {discovery.items.map((item) => (
-              <li key={item.repo.id}>
-                <ReviewCard repo={item.repo} />
-              </li>
-            ))}
-          </ul>
+        {discovery !== null && discovery.items.length > 0 && discoveryCounts !== null ? (
+          <>
+            <p className="admin-discovery-count">
+              {`Showing all ${discovery.items.length} ${
+                discovery.items.length === 1 ? "candidate" : "candidates"
+              } from the latest search — ${discoveryCounts.pending} pending · ${
+                discoveryCounts.approved
+              } approved · ${discoveryCounts.dismissed} dismissed.`}
+            </p>
+            <p className="admin-hint">
+              Approve or dismiss candidates here. Decided candidates stay in this list with their
+              updated review state.
+            </p>
+            <ul className="admin-list admin-discovery-results" aria-label="Discovered repositories">
+              {discovery.items.map((item) => (
+                <li key={item.repo.id}>
+                  <ReviewCard repo={item.repo} />
+                </li>
+              ))}
+            </ul>
+          </>
         ) : discovery !== null && discovery.request.status === "completed" ? (
           <p className="admin-hint">
             No new repositories passed the quality gates and existing checks.
@@ -414,10 +456,14 @@ export default async function AdminPage({
 
       {queue.page.items.length === 0 ? (
         <div className="empty-state">
-          <h2>Nothing in this queue</h2>
+          <h2>
+            {pendingDiscoveryExcluded ? "No other pending repositories" : "Nothing in this queue"}
+          </h2>
           <p>
             {params.state === "pending"
-              ? "No repositories are waiting for review."
+              ? pendingDiscoveryExcluded
+                ? "The latest search candidates are listed in Find repos above. No other repositories are waiting for review."
+                : "No repositories are waiting for review."
               : params.state === "approved"
                 ? "No approved repositories yet."
                 : "No repositories have been dismissed."}

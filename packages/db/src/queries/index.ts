@@ -99,6 +99,7 @@ export {
   claimDiscoveryRequest,
   completeDiscoveryRequest,
   createOrGetDiscoveryRequest,
+  DISCOVERY_QUEUED_CHANNEL,
   DISCOVERY_REQUEST_STALE_ERROR,
   DISCOVERY_RESULT_LIMIT_DEFAULT,
   DISCOVERY_RESULT_LIMIT_MAX,

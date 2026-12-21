@@ -12,7 +12,12 @@ import {
   overrideRepo,
   QueryInputError,
 } from "./queries";
-import { auditLog, repoIngestionQueue } from "./schema";
+import {
+  auditLog,
+  repoDiscoveryRequestItems,
+  repoDiscoveryRequests,
+  repoIngestionQueue,
+} from "./schema";
 import { openTestDatabase, resetTestData } from "./test-support/database";
 import { createRepo, createUser } from "./test-support/fixtures";
 
@@ -105,6 +110,48 @@ describe("listReviewQueue and getRepoForReview", () => {
       InvalidCursorError,
     );
     await expect(listReviewQueue(handle.db, { limit: 0 })).rejects.toBeInstanceOf(QueryInputError);
+  });
+
+  it("excludes repos from the requested discovery batch only when asked", async () => {
+    const admin = await createAdmin();
+    const inBatch = await createPendingRepo({ fullName: "org/in-batch" });
+    const other = await createPendingRepo({ fullName: "org/other" });
+
+    const [request] = await handle.db
+      .insert(repoDiscoveryRequests)
+      .values({ requestedBy: admin.id, resultLimit: 50 })
+      .returning();
+    const requestId = request?.id;
+    if (requestId === undefined) throw new Error("discovery request fixture missing");
+    await handle.db.insert(repoDiscoveryRequestItems).values({
+      requestId,
+      repoId: inBatch.id,
+      position: 1,
+    });
+
+    const all = await listReviewQueue(handle.db, { reviewState: "pending", limit: 50 });
+    expect(all.items.map((item) => item.id).sort()).toEqual([inBatch.id, other.id].sort());
+
+    const excluded = await listReviewQueue(handle.db, {
+      reviewState: "pending",
+      limit: 50,
+      excludeDiscoveryRequestId: requestId,
+    });
+    expect(excluded.items.map((item) => item.id)).toEqual([other.id]);
+    expect(excluded.nextCursor).toBeNull();
+
+    // A different request id does not exclude anything from this batch.
+    const unrelated = await listReviewQueue(handle.db, {
+      reviewState: "pending",
+      limit: 50,
+      excludeDiscoveryRequestId: "00000000-0000-4000-8000-000000000000",
+    });
+    expect(unrelated.items.map((item) => item.id).sort()).toEqual([inBatch.id, other.id].sort());
+
+    // Invalid UUIDs are rejected at the query boundary.
+    await expect(
+      listReviewQueue(handle.db, { excludeDiscoveryRequestId: "not-a-uuid" }),
+    ).rejects.toBeInstanceOf(QueryInputError);
   });
 
   it("returns one review record and exposes deferred state after a deferral", async () => {
