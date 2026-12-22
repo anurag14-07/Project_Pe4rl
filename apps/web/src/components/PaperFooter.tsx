@@ -1,20 +1,23 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 export interface PaperFooterProps {
   readonly showAdminPanel?: boolean;
+  /** Optional streamed admin shortcut slot (e.g. a Suspense-wrapped viewer link). */
+  readonly adminLink?: ReactNode;
 }
 
 const WORKSPACE_LINKS = [
-  { href: "/repos", label: "Explore catalog" },
+  { href: "/projects", label: "Projects" },
   { href: "/issues", label: "Issue explorer" },
   { href: "/leaderboard", label: "Leaderboard" },
-  { href: "/points", label: "Points" },
+  { href: "/points", label: "EXP history" },
   { href: "/claims", label: "Your claims" },
 ] as const;
 
 const RESOURCE_LINKS = [
-  { href: "/how-points-work", label: "How points work" },
-  { href: "/submit", label: "Submit a repo" },
+  { href: "/how-points-work", label: "How EXP works" },
+  { href: "/my-repo", label: "My repo" },
   { href: "/about", label: "About MUGEN" },
   { href: "/privacy", label: "Privacy" },
   { href: "/terms", label: "Terms" },
@@ -31,7 +34,7 @@ const ACCOUNT_LINKS = [
  * Editorial footer for the public site. It only links to routes that exist and
  * never claims a system status it cannot observe from the web app.
  */
-export function PaperFooter({ showAdminPanel = false }: PaperFooterProps) {
+export function PaperFooter({ showAdminPanel = false, adminLink = null }: PaperFooterProps) {
   return (
     <footer className="paper-footer">
       <div className="paper-footer-inner">
@@ -78,7 +81,7 @@ export function PaperFooter({ showAdminPanel = false }: PaperFooterProps) {
               {link.label}
             </Link>
           ))}
-          {showAdminPanel ? <Link href="/admin">Admin panel</Link> : null}
+          {showAdminPanel ? <Link href="/admin">Admin panel</Link> : adminLink}
         </nav>
       </div>
 

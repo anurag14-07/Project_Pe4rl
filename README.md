@@ -114,7 +114,7 @@ differ by runtime:
   `LOG_LEVEL`. Optional AI ratings: set `AI_BASE_URL`, `AI_MODEL` and `AI_API_KEY` together
   to enable the worker AI rater; optional `AI_DAILY_CALL_BUDGET` (default 500 calls per UTC
   day). Leaving all three AI variables unset disables AI and keeps heuristic/label ratings.
-  MUGEN sends no email; all notifications are in-app.
+  MUGEN notifications are delivered in-app.
 
 Startup fails fast with the variable name (never its value) when a required variable is
 missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order, the
@@ -170,8 +170,8 @@ missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order,
   fact/gate snapshots and curated summary/manual difficulty fields. The worker's
   `check-submissions` job is the only GitHub fact fetch and runs automated checks
   before human review. Approvals are POST-only same-origin JSON mutations,
-  audit-logged and idempotent. Migration `0013` removes the former email outbox;
-  MUGEN has no email delivery and communicates through in-app notifications only.
+  audit-logged and idempotent. Submitter updates are delivered to the in-app
+  notification inbox.
 - Part 09 (gamification) is wired: `/leaderboard` has all-time, UTC-monthly and
   per-language tabs with SQL-ranked materialized views, deterministic tie-breaks, keyset
   pagination, tier badges and an auth-gated `GET /api/leaderboard/me` "Jump to me" panel.

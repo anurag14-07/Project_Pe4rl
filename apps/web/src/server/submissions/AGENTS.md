@@ -1,32 +1,12 @@
-# Submissions and curator review rules (Part 08)
+# Submissions and curator review rules (My repo + Recommendations)
 
-- Submission requires login. The email is a notification, never the source of truth. Every submission and decision is a database row plus an audit_log entry.
+- Submission requires login. Every submission and decision is a database row plus an audit_log entry; updates are in-app notifications only.
 - Admin routes live under /admin and are protected server-side by a role check (users.role = admin or reviewer, bootstrapped from ADMIN_GITHUB_IDS).
-- Approve and reject actions are POST-only with CSRF protection (same-origin JSON POST routes under `/api/admin/submissions`). Never put approve or reject links in emails.
-- Approving a submission creates or updates the repo row (status listed), enqueues sync-repo, and notifies the submitter. Rejecting requires a reason (one line minimum).
-- Auto-reject runs before a human sees it, with a specific, helpful reason ("no license file", "no push in 12 months").
-- Never fetch GitHub from an admin page render. Run checks in the submit handler (once) or worker jobs.
-
-## Implementation notes
-
-- Web request handlers never call GitHub (`@osquest/github` is forbidden in `apps/web`).
-  `POST /api/submissions` validates the strict `https://github.com/{owner}/{name}` URL
-  and pitch with zod, checks duplicates and limits in Postgres, and inserts a
-  `pending` submission with `check_state = 'queued'`. It returns immediately.
-- The worker's `check-submissions` job claims queued checks, fetches repository
-  facts and README once with the worker's GitHub tokens, stores the snapshot and
-  gate results, auto-rejects failing submissions with a specific reason (queuing
-  the submitter email), or marks passing submissions `checked` (queuing the
-  curator review). Approval is refused by the database helper until `checked`.
-- Approvals and rejections are idempotent (`kind: "already"`) and each real
-  transition writes `audit_log` rows in one transaction with the decision.
-- Reviewer authorization is resolved fresh from Postgres on every request:
-  unauthenticated → sign-in gate; banned or neither an allow-listed admin nor a
-  stored reviewer → forbidden. The queue, detail and action APIs use this check.
-  `/admin` repository review and `/admin/system` (ban/unban/role changes) remain
-  strict allow-listed admins only.
-- Approvals and rejections are idempotent (`kind: "already"`) and each real
-  transition writes an `audit_log` row in the same transaction.
-- Manual difficulty hints chosen at approval are stored in
-  `repos.discovery_evidence` and applied by the worker's `sync-issues` job to the
-  lowest-numbered issues as `rating_source = 'manual'`.
+- Web request handlers never call GitHub. `POST /api/submissions` validates the strict `https://github.com/{owner}/{name}` URL, project name, description and wanted support with zod, checks ownership case-insensitively (`owner` must equal the signed-in login), checks duplicates and limits in Postgres, and inserts a `pending` submission with `check_state = 'queued'`. It returns immediately and never calls GitHub.
+- The worker's `check-submissions` job wakes immediately from a Postgres NOTIFY on submission insert (cron is the fallback), claims queued checks, re-checks ownership, fetches repository facts and README once with the worker's GitHub tokens, stores the snapshot and advisory gate results, and auto-rejects only hard-check failures: ownership mismatch (`You do not own this repository.`) or a private/missing repository (`Private repositories can't be submitted.`). Quality gates are advisory warnings for the reviewing curator; they no longer auto-reject. Passing submissions become `check_state = 'checked'`.
+- Approval is refused by the database helper until `check_state = 'checked'`. Approving a submission creates or updates the repo row (status listed), enqueues sync-repo, and notifies the submitter in-app. Rejecting requires a decision message.
+- Both decisions require a decision message (5–2000 chars) stored on `submissions.decision_message` and sent as an idempotent in-app `admin_message` notification (`submission_decision:<id>:approved|rejected`, link `/my-repo`).
+- Approvals and rejections are idempotent (`kind: "already"`) and each real transition writes an `audit_log` row in the same transaction.
+- Reviewer authorization is resolved fresh from Postgres on every request: unauthenticated → sign-in gate; banned or neither an allow-listed admin nor a stored reviewer → forbidden. The queue, detail and action APIs use this check. `/admin` repository review, `/admin/messages` and `/admin/system` (ban/unban/role changes) remain strict allow-listed admins only.
+- Manual difficulty hints chosen at approval are stored in `repos.discovery_evidence` and applied by the worker's `sync-issues` job to the lowest-numbered issues as `rating_source = 'manual'`.
+- Admin messages (`/admin/messages`) broadcast to every active member or direct-message one GitHub username. `sendAdminMessage` fans out idempotent `admin_message` notifications (dedupe key `admin_message:<messageId>:<userId>`) to active users only and writes an `admin_message.sent` audit entry.

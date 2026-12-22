@@ -43,8 +43,8 @@ function compact(value: string): string {
 
 /**
  * True when a structured log key is likely to carry credentials, session
- * material, IP addresses or email addresses. Preference flags such as
- * `emailNotifications` are intentionally not treated as PII keys.
+ * material, IP addresses or email addresses. Non-sensitive preference flags
+ * such as `profilePublic` are intentionally not treated as PII keys.
  */
 export function isSensitiveLogKey(key: string): boolean {
   const normalized = key.toLowerCase();

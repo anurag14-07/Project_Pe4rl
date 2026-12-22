@@ -79,7 +79,7 @@ export default async function RepoPage({ params, searchParams }: RepoPageProps) 
         {JSON.stringify(jsonLd).replace(/</g, "\\u003c")}
       </script>
       <p className="eyebrow">
-        <Link href="/repos">← All repositories</Link>
+        <Link href="/projects">← All projects</Link>
       </p>
       <h1>{repo.fullName}</h1>
       <p className="lede">{repo.summary ?? repo.description ?? "No curated summary yet."}</p>
@@ -89,8 +89,8 @@ export default async function RepoPage({ params, searchParams }: RepoPageProps) 
 
       {!repo.pointsEligible ? (
         <p className="notice notice-points" role="note">
-          <strong>No points for this repo.</strong> This repository is{" "}
-          {ineligibleReasons.join(" and ")}, so merged work here does not earn points yet.
+          <strong>No EXP for this repo.</strong> This repository is{" "}
+          {ineligibleReasons.join(" and ")}, so merged work here does not earn EXP yet.
         </p>
       ) : null}
 

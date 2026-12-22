@@ -138,6 +138,8 @@ describe("ProfileSettingsPage", () => {
     expect(html).toContain("Equipped frame: Kindled Frame");
     expect(html).toContain("Equipped badges: First Merge");
     expect(html).toContain('href="/u/octocat"');
+    expect(html).toContain("ranked by EXP");
+    expect(html).toContain('href="/points">EXP history</a>');
   });
 
   it("defaults empty equipment and no owned decorations", async () => {

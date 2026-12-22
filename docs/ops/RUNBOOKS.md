@@ -1,7 +1,7 @@
 # Runbooks
 
 Every alert name below must exist in the monitoring provider (Vercel, Neon,
-Fly/Railway, Resend, GitHub Actions, or the uptime monitor). If an alert fires
+Fly/Railway, GitHub Actions, or the uptime monitor). If an alert fires
 without a matching entry here, add the entry in the same change that creates
 the alert. Thresholds are starting points; tune after two weeks of real data.
 
@@ -20,7 +20,6 @@ the alert. Thresholds are starting points; tune after two weeks of real data.
 | `DbConnectionsHigh` | Connections > 80% of `max_connections` for 5 min | [DbConnectionsHigh](#dbconnectionshigh) |
 | `DbCpuHigh` | Compute CPU > 80% for 10 min (Neon) | [DbCpuHigh](#dbcpuhigh) |
 | `DbStorageHigh` | Storage > 80% of plan for 15 min | [DbStorageHigh](#dbstoragehigh) |
-| `EmailDeliveryFailures` | > 10 failed/stuck `email_deliveries` rows in 30 min, or Resend bounce rate > 5% | [EmailDeliveryFailures](#emaildeliveryfailures) |
 | `BackupMissing` | No successful backup/PITR checkpoint in 26 h (Neon/provider) | [BackupMissing](#backupmissing) |
 | `CostThreshold` | 50%, 80% or 100% of monthly budget on any provider | [CostThreshold](#costthreshold) |
 | `SecretLeakSuspected` | gitleaks/secret scanning hit, or a secret appears in logs/screenshot/chat | [SecretLeakSuspected](#secretleaksuspected) |
@@ -103,8 +102,7 @@ Record the exact SQL in the incident note. Prefer a forward migration.
 ## WorkerSilent {#workersilent}
 
 - **Symptom:** `/healthz` may be up, but no successful scheduled `job_runs` for
-  30 min (e.g. `schedule-sync`, `verify-claims`, `check-submissions`,
-  `send-emails`).
+  30 min (e.g. `schedule-sync`, `verify-claims`, `check-submissions`).
 - **Likely cause:** pg-boss schedules not registered, worker started with
   `WORKER_ONLY_JOBS` excluding the job, queue paused, DB clock/timezone issue,
   every job failing, worker loop stuck.
@@ -134,7 +132,7 @@ Record the exact SQL in the incident note. Prefer a forward migration.
 
 - **Symptom:** failed `job_runs` spike or dead-letter queue non-empty.
 - **Likely cause:** GitHub schema change/outage, invalid payload, DB constraint
-  regression, expired token, AI/Resend outage.
+  regression, expired token, AI outage.
 - **First action:** read `job_runs.stats.errors` (job name + payload id only;
   never secrets), identify the category (`http_401`, `network`, `invalid_json`,
   `budget`, etc.). Re-run a single job with `pnpm worker:run-job <job>` or
@@ -150,8 +148,8 @@ Record the exact SQL in the incident note. Prefer a forward migration.
   ETag cache misses, a retry storm, token revoked/under-scoped.
 - **First action:** check the worker log for remaining/reset; confirm
   `schedule-sync` is honoring the 20% quota guard; reduce hot sync or pause
-  non-critical jobs (`WORKER_ONLY_JOBS=verify-claims,check-submissions,
-  send-emails`); verify token pool size and that tokens are valid (never print
+  non-critical jobs (`WORKER_ONLY_JOBS=verify-claims,check-submissions`);
+  verify token pool size and that tokens are valid (never print
   them). Wait for reset; do not add tokens without checking scopes/ownership.
 - **Escalate:** owner; if the pool is exhausted for > 1 h, expect delayed
   awards and post a status note.
@@ -184,27 +182,13 @@ Record the exact SQL in the incident note. Prefer a forward migration.
 ## DbStorageHigh {#dbstoragehigh}
 
 - **Symptom:** storage > 80% of plan.
-- **Likely cause:** job/email/audit growth, `http_cache`/`job_runs` retention,
+- **Likely cause:** job/audit growth, `http_cache`/`job_runs` retention,
   bloat from updates, backups.
 - **First action:** check table sizes (`pg_total_relation_size`); prune expired
-  `http_cache`, old `job_runs`/`email_deliveries` per documented retention
+  `http_cache`, old `job_runs`/`user_notifications` per documented retention
   (never delete ledger/claims/audit); run `VACUUM (ANALYZE)` on bloated tables;
   increase plan or retention policy. Take a backup before bulk deletes.
 - **Escalate:** owner; if near 100%, pause non-essential jobs and add storage.
-
-## EmailDeliveryFailures {#emaildeliveryfailures}
-
-- **Symptom:** failed/stuck `email_deliveries` rows or Resend bounce/complaint
-  alert.
-- **Likely cause:** invalid Resend key, unverified sender/domain, recipient
-  bounce, rate limit, provider outage, template too large.
-- **First action:** check the worker `send-emails` logs and
-  `email_deliveries.last_error` (no secrets); verify `EMAIL_FROM` uses a
-  verified domain and `RESEND_API_KEY` is valid; inspect Resend dashboard for
-  bounces/complaints; fix the address or suppress it; let retries continue.
-  Email is notification-only — never block submissions/awards on it.
-- **Escalate:** owner + Resend support; update privacy/terms if the provider
-  changes.
 
 ## BackupMissing {#backupmissing}
 
@@ -220,7 +204,7 @@ Record the exact SQL in the incident note. Prefer a forward migration.
 ## CostThreshold {#costthreshold}
 
 - **Symptom:** 50/80/100% of monthly budget on Vercel, Neon, Fly/Railway,
-  Resend or AI provider.
+  or AI provider.
 - **Likely cause:** traffic spike/bot, runaway worker/AI calls, storage growth,
   forgotten preview deployments.
 - **First action:** identify the provider and top cost driver; add edge rate
@@ -236,7 +220,7 @@ Record the exact SQL in the incident note. Prefer a forward migration.
 - **Likely cause:** committed `.env`, logged token, pasted credential, compromised
   laptop/CI.
 - **First action:** **rotate the secret immediately** in the provider (GitHub
-  token, Resend key, AI key, `AUTH_SECRET`, `REVALIDATE_SECRET`, DB password,
+  token, AI key, `AUTH_SECRET`, `REVALIDATE_SECRET`, DB password,
   `SENTRY_DSN`), update hosting secret stores, redeploy, revoke old sessions if
   `AUTH_SECRET` rotated. Remove the secret from git history only after rotation
   (force-push is a last resort; coordinate). Check provider audit logs for
@@ -312,7 +296,7 @@ and worker against it, then destroy the restored branch.
 The user can self-serve at `/settings/account` (export/delete). For a support
 request, verify ownership through the signed-in GitHub account; never delete
 rows manually. Deletion tombstones `users`, keeps ledger/claims/submissions and
-removes sessions/OAuth links/notifications/queued email. Export is JSON via
+removes sessions/OAuth links/notifications. Export is JSON via
 `GET /api/account/export`.
 
 ### Dependency and secret hygiene

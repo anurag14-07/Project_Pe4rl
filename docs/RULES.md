@@ -11,7 +11,7 @@ was made. All tunable numbers and policy data live in
 ## 1. Issue ratings (`classifyIssue`, `finalRating`, AI rater, `rate-ai`)
 
 Every issue has a numeric **rating** from **500 to 2500 in steps of 10**. There is
-no difficulty tier: the rating itself is the primary value, points are
+no difficulty tier: the rating itself is the primary value, EXP is
 `rating / 10`, and the web app filters issues by rating bands. The legacy
 `issue_difficulty` enum remains only for historical `claims.difficulty_at_claim`;
 new claims leave `difficulty_at_claim` `NULL`.
@@ -163,7 +163,7 @@ these options: Any, `500-700`, `701-1000`, `1001-1300`, `1301-1600`,
 `1601-2000`, `2001-2500`. The URL param is `rating` with one of those band keys,
 mapped server-side to inclusive `minRating`/`maxRating` bounds. Native GET forms
 work without JavaScript. Both pages support `sort=rating` (highest rating
-first, keyset cursor `{r,i}`); rating chips show the number, points and the
+first, keyset cursor `{r,i}`); rating chips show the number, EXP and the
 rating reason(s).
 
 **Re-rating and frozen claims.** `pnpm worker:rerate` (job `rerate-issues`)
@@ -199,18 +199,18 @@ comments, age 500 days, a 20-character body and 6 mentioned files:
   would map to rating 2000; the reasons explain that the hard label took
   precedence over the easy label.
 
-## 2. Points and merged PR awards (`pointsForRating`, `awardForMergedPr`)
+## 2. EXP and merged PR awards (`pointsForRating`, `awardForMergedPr`)
 
-Issues earn **one point per ten rating units**:
+Issues earn **one EXP per ten rating units**:
 `pointsForRating(rating) = rating / 10` (for example 600 → 60, 1200 → 120,
 2000 → 200). A claim freezes `rating_at_claim` and `points_at_claim` at claim
 time. New claims leave the legacy `difficulty_at_claim` column `NULL`; legacy
 claims created under the old three-tier system keep their historical frozen
-difficulty tier and points (`10 / 30 / 80`) while their `rating_at_claim` was
+difficulty tier and EXP (`10 / 30 / 80`) while their `rating_at_claim` was
 backfilled to `600 / 1200 / 2000`.
 
 `awardForMergedPr` starts from that frozen `pointsAtClaim` and never returns
-negative points.
+negative EXP.
 
 Blocks are checked in this fixed order, and the first match returns
 `{ points: 0, reasons, blocked: { code, message } }`. The `code` is
@@ -230,19 +230,19 @@ If no block applies, the award is calculated in this order:
 1. Start at the frozen `pointsAtClaim`.
 2. **Trivial diff cap:** if `prAdditions + prDeletions < 5`, cap the award at
    `min(points, 40)` (`LOW_DIFF_MAX_POINTS`). Exactly 5 changed lines keeps
-   full points.
+   the full award.
 3. **Tests reward:** if `touchesTests` is true, multiply using exact integer
    math: `floor(points * 6 / 5)` (the named numerator/denominator are 6 and 5,
    equivalent to 1.2x, rounded down). This is applied after the trivial-diff
-   cap, so a 40-point capped award with tests becomes 48.
+   cap, so a 40 capped award with tests becomes 48.
 4. **Monthly cap:** the default per-user-per-repository monthly cap is 1200
-   points when `monthlyRepoCap` is omitted or null. Negative monthly usage is
+   EXP when `monthlyRepoCap` is omitted or null. Negative monthly usage is
    treated as 0. If remaining cap is 0, the award is blocked. If the computed
    award exceeds the remaining cap, the award is reduced to the remaining cap
    (a partial award) with a reason. An award exactly equal to the remaining cap
    is allowed.
 
-**Worked example.** A medium claim frozen at rating 1200 / 120 points, a PR
+**Worked example.** A medium claim frozen at rating 1200 / 120 EXP, a PR
 with 12 additions and 3 deletions (15 changed lines), tests touched, monthly
 cap 1200, 0 used:
 
@@ -250,16 +250,16 @@ cap 1200, 0 used:
   repo is 400 days old with 500 stars).
 - 15 changed lines is not under 5, so no low-diff cap.
 - Tests touched: `floor(120 * 6 / 5) = 144`.
-- Remaining cap is 1200, so the full **144 points** are awarded.
+- Remaining cap is 1200, so the full **144 EXP** are awarded.
 
-If the same user already had 25 points in that repo this month with cap 30, the
-award would be clamped to the remaining **5 points**.
+If the same user already had 25 EXP in that repo this month with cap 30, the
+award would be clamped to the remaining **5 EXP**.
 
 ## 3. Reversals (`reverseAward`)
 
 When an award's PR is reverted, its PR/issue is force-closed, or its closing issue
 is reopened, the ledger is never updated or deleted. `reverseAward` builds a **new**
-ledger row with `reason: "revert"` and negative points:
+ledger row with `reason: "revert"` and negative EXP:
 
 - `points = -abs(originalPoints)`, except zero stays `0` (never `-0`).
 - Allowed original reasons are `merged_pr`, `bonus` and `adjustment`; a reversal
@@ -268,19 +268,19 @@ ledger row with `reason: "revert"` and negative points:
 - `prNodeId`, `prUrl` and the original award details are copied; missing
   `claimId`/`originalEventId` become `null`.
 - `meta` records `kind: "reversal"`, the cause, original reason, original
-  points, original event id and a human-readable note.
+  EXP amount, original event id and a human-readable note.
 
 In the worker, `detect-reversals` re-checks merged claims for 60 days
 (`REVERSAL_RECHECK_DAYS = 60`) and chooses the cause in this order: closing issue
 `open` → `reopened`; else PR missing/not merged/not closed → `force_closed`; else a
 merged revert PR referencing the award → `reverted`. It reverses the original
-award's actual ledger points (not the frozen claim value), writes at most one
+award's actual ledger EXP (not the frozen claim value), writes at most one
 negative row per `(user, pr_node_id, revert)` and leaves the claim status `merged`.
 
-**Worked example.** Reversing a merged-PR award of 120 points for
+**Worked example.** Reversing a merged-PR award of 120 EXP for
 `PR_kwDOExample` with cause `reverted` returns `points: -120`,
-`reason: "revert"`, and reasons showing the original 120-point award became a
--120-point ledger entry.
+`reason: "revert"`, and reasons showing the original 120 EXP award became a
+-120 EXP ledger entry.
 
 ## 4. Trending score (`trendingScore`)
 
@@ -318,7 +318,7 @@ issues, age 30 days:
 Milestones are an ordered ladder in `MILESTONES`
 (`packages/core/src/constants.ts`), lowest threshold first:
 
-| Points | Name |
+| EXP | Name |
 | --- | --- |
 | 50 | Awakened |
 | 200 | Kindled |
@@ -345,7 +345,7 @@ is Blazing (500). `milestoneFor(20_000)` is Legend and `nextMilestone(20_000)`
 is `null`.
 
 `TIERS` (`packages/core/src/tiers.ts`) turns the same ladder into UI tiers:
-a base `Novice` entry at 0 points (`tier-novice`) plus one `tier-<slug>` entry
+a base `Novice` entry at 0 EXP (`tier-novice`) plus one `tier-<slug>` entry
 per milestone. `tierFor(points)` clamps negative totals to Novice, returns the
 current tier plus `nextKey`, `nextName`, `nextMinPoints`, `pointsToNext`,
 `spanPoints` and a clamped `progressRatio` (the top tier reports progress `1`
@@ -381,7 +381,7 @@ order plus human-readable `reasons`.
   the name effects.
 
 Decorations are **permanent**: `evaluateDecorations` only returns keys to
-insert with `ON CONFLICT DO NOTHING`; a later point reversal lowers
+insert with `ON CONFLICT DO NOTHING`; a later EXP reversal lowers
 `totalPoints` but never removes an earned decoration. Rows are owned per
 `(user_id, decoration_id)` and equipment is chosen separately (one frame, at
 most `MAX_EQUIPPED_BADGES = 3` owned badges).
@@ -422,7 +422,7 @@ time through `claimRatingGate`. Claim persistence (`startClaim`, `abandonClaim` 
 user row first, requires the repo to be approved+listed, passes `issues.rating_state`
 into `claimRatingGate`, and allows several users to hold active claims on the same
 issue. Freezing `rating_at_claim`/`points_at_claim` at claim time means later label,
-rating, or difficulty edits never change points already claimable or awarded.
+rating, or difficulty edits never change EXP already claimable or awarded.
 
 ### Claim expiry, PR qualification and verification
 
@@ -452,7 +452,7 @@ rating, or difficulty edits never change points already claimable or awarded.
 
 ## 6. Anti-abuse detection (`detectReciprocalPairs`, `isBurstFarming`)
 
-These functions flag suspicious patterns; they do not mutate points or decide
+These functions flag suspicious patterns; they do not mutate EXP or decide
 penalties by themselves.
 
 **Reciprocal merges.** Each PR record has `{ author, mergedBy }`:
@@ -486,7 +486,7 @@ In the worker, `verify-claims` runs these checks after an award for that user
 over the 90-day lookback (`RECIPROCAL_LOOKBACK_DAYS`). A hit records
 `reciprocal_merges` or `burst_farming` on `users.abuse_flag_reason` (with
 `users.abuse_flagged_at`) and an `audit_log` `user.abuse_flagged` entry for
-admin review; it never auto-bans or removes points.
+admin review; it never auto-bans or removes EXP.
 
 ## 7. Weekly streaks (`computeStreak`)
 
@@ -547,37 +547,69 @@ has passed with no activity and `current` resets to 0.
   resolved; ineligible issues never leak through list, repo-detail, filter or
   claim paths.
 
-## 9. Repository submissions, auto-gates and manual difficulty hints
+## 9. Repository submissions, hard checks, advisory gates, admin messages and manual difficulty hints
 
-- **Submission intake.** `parseSubmissionRepoUrl` accepts only canonical
+- **Submission intake (`/my-repo`).** `parseSubmissionRepoUrl` accepts only canonical
   `https://github.com/{owner}/{name}` (optional trailing slash), rejects query/fragment,
   credentials, ports, `www.`, extra paths and `.git` suffixes, and lowercases owner/name
-  into the normalized URL. `submissionPitchSchema` trims and requires 50–1500 characters.
-  Login is required: `createSubmission` locks the submitting user row and allows at most
-  3 pending submissions and 10 submissions per rolling 24 hours, plus one pending row per
-  case-insensitive repo URL. Accepted submissions start `pending` with
-  `check_state='queued'`; the web route never calls GitHub or sends email.
-- **Worker fact snapshot and gates (`check-submissions`).** The worker fetches repository
-  facts and the README excerpt once, validates them with `submissionRepoFactsSchema`, and
-  stores the normalized snapshot. `evaluateSubmissionGates({ facts, nowMs })` returns one
-  result per gate with a specific message and combines failures into `rejectReason`:
-  - `license`: non-empty detected license on the default branch;
-  - `not_archived`: repository is not archived;
-  - `not_fork`: repository is not a fork;
-  - `recent_push`: last push is within `SUBMISSION_PUSH_WINDOW_DAYS` (365 days) of `nowMs`;
-  - `open_issues`: at least `MIN_SUBMISSION_OPEN_ISSUES` (3);
-  - `readme`: README present with a non-empty excerpt
+  into the normalized URL. The My repo form collects a project name
+  (`submissionProjectNameSchema`, 2–80 chars), GitHub link, description
+  (`submissionPitchSchema`, stored as `pitch`, 50–1500 chars) and "what do you want from
+  MUGEN?" (`submissionWantedSupportSchema`, 10–1000 chars). The HTTP boundary validates
+  the body with strict zod and never calls GitHub.
+- **Ownership is instant and GitHub-free.** `evaluateSubmissionOwnership({ owner,
+  submitterLogin })` compares the repository owner with the signed-in GitHub login
+  case-insensitively and returns the fixed message `You do not own this repository.` on a
+  mismatch. Organization-owned repositories always fail because a user login can never
+  equal an organization name. Login is required: `createSubmission` locks the submitting
+  user row, re-checks ownership, allows at most 3 pending submissions and 10 submissions
+  per rolling 24 hours, plus one pending row per case-insensitive repo URL. Accepted
+  submissions start `pending` with `check_state='queued'`. A Postgres `NOTIFY` trigger on
+  insert wakes the worker listener to enqueue `check-submissions` immediately, with cron
+  as a safety net. `GET /api/submissions/status` returns owner-scoped status
+  (`queued`/`checking`/`checked`/`failed`, decision message and rejection reason) from
+  Postgres only so the form can poll live.
+- **Worker hard checks and advisory quality gates (`check-submissions`).** The worker
+  re-checks ownership, then fetches repository facts and the README excerpt once, validates
+  them with `submissionRepoFactsSchema`, and stores the normalized snapshot.
+  - **Hard checks** auto-reject a submission: an ownership mismatch (`auto_rejected`, reason
+    `You do not own this repository.`), or a GitHub 404/403 on the repository (private and
+    missing repositories are indistinguishable, mapped to `Private repositories can't be
+    submitted.`).
+  - **Quality gates are advisory only.** `evaluateSubmissionGates({ facts, nowMs })`
+    returns one result per gate (`license`, `not_archived`, `not_fork`, `recent_push`,
+    `open_issues`, `readme`); `failedSubmissionGates(gates)` selects failing warnings for
+    the reviewing admin. Failures no longer auto-reject. Gates: non-empty detected license
+    on the default branch; repository not archived; repository not a fork; last push within
+    `SUBMISSION_PUSH_WINDOW_DAYS` (365 days) of `nowMs`; at least
+    `MIN_SUBMISSION_OPEN_ISSUES` (3) open issues; README present with a non-empty excerpt
     (`SUBMISSION_README_EXCERPT_MAX_LENGTH` 2000 chars).
-  Any failed gate auto-rejects before human review and stores the combined reason; all
-  passing stores `check_state='checked'` and queues curator notification.
-- **Curator decisions.** Approval is refused unless `check_state='checked'`, creates or
-  updates the repo as `review_state='approved'` + `status='listed'` (refusing
-  removed/dismissed rows), upserts high-priority `repo_ingestion_queue`, writes audit rows
-  and queues submitter email in one transaction. Rejection requires a non-empty reason
-  (max 1000 chars). Repeating approve/reject returns `already` without duplicate rows or
-  emails. `/admin/submissions` and the detail route accept a non-banned stored `reviewer`
-  or allow-listed stored `admin`; `/admin/system` and ban/unban/role changes remain
-  allow-listed-admin-only, never target self, and are audit-logged/idempotent.
+  - Passing checks store `check_state='checked'` and wait for a curator; a fetch failure
+    stores `check_state='failed'` with a safe error message and the submission can be
+    re-checked later.
+- **Curator decisions.** `/admin/submissions` ("Recommendations") lists submissions and
+  shows all submitted details plus advisory gate warnings. Decisions require a decision
+  message (`submissionDecisionMessageSchema`, 5–2000 chars) stored on
+  `submissions.decision_message`; it is sent as an idempotent in-app `admin_message`
+  notification (`submission_decision:<id>:approved|rejected`, link `/my-repo`).
+  Approval is refused unless `check_state='checked'`, creates or updates
+  the repo as `review_state='approved'` + `status='listed'` (refusing removed/dismissed
+  rows), upserts high-priority `repo_ingestion_queue`, and writes audit rows. Rejection
+  may be recorded for a pending or checked submission. Repeating approve/reject returns
+  `already` without duplicate rows or notifications. `/admin/submissions` and the detail
+  route accept a non-banned stored `reviewer` or allow-listed stored `admin`;
+  `/admin/system` and ban/unban/role changes remain allow-listed-admin-only, never target
+  self, and are audit-logged/idempotent.
+- **Admin messages (`/admin/messages`).** Admins can broadcast to every active member or
+  send a direct message to one active member by GitHub username
+  (`adminMessageBodySchema`, 5–2000 chars). `sendAdminMessage` fans out idempotent
+  in-app notifications (`admin_message` kind, dedupe key
+  `admin_message:<messageId>:<userId>`), stores the message row, and writes an
+  `admin_message.sent` audit entry. Banned/deleted users are excluded; an unknown target
+  returns `target_not_found`.
+- **Welcome notification.** On the first GitHub sign-in, Auth.js `events.signIn` inserts
+  one in-app `welcome` notification with dedupe key `welcome:<userId>`. It is idempotent
+  and no write happens for signed-out visitors.
 - **Manual difficulty hint.** `manualDifficultySchema` is `easy|medium|hard`;
   `ratingForManualDifficulty` maps via `MANUAL_DIFFICULTY_RATINGS` to 600/1000/2000 (the
   existing 500–2500 step-10 scale) and `manualDifficultyReasons` explains the override.
@@ -585,12 +617,6 @@ has passed with no activity and `current` resets to 0.
   in `repos.discovery_evidence`; `sync-issues` applies the manual rating to the lowest
   numbered first N issues even with AI enabled. `manual > AI > label > heuristic`
   precedence still applies; frozen claim values never change.
-- **Email is notification only (`email_deliveries`).** Curator-pending, approved,
-  rejected and auto-rejected events store pre-rendered HTML/text under a unique
-  `submission:<id>:<event>` key. Templates escape every dynamic value and never include
-  approve/reject links. The worker's `send-emails` posts to Resend with
-  `Idempotency-Key` equal to that key, retries up to 5 attempts with 60s-based
-  exponential backoff capped at 3600s, and leaves rows queued when unconfigured.
 
 ## Testing and change rules
 
@@ -599,7 +625,7 @@ has passed with no activity and `current` resets to 0.
   as 4/5 changed lines, exact caps, 0 stars and huge values) and a determinism
   test that calls it twice and compares results.
 - Property tests (`fast-check`) verify trending monotonicity in recent stars,
-  that awards never exceed frozen claim points times 1.2, and that award points
+  that awards never exceed frozen claim EXP times 1.2, and that award amounts
   are never negative.
 - Golden fixtures live in `packages/core/src/fixtures/`:
   `difficulty-golden.json` (30 realistic issues covering ratings 500–2500 across

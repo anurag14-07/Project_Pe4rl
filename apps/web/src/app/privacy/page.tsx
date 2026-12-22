@@ -5,7 +5,7 @@ import { canonicalUrl, pageTitle } from "@/lib/site";
 export const metadata: Metadata = {
   title: pageTitle("Privacy"),
   description:
-    "What MUGEN stores when you browse, sign in with GitHub, claim issues, earn points, submit repositories, export data, or delete your account.",
+    "What MUGEN stores when you browse, sign in with GitHub, claim issues, earn EXP, submit repositories, receive in-app notifications, export data, or delete your account.",
   alternates: { canonical: canonicalUrl("/privacy") },
 };
 
@@ -21,8 +21,18 @@ export default function PrivacyPage() {
       <h2>Browsing without an account</h2>
       <p>
         You can browse repositories, issues, public profiles, and leaderboards without signing in.
-        Browsing does not create an account, write to the application database, or set analytics or
-        advertising cookies. MUGEN sets no third-party trackers and loads no analytics scripts.
+        Browsing does not create an account and sets no analytics or advertising cookies. MUGEN
+        loads no third-party trackers or external analytics scripts.
+      </p>
+      <p>
+        We do collect first-party, privacy-friendly page-view counts so administrators can see which
+        pages are used. When JavaScript is enabled and your browser does not send Do Not Track, a
+        small beacon sends the page pathname to our own <code>/api/analytics/collect</code>{" "}
+        endpoint. We store the normalized path, the timestamp, and a keyed HMAC digest derived from
+        your IP address and user agent; the raw IP address and user agent are never stored in this
+        table, and the digest is used only to count unique and returning visitors. Admin and API
+        paths are not tracked. These analytics are stored in our own Postgres database and are not
+        shared with third parties.
       </p>
       <p>
         Like most web servers, the hosting platform&apos;s access logs record basic technical
@@ -51,22 +61,24 @@ export default function PrivacyPage() {
       <ul>
         <li>
           <strong>Claims:</strong> the issue you claim, when you claimed it, the issue rating,
-          difficulty tier, and points frozen at claim time, status and status reasons, and any
-          resolved pull request URL, number, and node ID.
+          difficulty tier, and EXP frozen at claim time, status and status reasons, and any resolved
+          pull request URL, number, and node ID.
         </li>
         <li>
-          <strong>Points ledger:</strong> append-only entries for awards and reversals, including
-          points, reason, timestamps, and repository or pull request metadata. Ledger entries are
+          <strong>EXP ledger:</strong> append-only entries for awards and reversals, including EXP
+          amounts, reason, timestamps, and repository or pull request metadata. Ledger entries are
           never edited or deleted; reversals are added as new negative entries.
         </li>
         <li>
-          <strong>Submissions:</strong> the repository URL, owner, name, pitch, declared
-          relationship to the repository, review status and reasons, and the stored repository facts
-          and checks the worker fetched to evaluate it.
+          <strong>Submissions:</strong> the repository URL, owner, name, project name, description,
+          what support you want from MUGEN, declared relationship to the repository, review status
+          and reasons, curator decision messages, and the stored repository facts and checks the
+          worker fetched to evaluate it.
         </li>
         <li>
-          <strong>Notifications:</strong> in-app notification titles, bodies, links, read times, and
-          stored payload metadata. MUGEN does not send email notifications.
+          <strong>Notifications and admin messages:</strong> in-app notification titles, bodies,
+          links, read times, stored payload metadata, and messages sent to you by site admins.
+          Notifications are delivered in-app only.
         </li>
         <li>
           <strong>Profile and decorations:</strong> profile visibility settings, owned decorations,
@@ -74,26 +86,25 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>Audit history:</strong> administrative and security-relevant actions keyed to your
-          numeric user ID, such as a deletion tombstone or abuse review.
+          numeric user ID, such as a deletion tombstone, admin message sends, or abuse review.
         </li>
       </ul>
 
       <h2>Why we use it</h2>
       <p>
-        We use this data to run your account, record and verify claims, keep the points ledger
+        We use this data to run your account, record and verify claims, keep the EXP ledger
         consistent, calculate leaderboards and decorations, show your public profile if you make it
         public, show in-app notifications, review repository submissions, prevent abuse, and satisfy
         security and audit needs. Public pages show your login, avatar, display name, profile
-        activity, points, decorations, and repositories only according to your privacy settings.
-        Your email address is never shown on public pages.
+        activity, EXP, decorations, and repositories only according to your privacy settings. Your
+        email address is never shown on public pages.
       </p>
 
       <h2>Sharing</h2>
       <p>
         We do not sell data. Data is processed by the infrastructure providers that host the site,
-        database, and worker, by GitHub for sign-in, and by the email provider only when email
-        notifications are enabled. When you open a GitHub issue from MUGEN, you leave MUGEN and
-        GitHub&apos;s own privacy policy applies.
+        database, and worker, and by GitHub for sign-in. When you open a GitHub issue from MUGEN,
+        you leave MUGEN and GitHub&apos;s own privacy policy applies.
       </p>
 
       <h2>Export and deletion</h2>
@@ -105,12 +116,12 @@ export default function PrivacyPage() {
       </p>
       <p>
         Deleting your account immediately removes sessions, linked OAuth accounts, notifications,
-        owned and equipped decorations, and queued emails, and clears your name, email, avatar, and
-        login. It also disables future sign-in. Claims, ledger entries, submissions, and audit rows
-        are kept under a pseudonymous tombstone (your numeric user ID and &quot;Deleted user&quot;)
-        because the points ledger and historical totals are append-only. Backups are retained for a
-        limited period (no more than 14 days) and used only for disaster recovery, after which
-        deleted personal data ages out of backups too.
+        and owned and equipped decorations, and clears your name, email, avatar, and login. It also
+        disables future sign-in. Claims, ledger entries, submissions, and audit rows are kept under
+        a pseudonymous tombstone (your numeric user ID and &quot;Deleted user&quot;) because the EXP
+        ledger and historical totals are append-only. Backups are retained for a limited period (no
+        more than 14 days) and used only for disaster recovery, after which deleted personal data
+        ages out of backups too.
       </p>
 
       <h2>Cookies</h2>
@@ -118,7 +129,8 @@ export default function PrivacyPage() {
         Signed-in browsers store only the essential Auth.js cookies needed for session and sign-in
         (session, CSRF, callback URL, and short-lived OAuth state). They are HttpOnly where
         applicable, Secure in production, and SameSite=Lax. We use no advertising or analytics
-        cookies.
+        cookies; first-party page-view analytics is cookie-free and does not create a persistent
+        visitor identifier in your browser.
       </p>
 
       <h2>Children and changes</h2>
@@ -133,7 +145,7 @@ export default function PrivacyPage() {
         Use of MUGEN is also covered by the <Link href="/terms">Terms of use</Link>.
       </p>
 
-      <p className="settings-help">Effective date: 20 December 2026.</p>
+      <p className="settings-help">Effective date: 21 December 2026.</p>
     </div>
   );
 }

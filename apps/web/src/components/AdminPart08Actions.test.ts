@@ -20,24 +20,30 @@ import { SubmissionForm } from "./SubmissionForm";
 const SUBMISSION_ID = "22222222-2222-4222-8222-222222222222";
 
 describe("SubmissionForm", () => {
-  it("renders accessible fields, counter, maintainer checkbox and validation hints", () => {
-    const html = renderToStaticMarkup(createElement(SubmissionForm));
-    expect(html).toContain('aria-label="Submit a repository"');
+  it("renders accessible fields, counters and validation hints", () => {
+    const html = renderToStaticMarkup(createElement(SubmissionForm, { submitterLogin: "octocat" }));
+    expect(html).toContain('aria-label="Submit your repository"');
+    expect(html).toContain('id="submission-project-name"');
+    expect(html).toContain('name="projectName"');
+    expect(html).toContain('maxLength="80"');
     expect(html).toContain('id="submission-repo-url"');
-    expect(html).toContain('placeholder="https://github.com/owner/repo"');
+    expect(html).toContain('placeholder="https://github.com/octocat/your-repo"');
+    expect(html).toContain('id="submission-description"');
     expect(html).toContain('maxLength="1500"');
     expect(html).toContain("0/1500 characters (minimum 50)");
-    expect(html).toContain('aria-describedby="submission-repo-url-hint"');
-    expect(html).toContain('aria-describedby="submission-pitch-hint"');
-    expect(html).toContain("I am a maintainer of this repository (optional)");
-    expect(html).toContain("Submit for review");
+    expect(html).toContain('id="submission-wanted-support"');
+    expect(html).toContain('name="wantedSupport"');
+    expect(html).toContain("What do you want from MUGEN?");
+    expect(html).toContain("0/1000 characters (minimum 10)");
+    expect(html).toContain("Submit project for review");
     expect(html).toContain('role="status"');
     expect(html).toContain('aria-live="polite"');
+    expect(html).not.toContain("maintainer of this repository");
   });
 });
 
 describe("AdminSubmissionReviewActions", () => {
-  it("disables approval until the check has completed", () => {
+  it("disables approval until the check has completed and requires a decision message", () => {
     const html = renderToStaticMarkup(
       createElement(AdminSubmissionReviewActions, {
         submissionId: SUBMISSION_ID,
@@ -49,18 +55,25 @@ describe("AdminSubmissionReviewActions", () => {
       }),
     );
     expect(html).toContain('aria-label="Curator decision for octocat/tool"');
-    expect(html).toContain('aria-label="Approve octocat/tool"');
+    expect(html).toContain('aria-label="Select octocat/tool"');
     expect(html).toContain('aria-label="Reject octocat/tool"');
-    expect(html).toContain("Approval unlocks after the automated repository check completes.");
+    expect(html).toContain("Decision message (required)");
+    expect(html).toContain('name="message"');
+    expect(html).toContain('minLength="5"');
+    expect(html).toContain('maxLength="2000"');
+    expect(html).toContain("in-app notification");
+    expect(html).toContain("The owner receives this message as an in-app notification");
+    expect(html).toContain("Selection unlocks after the automated repository check completes.");
+    expect(html).toContain("Select &amp; notify owner");
+    expect(html).toContain("Reject &amp; notify owner");
     expect(html).toContain("Curated summary (optional)");
     expect(html).toContain("Manual difficulty hint (optional)");
     expect(html).toContain('name="difficultyHintIssueCount"');
     expect(html).toContain("disabled");
-    expect(html).toContain('maxLength="1000"');
     expect(html).toContain('aria-live="polite"');
   });
 
-  it("enables approval and reflects stored summary and difficulty values", () => {
+  it("enables selection and reflects stored summary and difficulty values", () => {
     const html = renderToStaticMarkup(
       createElement(AdminSubmissionReviewActions, {
         submissionId: SUBMISSION_ID,
@@ -72,10 +85,11 @@ describe("AdminSubmissionReviewActions", () => {
       }),
     );
     expect(html).toContain("Curated copy");
-    expect(html).toContain("Approve and list");
+    expect(html).toContain("Select &amp; notify owner");
+    expect(html).toContain("Reject &amp; notify owner");
     expect(html).toContain('value="hard"');
     expect(html).toContain('value="5"');
-    expect(html).not.toContain("Approval unlocks");
+    expect(html).not.toContain("Selection unlocks");
     expect(html).not.toContain("disabled");
   });
 });
@@ -106,18 +120,29 @@ describe("AdminSystemActions", () => {
 });
 
 describe("AdminNav", () => {
-  it("links admin sections and hides System from reviewers", () => {
+  it("links admin sections and hides admin-only tools from reviewers", () => {
     const reviewer = renderToStaticMarkup(
       createElement(AdminNav, { current: "submissions", isAdmin: false }),
     );
-    expect(reviewer).toContain('href="/admin"');
     expect(reviewer).toContain('href="/admin/submissions"');
     expect(reviewer).toContain('aria-current="page"');
+    expect(reviewer).not.toContain('href="/admin"');
+    expect(reviewer).not.toContain('href="/admin/review"');
+    expect(reviewer).not.toContain('href="/admin/users"');
     expect(reviewer).not.toContain('href="/admin/system"');
+    expect(reviewer).not.toContain('href="/admin/activity"');
+    expect(reviewer).not.toContain('href="/admin/messages"');
 
     const admin = renderToStaticMarkup(
       createElement(AdminNav, { current: "system", isAdmin: true }),
     );
+    expect(admin).toContain('href="/admin"');
+    expect(admin).toContain('href="/admin/review"');
+    expect(admin).toContain('href="/admin/users"');
     expect(admin).toContain('href="/admin/system"');
+    expect(admin).toContain('href="/admin/activity"');
+    expect(admin).toContain('href="/admin/messages"');
+    expect(admin).toContain("Site activity");
+    expect(admin).toContain("Users &amp; sessions");
   });
 });

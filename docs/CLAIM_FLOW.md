@@ -296,8 +296,7 @@ idempotently, and in the same transaction:
 
 1. Deletes the user's `accounts` OAuth links, `sessions` rows (immediate
    sign-out everywhere, including the current browser), equipped badges/frames,
-   owned decorations, notifications and queued/sent `email_deliveries` for the
-   user's notification/submission email and award/decoration keys.
+   owned decorations and notifications (including admin messages received).
 2. **Anonymizes the `users` row in place as a tombstone** while keeping its
    UUID so ledger/claim/submission/audit references stay valid:
    - `login` becomes `deleted-<uuid>` (unique; cannot collide with a GitHub login),
@@ -308,7 +307,7 @@ idempotently, and in the same transaction:
      `claims_checked_at` become `NULL`,
    - `role` becomes `user`, `banned_at` and `deleted_at` become the deletion
      timestamp (blocks future sign-in, claims, submissions and admin access),
-   - `profile_public` and `email_notifications` become `false`; `created_at`
+   - `profile_public` becomes `false`; `created_at`
      and the UUID are kept.
 3. Keeps `point_events`, `claims`, `submissions` and `audit_log` rows unchanged
    (audit entries keep the actor/target UUID as a pseudonymous reference) and

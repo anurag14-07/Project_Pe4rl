@@ -1,158 +1,29 @@
 import {
-  getLatestDiscoveryRequest,
-  InvalidCursorError,
-  listRepoReviewAudit,
-  listReviewQueue,
-  type Page,
-  type RepoReviewAuditEntry,
-  type RepoReviewRecord,
-  type RepoReviewState,
+  getReviewQueueCounts,
+  getSiteActivity,
+  getSubmissionCounts,
+  type ReviewQueueCounts,
+  type SiteActivitySummary,
+  type SubmissionCounts,
 } from "@osquest/db";
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { z } from "zod";
-import { AdminFindRepos } from "@/components/AdminFindRepos";
+import { signInWithGitHub, signOutOfOsQuest } from "@/app/login/actions";
 import { AdminNav } from "@/components/AdminNav";
-import { AdminReviewActions } from "@/components/AdminReviewActions";
-import { Pagination } from "@/components/Pagination";
 import { getAdminActor } from "@/lib/admin-auth";
-import { toAdminDiscoveryRequestSummary } from "@/lib/admin-discovery";
 import { getDb } from "@/lib/db";
-import type { SearchParamsInput } from "@/lib/filters";
 import { formatNumber } from "@/lib/format";
 import { pageTitle } from "@/lib/site";
-import { signInWithGitHub, signOutOfOsQuest } from "./actions";
 
 export const metadata: Metadata = {
-  title: pageTitle("Admin review"),
+  title: pageTitle("Admin overview"),
   robots: { index: false, follow: false },
 };
 
 export const dynamic = "force-dynamic";
 
-const QUEUE_LIMIT = 50;
-const AUDIT_LIMIT = 50;
-const MAX_EVIDENCE_ENTRIES = 24;
-const MAX_TEXT_LENGTH = 300;
-
-const adminParamsSchema = z.object({
-  state: z.enum(["pending", "approved", "dismissed"]).catch("pending").default("pending"),
-  cursor: z.string().trim().min(1).max(4096).optional().catch(undefined),
-});
-
-type AdminParams = z.infer<typeof adminParamsSchema>;
-type ReviewState = RepoReviewState;
-
-const TABS: readonly {
-  readonly state: ReviewState;
-  readonly label: string;
-  readonly href: string;
-}[] = [
-  { state: "pending", label: "Pending", href: "/admin" },
-  { state: "approved", label: "Approved", href: "/admin?state=approved" },
-  { state: "dismissed", label: "Dismissed", href: "/admin?state=dismissed" },
-];
-
-function firstValue(input: SearchParamsInput, key: string): string | undefined {
-  const value = input[key];
-  return Array.isArray(value) ? value[0] : value;
-}
-
-function parseAdminParams(input: SearchParamsInput): AdminParams {
-  const record: Record<string, string> = {};
-  for (const key of Object.keys(input)) {
-    const value = firstValue(input, key);
-    if (value !== undefined) record[key] = value;
-  }
-  return adminParamsSchema.parse(record);
-}
-
-/** Server-side UTC formatting (deterministic; admin views are not localized). */
-function formatDateTime(value: Date | null): string {
-  if (value === null) return "—";
-  const formatted = new Intl.DateTimeFormat("en", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "UTC",
-  }).format(value);
-  return `${formatted} UTC`;
-}
-
-function truncate(text: string, max: number = MAX_TEXT_LENGTH): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
-
-/** Renders arbitrary discovery evidence values as bounded plain text. */
-function formatEvidenceValue(value: unknown): string {
-  if (typeof value === "string") return truncate(value);
-  if (typeof value === "number" || typeof value === "boolean" || value === null) {
-    return String(value);
-  }
-  try {
-    return truncate(JSON.stringify(value) ?? String(value));
-  } catch {
-    return "[unserializable]";
-  }
-}
-
-function metaString(meta: Record<string, unknown>, key: string): string | null {
-  const value = meta[key];
-  return typeof value === "string" ? truncate(value) : null;
-}
-
-interface ReviewStateCounts {
-  readonly pending: number;
-  readonly approved: number;
-  readonly dismissed: number;
-}
-
-/** Counts the latest discovery batch by current review state for the admin summary. */
-function countReviewStates(
-  items: readonly { readonly repo: { readonly reviewState: ReviewState } }[],
-): ReviewStateCounts {
-  const counts = { pending: 0, approved: 0, dismissed: 0 };
-  for (const item of items) counts[item.repo.reviewState] += 1;
-  return counts;
-}
-
-interface QueueLoadResult {
-  readonly page: Page<RepoReviewRecord>;
-  readonly invalidCursor: boolean;
-}
-
-async function loadQueue(
-  reviewState: ReviewState,
-  cursor: string | undefined,
-  excludeDiscoveryRequestId: string | undefined,
-): Promise<QueueLoadResult> {
-  const db = getDb();
-  const filters = {
-    reviewState,
-    limit: QUEUE_LIMIT,
-    ...(excludeDiscoveryRequestId !== undefined ? { excludeDiscoveryRequestId } : {}),
-  };
-  try {
-    return {
-      page: await listReviewQueue(db, {
-        ...filters,
-        ...(cursor !== undefined ? { cursor } : {}),
-      }),
-      invalidCursor: false,
-    };
-  } catch (error) {
-    const isInvalidCursor =
-      error instanceof InvalidCursorError ||
-      (error instanceof Error && error.name === "InvalidCursorError");
-    if (!isInvalidCursor) throw error;
-    return {
-      page: await listReviewQueue(db, filters),
-      invalidCursor: true,
-    };
-  }
-}
-
-function AdminGate({
+function OverviewGate({
   title,
   lede,
   notice,
@@ -164,8 +35,8 @@ function AdminGate({
   children: ReactNode;
 }>) {
   return (
-    <div className="shell admin-gate">
-      <p className="eyebrow">Admin</p>
+    <div className="shell admin-gate admin-console">
+      <p className="eyebrow">Admin console</p>
       <h1>{title}</h1>
       <p className="lede">{lede}</p>
       {notice !== undefined ? <div className="notice">{notice}</div> : null}
@@ -174,208 +45,184 @@ function AdminGate({
   );
 }
 
-function ReviewCard({ repo }: Readonly<{ repo: RepoReviewRecord }>) {
-  const evidenceEntries = Object.entries(repo.discoveryEvidence);
-  const shownEvidence = evidenceEntries.slice(0, MAX_EVIDENCE_ENTRIES);
-  const hiddenEvidenceCount = evidenceEntries.length - shownEvidence.length;
-  const summary = repo.summary ?? repo.description ?? "No description was submitted.";
-  const githubUrl = `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(
-    repo.name,
-  )}`;
-  const hasReviewMetadata =
-    repo.approvedAt !== null ||
-    repo.reviewedAt !== null ||
-    repo.reviewReason !== null ||
-    repo.reviewDeferredUntil !== null;
-
-  return (
-    <article className="admin-card" aria-labelledby={`repo-${repo.id}`}>
-      <div className="admin-card-header">
-        <h2 id={`repo-${repo.id}`}>{repo.fullName}</h2>
-        <a href={githubUrl} target="_blank" rel="noopener noreferrer">
-          View on GitHub <span aria-hidden="true">↗</span>
-        </a>
-      </div>
-
-      <p>{summary}</p>
-
-      {repo.topics.length > 0 ? (
-        <ul className="chip-row" aria-label="Topics">
-          {repo.topics.map((topic) => (
-            <li key={topic} className="chip chip-label">
-              {topic}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-
-      <ul className="chip-row admin-chips" aria-label="Publication and review status">
-        <li className="chip">status: {repo.status}</li>
-        <li className="chip">review: {repo.reviewState}</li>
-        <li className="chip">gate: {repo.qualityGateStatus}</li>
-        {repo.isArchived ? <li className="chip">archived</li> : null}
-        {repo.isFork ? <li className="chip">fork</li> : null}
-      </ul>
-
-      <ul className="card-meta mono admin-facts" aria-label="Repository facts">
-        {repo.primaryLanguage !== null ? <li>{repo.primaryLanguage}</li> : null}
-        <li>{formatNumber(repo.stars)} stars</li>
-        <li>{formatNumber(repo.forks)} forks</li>
-        <li>{formatNumber(repo.openIssuesCount)} open issues</li>
-        {repo.licenseSpdx !== null ? <li className="badge-license">{repo.licenseSpdx}</li> : null}
-        <li>created {formatDateTime(repo.githubCreatedAt)}</li>
-        <li>pushed {formatDateTime(repo.pushedAt)}</li>
-      </ul>
-
-      {hasReviewMetadata ? (
-        <dl className="admin-meta">
-          {repo.approvedAt !== null ? (
-            <>
-              <dt>Approved</dt>
-              <dd>{formatDateTime(repo.approvedAt)}</dd>
-            </>
-          ) : null}
-          {repo.reviewedAt !== null ? (
-            <>
-              <dt>Last reviewed</dt>
-              <dd>{formatDateTime(repo.reviewedAt)}</dd>
-            </>
-          ) : null}
-          {repo.reviewDeferredUntil !== null ? (
-            <>
-              <dt>Deferred until</dt>
-              <dd>{formatDateTime(repo.reviewDeferredUntil)}</dd>
-            </>
-          ) : null}
-          {repo.reviewReason !== null ? (
-            <>
-              <dt>Reason</dt>
-              <dd>{truncate(repo.reviewReason, 1000)}</dd>
-            </>
-          ) : null}
-        </dl>
-      ) : null}
-
-      <section className="admin-card-section" aria-label="Discovery evidence">
-        <h3>Discovery evidence</h3>
-        {shownEvidence.length === 0 ? (
-          <p className="admin-hint">No discovery evidence recorded.</p>
-        ) : (
-          <>
-            <dl className="admin-evidence">
-              {shownEvidence.map(([key, value]) => (
-                <div key={key} className="admin-evidence-item">
-                  <dt>{key}</dt>
-                  <dd>{formatEvidenceValue(value)}</dd>
-                </div>
-              ))}
-            </dl>
-            {hiddenEvidenceCount > 0 ? (
-              <p className="admin-hint">…and {hiddenEvidenceCount} more evidence field(s).</p>
-            ) : null}
-          </>
-        )}
-      </section>
-
-      <AdminReviewActions
-        repoId={repo.id}
-        repoName={repo.fullName}
-        reviewState={repo.reviewState}
-        status={repo.status}
-      />
-    </article>
-  );
+interface KpiCard {
+  readonly key: string;
+  readonly label: string;
+  readonly value: string;
+  readonly hint: string;
+  readonly live?: boolean;
 }
 
-function AuditTable({ entries }: Readonly<{ entries: readonly RepoReviewAuditEntry[] }>) {
-  if (entries.length === 0) {
-    return <p className="empty-state">No review actions recorded yet.</p>;
-  }
+function buildKpis(
+  activity: SiteActivitySummary,
+  reviews: ReviewQueueCounts,
+  submissions: SubmissionCounts,
+): readonly KpiCard[] {
+  return [
+    {
+      key: "active",
+      label: "Active now",
+      value: formatNumber(activity.activeNow),
+      hint: "Visitors in the last 5 minutes",
+      live: true,
+    },
+    {
+      key: "visitors",
+      label: "Unique visitors",
+      value: formatNumber(activity.uniqueVisitors),
+      hint: "Last 24 hours",
+    },
+    {
+      key: "views",
+      label: "Page views",
+      value: formatNumber(activity.pageViews),
+      hint: "Last 24 hours",
+    },
+    {
+      key: "review",
+      label: "Open review work",
+      value: formatNumber(reviews.pending + submissions.pending),
+      hint: `${formatNumber(reviews.pending)} repos · ${formatNumber(submissions.pending)} recommendations`,
+    },
+  ];
+}
+
+function KpiGrid({ cards }: Readonly<{ cards: readonly KpiCard[] }>) {
   return (
-    <div className="admin-table-wrap">
-      <table className="admin-audit">
-        <caption>Most recent {entries.length} repository review actions (UTC).</caption>
-        <thead>
-          <tr>
-            <th scope="col">When</th>
-            <th scope="col">Action</th>
-            <th scope="col">Repository</th>
-            <th scope="col">Decision</th>
-            <th scope="col">Reason</th>
-          </tr>
-        </thead>
-        <tbody>
-          {entries.map((entry) => (
-            <tr key={entry.id}>
-              <td className="mono">{formatDateTime(entry.createdAt)}</td>
-              <td className="mono">{entry.action}</td>
-              <td>{metaString(entry.meta, "fullName") ?? "—"}</td>
-              <td>{metaString(entry.meta, "decision") ?? "—"}</td>
-              <td>{metaString(entry.meta, "reason") ?? "—"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="admin-kpi-grid">
+      {cards.map((card) => (
+        <article
+          key={card.key}
+          className={card.live === true ? "admin-kpi admin-kpi-live" : "admin-kpi"}
+        >
+          <p className="admin-kpi-label">
+            {card.live === true ? <span className="admin-live-dot" aria-hidden="true" /> : null}
+            {card.label}
+          </p>
+          <p className="admin-kpi-value">{card.value}</p>
+          <p className="admin-kpi-hint">{card.hint}</p>
+        </article>
+      ))}
     </div>
   );
 }
 
-export default async function AdminPage({
-  searchParams,
-}: Readonly<{ searchParams: Promise<SearchParamsInput> }>) {
+interface ToolBox {
+  readonly href: string;
+  readonly kicker: string;
+  readonly title: string;
+  readonly body: string;
+}
+
+function buildTools(
+  reviews: ReviewQueueCounts,
+  submissions: SubmissionCounts,
+  activity: SiteActivitySummary,
+): readonly ToolBox[] {
+  return [
+    {
+      href: "/admin/review",
+      kicker: "Repository review",
+      title: `${formatNumber(reviews.pending)} pending`,
+      body: "Approve or dismiss discovered repositories, defer decisions and read the review audit trail.",
+    },
+    {
+      href: "/admin/submissions",
+      kicker: "Recommendations",
+      title: `${formatNumber(submissions.pending)} pending`,
+      body: "Review community repository recommendations and send every decision to the owner's in-app inbox.",
+    },
+    {
+      href: "/admin/users",
+      kicker: "Users & sessions",
+      title: "Member directory",
+      body: "Search accounts, inspect linked provider and session metadata, and sign out a member's sessions.",
+    },
+    {
+      href: "/admin/activity",
+      kicker: "Site activity",
+      title: `${formatNumber(activity.returningVisitors)} returning`,
+      body: "Live, first-party page views and visitor counts from Postgres. No third-party trackers or raw IP storage.",
+    },
+    {
+      href: "/admin/messages",
+      kicker: "Messages",
+      title: "In-app messages",
+      body: "Broadcast to every active member or send one direct message. Delivery stays inside MUGEN.",
+    },
+    {
+      href: "/admin/system",
+      kicker: "System",
+      title: "Job health",
+      body: "Inspect worker runs, recent failures, anti-abuse flags, roles and account bans.",
+    },
+  ];
+}
+
+function ToolBoxes({ tools }: Readonly<{ tools: readonly ToolBox[] }>) {
+  return (
+    <div className="admin-tool-grid">
+      {tools.map((tool) => (
+        <Link key={tool.href} href={tool.href} className="admin-tool">
+          <span className="admin-tool-kicker">{tool.kicker}</span>
+          <strong className="admin-tool-title">{tool.title}</strong>
+          <span className="admin-tool-body">{tool.body}</span>
+          <span className="admin-tool-arrow" aria-hidden="true">
+            Open →
+          </span>
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+export default async function AdminOverviewPage() {
   const access = await getAdminActor();
 
   if (access.kind === "unauthenticated") {
     return (
-      <AdminGate title="Admin review" lede="Sign in with GitHub to review submitted repositories.">
+      <OverviewGate title="Overview" lede="Sign in with GitHub to open the MUGEN admin console.">
         <form action={signInWithGitHub}>
+          <input type="hidden" name="callbackUrl" value="/admin" />
           <button type="submit" className="btn btn-primary">
             Sign in with GitHub
           </button>
         </form>
-      </AdminGate>
+      </OverviewGate>
     );
   }
 
   if (access.kind === "forbidden") {
     return (
-      <AdminGate
-        title="Admin review"
-        lede="Admin review is limited to approved MUGEN administrators."
-        notice="This GitHub account does not have admin review access. If you believe this is a mistake, contact the site owner."
+      <OverviewGate
+        title="Overview"
+        lede="The admin console is limited to approved MUGEN administrators."
+        notice="This GitHub account does not have admin console access. If you believe this is a mistake, contact the site owner."
       >
         <form action={signOutOfOsQuest}>
           <button type="submit" className="btn">
             Sign out
           </button>
         </form>
-      </AdminGate>
+      </OverviewGate>
     );
   }
 
-  const params = parseAdminParams(await searchParams);
   const db = getDb();
-  const [audit, discovery] = await Promise.all([
-    listRepoReviewAudit(db, { limit: AUDIT_LIMIT }),
-    getLatestDiscoveryRequest(db),
+  const [activity, reviews, submissions] = await Promise.all([
+    getSiteActivity(db, { range: "daily" }),
+    getReviewQueueCounts(db),
+    getSubmissionCounts(db),
   ]);
-  // The latest search batch renders once in the Find repos section; keep its
-  // rows out of the pending queue below so all candidates are not duplicated.
-  const pendingDiscoveryExcluded =
-    params.state === "pending" && discovery !== null && discovery.items.length > 0;
-  const queue = await loadQueue(
-    params.state,
-    params.cursor,
-    pendingDiscoveryExcluded ? discovery.request.id : undefined,
-  );
-  const discoveryCounts = discovery === null ? null : countReviewStates(discovery.items);
+  const kpis = buildKpis(activity, reviews, submissions);
+  const tools = buildTools(reviews, submissions, activity);
 
   return (
-    <div className="shell">
+    <div className="shell admin-console">
       <div className="admin-heading">
         <div>
-          <p className="eyebrow">Admin</p>
-          <h1>Repository review</h1>
+          <p className="eyebrow">Admin console</p>
+          <h1>Overview</h1>
         </div>
         <form action={signOutOfOsQuest} className="admin-session">
           <span className="mono">Signed in as {access.actor.login}</span>
@@ -385,110 +232,60 @@ export default async function AdminPage({
         </form>
       </div>
 
-      <AdminNav current="review" isAdmin />
+      <AdminNav current="overview" isAdmin />
 
       <p className="lede">
-        Approve candidates to list and ingest them, dismiss submissions with a reason, or defer for
-        a later review. Every decision is recorded in the audit trail.
+        Live signals from Postgres plus shortcuts to every console tool. Metrics are first-party and
+        privacy-friendly; no GitHub calls are made while you browse.
       </p>
 
-      <section className="admin-discovery" aria-labelledby="admin-discovery-heading">
-        <div className="admin-discovery-head">
-          <div>
-            <h2 id="admin-discovery-heading">Find repos</h2>
-            <p className="admin-hint">
-              Ask the worker to search GitHub with the standard good-first-issue queries and quality
-              gates. Up to 50 new candidates appear below for review.
-            </p>
-          </div>
-          <AdminFindRepos
-            initialRequest={
-              discovery === null ? null : toAdminDiscoveryRequestSummary(discovery.request)
-            }
-          />
+      <section className="admin-panel" aria-labelledby="admin-kpi-heading">
+        <div className="admin-panel-head">
+          <h2 id="admin-kpi-heading">Signals</h2>
+          <span className="admin-panel-tag">last 24 hours</span>
         </div>
-        {discovery !== null && discovery.items.length > 0 && discoveryCounts !== null ? (
-          <>
-            <p className="admin-discovery-count">
-              {`Showing all ${discovery.items.length} ${
-                discovery.items.length === 1 ? "candidate" : "candidates"
-              } from the latest search — ${discoveryCounts.pending} pending · ${
-                discoveryCounts.approved
-              } approved · ${discoveryCounts.dismissed} dismissed.`}
-            </p>
-            <p className="admin-hint">
-              Approve or dismiss candidates here. Decided candidates stay in this list with their
-              updated review state.
-            </p>
-            <ul className="admin-list admin-discovery-results" aria-label="Discovered repositories">
-              {discovery.items.map((item) => (
-                <li key={item.repo.id}>
-                  <ReviewCard repo={item.repo} />
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : discovery !== null && discovery.request.status === "completed" ? (
-          <p className="admin-hint">
-            No new repositories passed the quality gates and existing checks.
-          </p>
-        ) : null}
+        <KpiGrid cards={kpis} />
       </section>
 
-      <nav className="admin-tabs" aria-label="Review state">
-        {TABS.map((tab) => (
-          <Link
-            key={tab.state}
-            href={tab.href}
-            className="admin-tab"
-            aria-current={params.state === tab.state ? "page" : undefined}
-          >
-            {tab.label}
-          </Link>
-        ))}
-      </nav>
-
-      {queue.invalidCursor ? (
-        <p className="notice" role="status">
-          That page link was invalid, so the first page of this queue is shown.
-        </p>
-      ) : null}
-
-      {queue.page.items.length === 0 ? (
-        <div className="empty-state">
-          <h2>
-            {pendingDiscoveryExcluded ? "No other pending repositories" : "Nothing in this queue"}
-          </h2>
-          <p>
-            {params.state === "pending"
-              ? pendingDiscoveryExcluded
-                ? "The latest search candidates are listed in Find repos above. No other repositories are waiting for review."
-                : "No repositories are waiting for review."
-              : params.state === "approved"
-                ? "No approved repositories yet."
-                : "No repositories have been dismissed."}
-          </p>
+      <section className="admin-panel" aria-labelledby="admin-tools-heading">
+        <div className="admin-panel-head">
+          <h2 id="admin-tools-heading">Tool boxes</h2>
+          <span className="admin-panel-tag">console</span>
         </div>
-      ) : (
-        <>
-          <ul className="admin-list">
-            {queue.page.items.map((repo) => (
-              <li key={repo.id}>
-                <ReviewCard repo={repo} />
-              </li>
-            ))}
-          </ul>
-          <Pagination
-            path="/admin"
-            params={{ state: params.state === "pending" ? undefined : params.state }}
-            nextCursor={queue.page.nextCursor}
-          />
-        </>
-      )}
+        <ToolBoxes tools={tools} />
+      </section>
 
-      <section aria-labelledby="admin-audit-heading">
-        <h2 id="admin-audit-heading">Recent review audit</h2>
-        <AuditTable entries={audit.items} />
+      <section className="admin-panel admin-summary" aria-labelledby="admin-pipeline-heading">
+        <div className="admin-panel-head">
+          <h2 id="admin-pipeline-heading">Review pipeline</h2>
+          <span className="admin-panel-tag">all time</span>
+        </div>
+        <dl className="admin-summary-grid">
+          <div>
+            <dt>Repositories pending</dt>
+            <dd>{formatNumber(reviews.pending)}</dd>
+          </div>
+          <div>
+            <dt>Repositories approved</dt>
+            <dd>{formatNumber(reviews.approved)}</dd>
+          </div>
+          <div>
+            <dt>Repositories dismissed</dt>
+            <dd>{formatNumber(reviews.dismissed)}</dd>
+          </div>
+          <div>
+            <dt>Recommendations pending</dt>
+            <dd>{formatNumber(submissions.pending)}</dd>
+          </div>
+          <div>
+            <dt>Recommendations approved</dt>
+            <dd>{formatNumber(submissions.approved)}</dd>
+          </div>
+          <div>
+            <dt>Recommendations rejected</dt>
+            <dd>{formatNumber(submissions.rejected)}</dd>
+          </div>
+        </dl>
       </section>
     </div>
   );

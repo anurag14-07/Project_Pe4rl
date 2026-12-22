@@ -144,8 +144,8 @@ describe("ClaimsPage", () => {
 
     expect(html).toContain("Signed in as octocat");
     expect(html).toContain("1,234");
-    expect(html).toContain("Rating 72 · 120 pts (frozen at claim)");
-    expect(html).toContain("120 pts (frozen at claim)");
+    expect(html).toContain("Rating 72 · 120 EXP (frozen at claim)");
+    expect(html).toContain("120 EXP (frozen at claim)");
     expect(html).toContain("Fix the thing");
     expect(html).toContain('href="https://github.com/octocat/hello-world/issues/42"');
     expect(html).toContain("PR #99");

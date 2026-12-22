@@ -135,7 +135,7 @@ describe("ProfilePage", () => {
     expect(html).not.toContain("/decorations/");
   });
 
-  it("renders points, tier, equipped frame and badges, PRs and heatmap", async () => {
+  it("renders EXP, tier, equipped frame and badges, PRs and heatmap", async () => {
     const html = await renderPage();
     expect(mocks.getPublicProfile).toHaveBeenCalledWith(expect.anything(), {
       login: "octocat",
@@ -145,6 +145,9 @@ describe("ProfilePage", () => {
     expect(html).toContain('src="/decorations/frame-kindled.svg"');
     expect(html).toContain("Radiant");
     expect(html).toContain("1,250");
+    expect(html).toContain("Total EXP");
+    expect(html).toContain("120 EXP");
+    expect(html).toContain("append-only EXP ledger");
     expect(html).toContain("120");
     expect(html).toContain("2 weeks (best");
     expect(html).toContain("Kindled Frame");

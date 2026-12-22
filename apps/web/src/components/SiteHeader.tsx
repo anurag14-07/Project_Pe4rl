@@ -1,8 +1,12 @@
 import Link from "next/link";
+import type { Viewer } from "@/lib/viewer";
+import { NotificationInbox } from "./NotificationInbox";
 
 export interface SiteHeaderProps {
-  /** Server-rendered only for verified admins; never a security boundary. */
-  readonly showAdminPanel?: boolean;
+  /** Freshly resolved viewer from the root layout; never a security boundary. */
+  readonly viewer?: Viewer | null;
+  /** Streamed viewer lookup: keep the static navigation visible, placeholder the account. */
+  readonly pending?: boolean;
 }
 
 function GitHubMark() {
@@ -17,38 +21,46 @@ function GitHubMark() {
 }
 
 /**
- * Sticky floating pill navigation for the public site. It is plain
- * server-rendered HTML: every destination is a real route, and the admin
- * shortcut appears only when the layout already verified the visitor.
+ * Sticky pill navigation for the public site. Every destination is a real
+ * route; Admin appears only when the layout resolved a fresh verified admin.
+ * Signed-out visitors get the GitHub login CTA, signed-in viewers get the
+ * avatar that opens their in-app notification inbox.
  */
-export function SiteHeader({ showAdminPanel = false }: SiteHeaderProps) {
+export function SiteHeader({ viewer = null, pending = false }: SiteHeaderProps) {
   return (
     <header className="site-header">
       <nav className="site-header-nav" aria-label="Primary navigation">
         <Link className="site-nav-brand" href="/">
           MUGEN
         </Link>
-        <Link className="site-nav-link site-nav-link-accent" href="/repos">
-          Projects
-        </Link>
-        <Link className="site-nav-link" href="/issues">
-          Issues
-        </Link>
-        <Link className="site-nav-link" href="/leaderboard">
-          Leaderboard
-        </Link>
-        <Link className="site-nav-link" href="/about">
-          About
-        </Link>
-        {showAdminPanel ? (
-          <Link className="site-nav-link" href="/admin">
-            Admin
+        <span className="site-nav-links">
+          <Link className="site-nav-link site-nav-link-accent" href="/projects">
+            Projects
           </Link>
-        ) : null}
-        <Link className="site-nav-cta" href="/login" aria-label="GitHub login">
-          <GitHubMark />
-          <span>GitHub login</span>
-        </Link>
+          <Link className="site-nav-link" href="/my-repo">
+            My repo
+          </Link>
+          <Link className="site-nav-link" href="/about">
+            About
+          </Link>
+          {viewer?.isAdmin === true ? (
+            <Link className="site-nav-link" href="/admin">
+              Admin
+            </Link>
+          ) : null}
+        </span>
+        <span className="site-nav-account">
+          {pending ? (
+            <span className="site-nav-account-skeleton" aria-hidden="true" />
+          ) : viewer === null ? (
+            <Link className="site-nav-cta" href="/login" aria-label="GitHub login">
+              <GitHubMark />
+              <span>GitHub login</span>
+            </Link>
+          ) : (
+            <NotificationInbox viewer={{ login: viewer.login, avatarUrl: viewer.avatarUrl }} />
+          )}
+        </span>
       </nav>
     </header>
   );

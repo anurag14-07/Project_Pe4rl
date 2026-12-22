@@ -192,7 +192,7 @@ export const TESTS_MULTIPLIER_DENOMINATOR = 5;
 
 /** Minimum pitch length (characters) explaining why a repository should be listed. */
 export const SUBMISSION_PITCH_MIN_LENGTH = 50;
-/** Maximum pitch length (characters); keeps curator email and review page compact. */
+/** Maximum pitch length (characters); keeps the review page compact. */
 export const SUBMISSION_PITCH_MAX_LENGTH = 1500;
 /** Maximum pending submissions one user may hold at once. */
 export const MAX_PENDING_SUBMISSIONS_PER_USER = 3;
@@ -206,6 +206,25 @@ export const SUBMISSION_PUSH_WINDOW_DAYS = 365;
 export const SUBMISSION_PUSH_WINDOW_MS = SUBMISSION_PUSH_WINDOW_DAYS * MS_PER_DAY;
 /** Maximum characters of README text stored on a submission fact snapshot. */
 export const SUBMISSION_README_EXCERPT_MAX_LENGTH = 2000;
+/** Project name: short display label shown in the My repo form (2-80 chars). */
+export const SUBMISSION_PROJECT_NAME_MIN_LENGTH = 2;
+export const SUBMISSION_PROJECT_NAME_MAX_LENGTH = 80;
+/** "What you want from MUGEN": support request text (10-1000 chars). */
+export const SUBMISSION_WANTED_SUPPORT_MIN_LENGTH = 10;
+export const SUBMISSION_WANTED_SUPPORT_MAX_LENGTH = 1000;
+/** Admin decision message sent to the submitter as an in-app notification. */
+export const SUBMISSION_DECISION_MESSAGE_MIN_LENGTH = 5;
+export const SUBMISSION_DECISION_MESSAGE_MAX_LENGTH = 2000;
+
+// ---------------------------------------------------------------------------
+// Admin in-app messages
+// ---------------------------------------------------------------------------
+
+/** Minimum/maximum body length for an admin broadcast or direct message. */
+export const ADMIN_MESSAGE_MIN_LENGTH = 5;
+export const ADMIN_MESSAGE_MAX_LENGTH = 2000;
+/** Admin message list page size. */
+export const ADMIN_MESSAGES_PAGE_SIZE = 20;
 
 /**
  * Optional manual difficulty tweak picked by the curator on approval, applied

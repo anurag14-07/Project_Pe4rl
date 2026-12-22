@@ -30,7 +30,7 @@ export async function generateMetadata({ params }: ProfilePageProps): Promise<Me
   const login = parsed.success ? parsed.data : "Profile";
   return {
     title: pageTitle(`${login} profile`),
-    description: `Points, tier, decorations and merged pull requests for ${login} on MUGEN.`,
+    description: `EXP, tier, decorations and merged pull requests for ${login} on MUGEN.`,
     robots: { index: false, follow: true },
   };
 }
@@ -91,7 +91,7 @@ function TierProgressPanel({ totalPoints }: Readonly<{ totalPoints: string }>) {
         <TierBadge tier={tier} />
         <p className="mono">
           {tier.nextName !== null && tier.pointsToNext !== null
-            ? `${formatPoints(tier.pointsToNext)} points to ${tier.nextName}`
+            ? `${formatPoints(tier.pointsToNext)} EXP to ${tier.nextName}`
             : "Top tier reached"}
         </p>
       </div>
@@ -180,7 +180,7 @@ function MergedPrList({ profile }: Readonly<{ profile: PublicProfile }>) {
                   )}
                 </span>
                 <span className="profile-pr-meta mono">
-                  +{formatPoints(pr.points)} pts · {formatDate(pr.awardedAt)}
+                  +{formatPoints(pr.points)} EXP · {formatDate(pr.awardedAt)}
                 </span>
               </li>
             );
@@ -248,7 +248,7 @@ function PrivateProfile({ login }: Readonly<{ login: string }>) {
       <p className="eyebrow">Profile</p>
       <h1>{login}</h1>
       <div className="notice" role="status">
-        <strong>This profile is private.</strong> This contributor has chosen to hide their points,
+        <strong>This profile is private.</strong> This contributor has chosen to hide their EXP,
         decorations and merged pull requests.
       </div>
       <p>
@@ -303,7 +303,7 @@ export default async function ProfilePage({ params }: ProfilePageProps) {
           </div>
           {profile.isOwner ? (
             <div className="profile-owner-links">
-              <Link href="/points">Points history</Link>
+              <Link href="/points">EXP history</Link>
               <Link href="/settings/profile">Profile settings</Link>
             </div>
           ) : null}
@@ -320,7 +320,7 @@ export default async function ProfilePage({ params }: ProfilePageProps) {
 
       <dl className="facts-grid profile-stats">
         <div>
-          <dt>Total points</dt>
+          <dt>Total EXP</dt>
           <dd className="mono">{formatPoints(profile.totalPoints)}</dd>
         </div>
         <div>
@@ -345,7 +345,7 @@ export default async function ProfilePage({ params }: ProfilePageProps) {
       <ActivityHeatmap profile={profile} now={now} />
 
       <p className="leaderboard-footnote">
-        Totals come from the append-only points ledger, including any negative reversal entries.
+        Totals come from the append-only EXP ledger, including any negative reversal entries.
       </p>
     </div>
   );

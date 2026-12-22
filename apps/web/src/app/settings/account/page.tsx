@@ -101,7 +101,7 @@ export default async function AccountSettingsPage({
 
       <nav className="settings-subnav" aria-label="Settings sections">
         <Link href="/settings/profile">Profile settings</Link>
-        <Link href="/points">Points history</Link>
+        <Link href="/points">EXP history</Link>
         <Link href="/privacy">Privacy policy</Link>
       </nav>
 
@@ -109,8 +109,8 @@ export default async function AccountSettingsPage({
         <h2 id="account-export-heading">Export your data</h2>
         <p>
           Download a JSON file with everything stored about your account: profile details, linked
-          GitHub account identifiers, claims, point ledger events and totals, repository
-          submissions, in-app notifications, and owned or equipped decorations.
+          GitHub account identifiers, claims, EXP ledger events and totals, repository submissions,
+          in-app notifications, and owned or equipped decorations.
         </p>
         <p className="settings-help">
           The export excludes session identifiers and OAuth tokens (MUGEN never stores OAuth
@@ -127,14 +127,13 @@ export default async function AccountSettingsPage({
         <h2 id="account-delete-heading">Delete your account</h2>
         <p>
           Deleting your account immediately signs you out everywhere, unlinks GitHub, and removes
-          your profile details, email address, notifications, owned and equipped decorations, and
-          queued emails.
+          your profile details, email address, notifications, and owned and equipped decorations.
         </p>
         <p className="settings-help">
-          Claims, point ledger events, submissions and audit history are kept under a pseudonymous
+          Claims, EXP ledger events, submissions and audit history are kept under a pseudonymous
           tombstone (your numeric user ID and the name &quot;Deleted user&quot;) so the append-only
-          points ledger and historical totals stay consistent. Nothing in the tombstone identifies
-          you, and claims or submissions cannot be relinked to a new account.
+          EXP ledger and historical totals stay consistent. Nothing in the tombstone identifies you,
+          and claims or submissions cannot be relinked to a new account.
         </p>
         <form action={deleteAccountAction} className="settings-form">
           <div className="settings-section">

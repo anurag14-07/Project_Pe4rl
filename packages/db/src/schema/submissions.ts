@@ -39,6 +39,12 @@ export const submissions = pgTable(
     /** Normalized snapshot fetched once by the worker (submissionRepoFactsSchema shape). */
     facts: jsonb("facts").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
     gates: jsonb("gates").$type<SubmissionGateResult[]>().notNull().default(sql`'[]'::jsonb`),
+    /** Display name for the project (My repo flow); null only on legacy submissions. */
+    projectName: text("project_name"),
+    /** "What do you want from MUGEN?" answer; null only on legacy submissions. */
+    wantedSupport: text("wanted_support"),
+    /** Last curator decision message sent to the submitter in-app. */
+    decisionMessage: text("decision_message"),
     checkedAt: timestamp("checked_at", { withTimezone: true, mode: "date" }),
     checkError: text("check_error"),
     rejectReason: text("reject_reason"),
@@ -82,6 +88,18 @@ export const submissions = pgTable(
     check(
       "submissions_difficulty_hint_count_check",
       sql`${table.difficultyHintIssueCount} IS NULL OR ${table.difficultyHintIssueCount} > 0`,
+    ),
+    check(
+      "submissions_project_name_check",
+      sql`${table.projectName} IS NULL OR length(btrim(${table.projectName})) > 0`,
+    ),
+    check(
+      "submissions_wanted_support_check",
+      sql`${table.wantedSupport} IS NULL OR length(btrim(${table.wantedSupport})) > 0`,
+    ),
+    check(
+      "submissions_decision_message_check",
+      sql`${table.decisionMessage} IS NULL OR length(btrim(${table.decisionMessage})) > 0`,
     ),
   ],
 );

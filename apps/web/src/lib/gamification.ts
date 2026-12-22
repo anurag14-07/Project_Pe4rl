@@ -343,7 +343,7 @@ export function parseNotificationMutation(input: unknown): ParseNotificationMuta
 /** Lightweight in-app notification shape returned by the notifications API. */
 export interface NotificationView {
   readonly id: string;
-  readonly kind: "points_awarded" | "decoration_unlocked";
+  readonly kind: "points_awarded" | "decoration_unlocked" | "welcome" | "admin_message";
   readonly title: string;
   readonly body: string;
   readonly href: string | null;

@@ -36,7 +36,7 @@ export default async function LoginPage({
       <p className="lede">
         {isClaim
           ? "Sign in with GitHub to record your claim on this issue. After the claim is saved you will be sent to the issue on GitHub."
-          : "Sign in with GitHub to track the issues you are working on and the points you have earned."}
+          : "Sign in with GitHub to track the issues you are working on and the EXP you have earned."}
       </p>
       <form action={signInWithGitHub} className="login-form">
         <input type="hidden" name="callbackUrl" value={callbackUrl} />

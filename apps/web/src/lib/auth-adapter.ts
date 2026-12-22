@@ -24,8 +24,8 @@ import { z } from "zod";
  *   expiry and token type.
  * - Banned users and expired sessions are treated as signed out by
  *   `getAuthSessionAndUser` (enforced in SQL).
- * - Users are keyed by GitHub's numeric ID via `upsertGitHubUser`; no email
- *   account linking or email magic-link flows are configured.
+ * - Users are keyed by GitHub's numeric ID via `upsertGitHubUser`; sign-in is
+ *   GitHub OAuth only (no magic links or email account linking).
  */
 
 export type OsQuestAuthRole = AuthUserRecord["role"];

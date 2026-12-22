@@ -12,6 +12,10 @@ import { startHealthServer } from "./health";
 import { createWorkerLogger } from "./logging";
 import { createRuntime } from "./runtime";
 import { selectedJobNames } from "./schedule";
+import {
+  enqueueCheckSubmissionsNotifyJob,
+  startSubmissionNotifyListener,
+} from "./submissions-notify";
 
 function parseOnlyFlag(argv: readonly string[]): string[] | undefined {
   for (const arg of argv) {
@@ -96,6 +100,17 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       })
     : null;
 
+  const submissionNotify = selected.includes("check-submissions")
+    ? startSubmissionNotifyListener({
+        databaseUrl: workerEnv.DATABASE_URL,
+        logger,
+        onQueued: async (submissionId) => {
+          const jobId = await enqueueCheckSubmissionsNotifyJob(boss, submissionId);
+          logger.info({ submissionId, jobId }, "submission check notify handled");
+        },
+      })
+    : null;
+
   const port = workerEnv.WORKER_PORT ?? 8081;
   const server = startHealthServer(handle.pool, selected, port);
   logger.info({ port, jobs: selected }, "worker ready");
@@ -109,7 +124,10 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       abort.abort();
       server.close();
       void (async () => {
-        await discoveryNotify?.stop().catch(() => undefined);
+        await Promise.all([
+          discoveryNotify?.stop().catch(() => undefined),
+          submissionNotify?.stop().catch(() => undefined),
+        ]);
         await boss.stop({ graceful: true, timeout: 30_000 }).catch(() => undefined);
         await handle.close().catch(() => undefined);
         resolve();

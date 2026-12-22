@@ -69,5 +69,8 @@ export const decorationKindEnum = pgEnum("decoration_kind", ["frame", "badge", "
 export const notificationKindEnum = pgEnum("notification_kind", [
   "points_awarded",
   "decoration_unlocked",
+  "welcome",
+  "admin_message",
 ]);
+export const adminMessageAudienceEnum = pgEnum("admin_message_audience", ["all", "user"]);
 export const jobStatusEnum = pgEnum("job_status", ["running", "succeeded", "failed"]);

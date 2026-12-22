@@ -17,7 +17,7 @@ import { canonicalUrl, pageTitle } from "@/lib/site";
 export const metadata: Metadata = {
   title: pageTitle("Issues"),
   description:
-    "Browse open issues across hand-curated repositories. Filter by rating band, language, label and points.",
+    "Browse open issues across hand-curated repositories. Filter by rating band, language, label and EXP.",
   alternates: { canonical: canonicalUrl("/issues") },
 };
 
@@ -46,7 +46,7 @@ export default async function IssuesPage({
       <h1>Issue explorer</h1>
       <p className="lede">
         Not sure which project fits? Start from the issue: filter by rating band, language, or label
-        and see the points a merged fix would earn.
+        and see the EXP a merged fix would earn.
       </p>
 
       <FilterForm action="/issues">

@@ -1,15 +1,25 @@
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   connection: vi.fn(async () => undefined),
-  getAdminActor: vi.fn(),
+  getViewerSafe: vi.fn(),
 }));
 
 vi.mock("next/server", () => ({ connection: mocks.connection }));
-vi.mock("@/lib/admin-auth", () => ({ getAdminActor: mocks.getAdminActor }));
-vi.mock("@/components/NotificationToast", () => ({ NotificationToast: () => null }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/projects" }));
+vi.mock("@/lib/viewer", () => ({ getViewerSafe: mocks.getViewerSafe }));
+vi.mock("@/app/login/actions", () => ({
+  signInWithGitHub: vi.fn(),
+  signOutOfOsQuest: vi.fn(),
+}));
+vi.mock("next/link", () => ({
+  default: (props: { href: string; children?: ReactNode; [key: string]: unknown }) => {
+    const { href, children, ...rest } = props;
+    return createElement("a", { href, ...rest }, children);
+  },
+}));
 vi.mock("@/lib/site", () => ({
   pageTitle: (page: string) => `${page} · MUGEN`,
   SITE_NAME: "MUGEN",
@@ -23,41 +33,54 @@ const page = createElement("p", null, "Page content");
 
 beforeEach(() => {
   mocks.connection.mockClear();
-  mocks.getAdminActor.mockReset();
+  mocks.getViewerSafe.mockReset();
+  // Keep the streamed viewer lookup pending so the layout shell renders
+  // immediately with its pending fallback, as it would on a slow database.
+  mocks.getViewerSafe.mockReturnValue(new Promise(() => undefined));
 });
 
-describe("RootLayout admin shortcut", () => {
-  it("renders the Admin Panel dock shortcut for a verified admin", async () => {
-    mocks.getAdminActor.mockResolvedValue({
-      kind: "admin",
-      actor: { id: "user-1", githubId: "700001", login: "octocat" },
-    });
-
+describe("RootLayout", () => {
+  it("awaits connection and renders the shell without waiting on the viewer lookup", async () => {
     const html = renderToString(await RootLayout({ children: page }));
 
-    expect(html).toContain("Admin Panel");
-    expect(html).toContain('href="/admin"');
+    expect(mocks.connection).toHaveBeenCalledTimes(1);
+    expect(mocks.getViewerSafe).toHaveBeenCalled();
     expect(html).toContain("Page content");
-    expect(mocks.getAdminActor).toHaveBeenCalledTimes(1);
+    expect(html).toContain("Skip to content");
+    expect(html).toContain('href="/projects"');
+    expect(html).toContain('href="/my-repo"');
+    expect(html).toContain('href="/about"');
+    expect(html).toContain('class="site-nav-account-skeleton"');
+    expect(html).not.toContain('href="/admin"');
+    expect(html).not.toContain('aria-label="GitHub login"');
   });
 
-  it("hides the Admin Panel shortcut for unauthenticated or non-admin visitors", async () => {
-    mocks.getAdminActor.mockResolvedValue({ kind: "unauthenticated" });
-
+  it("mounts the global background canvas behind the chrome on every page", async () => {
     const html = renderToString(await RootLayout({ children: page }));
 
-    expect(html).not.toContain("Admin Panel");
-    expect(html).not.toContain('href="/admin"');
-    expect(html).toContain("Page content");
+    const canvasIndex = html.indexOf('id="paper-bg-canvas"');
+    expect(canvasIndex).toBeGreaterThan(-1);
+    expect(html).toContain('class="paper-bg-canvas"');
+    expect(html).toContain('aria-hidden="true"');
+    expect(canvasIndex).toBeLessThan(html.indexOf("skip-link"));
+    expect(canvasIndex).toBeLessThan(html.indexOf("site-header"));
+    expect(canvasIndex).toBeLessThan(html.indexOf("site-main"));
+    expect(canvasIndex).toBeLessThan(html.indexOf("paper-footer"));
+    expect(html).not.toContain('id="paper-bg-canvas" style=');
   });
 
-  it("fails closed without breaking public pages when the admin lookup rejects", async () => {
-    mocks.getAdminActor.mockRejectedValue(new Error("database unavailable"));
-
+  it("wraps page content in the pathname-scoped page-enter container", async () => {
     const html = renderToString(await RootLayout({ children: page }));
 
-    expect(html).not.toContain("Admin Panel");
+    expect(html).toContain('class="page-enter"');
+    expect(html).toContain('data-page-enter="/projects"');
+    expect(html.indexOf('class="page-enter"')).toBeLessThan(html.indexOf("Page content"));
+  });
+
+  it("does not render the admin footer shortcut while the viewer lookup is pending", async () => {
+    const html = renderToString(await RootLayout({ children: page }));
+
+    expect(html).not.toContain("Admin panel");
     expect(html).not.toContain('href="/admin"');
-    expect(html).toContain("Page content");
   });
 });

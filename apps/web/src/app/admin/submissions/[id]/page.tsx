@@ -19,7 +19,7 @@ import {
 } from "@/lib/submission-display";
 
 export const metadata: Metadata = {
-  title: pageTitle("Submission detail"),
+  title: pageTitle("Recommendation detail"),
   robots: { index: false, follow: false },
 };
 
@@ -40,8 +40,8 @@ function DetailGate({
   children: ReactNode;
 }>) {
   return (
-    <div className="shell admin-gate">
-      <p className="eyebrow">Submission review</p>
+    <div className="shell admin-gate admin-console">
+      <p className="eyebrow">Recommendations</p>
       <h1>{title}</h1>
       <p className="lede">{lede}</p>
       {notice !== undefined ? <div className="notice">{notice}</div> : null}
@@ -52,17 +52,23 @@ function DetailGate({
 
 function GateList({ gates }: Readonly<{ gates: readonly SubmissionGateResult[] }>) {
   if (gates.length === 0) {
-    return <p className="admin-hint">No automated gate results are stored yet.</p>;
+    return <p className="admin-hint">No automated repository signals are stored yet.</p>;
   }
   return (
-    <ul className="gate-list">
-      {gates.map((gate) => (
-        <li key={gate.gate} data-passed={gate.passed}>
-          <span className="mono">{gate.gate}</span>: {gate.passed ? "pass" : "fail"} —{" "}
-          {gate.message}
-        </li>
-      ))}
-    </ul>
+    <>
+      <p className="admin-hint">
+        Signals are advisory: failed checks warn you about repository quality but never block a
+        curator decision.
+      </p>
+      <ul className="gate-list">
+        {gates.map((gate) => (
+          <li key={gate.gate} data-passed={gate.passed}>
+            <span className="mono">{gate.gate}</span>: {gate.passed ? "pass" : "advisory warning"} —{" "}
+            {gate.message}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -127,7 +133,7 @@ export default async function AdminSubmissionDetailPage({
   if (access.kind === "unauthenticated") {
     return (
       <DetailGate
-        title="Submission review"
+        title="Recommendations"
         lede="Sign in with GitHub to review submitted repositories."
       >
         <form action={signInWithGitHub}>
@@ -143,9 +149,9 @@ export default async function AdminSubmissionDetailPage({
   if (access.kind === "forbidden") {
     return (
       <DetailGate
-        title="Submission review"
-        lede="Submission review is limited to approved MUGEN reviewers and administrators."
-        notice="This GitHub account does not have submission review access. If you believe this is a mistake, contact the site owner."
+        title="Recommendations"
+        lede="Recommendations are limited to approved MUGEN reviewers and administrators."
+        notice="This GitHub account does not have recommendation review access. If you believe this is a mistake, contact the site owner."
       >
         <form action={signOutOfOsQuest}>
           <button type="submit" className="btn">
@@ -166,16 +172,18 @@ export default async function AdminSubmissionDetailPage({
     notFound();
   }
 
-  const githubUrl = `https://github.com/${encodeURIComponent(
-    submission.owner,
-  )}/${encodeURIComponent(submission.name)}`;
+  const displayName = submission.projectName ?? submission.fullName;
+  const autoRejectReason =
+    submission.rejectReason !== null && submission.rejectReason !== submission.decisionMessage
+      ? submission.rejectReason
+      : null;
 
   return (
-    <div className="shell">
+    <div className="shell admin-console">
       <div className="admin-heading">
         <div>
-          <p className="eyebrow">Submission review</p>
-          <h1>{submission.fullName}</h1>
+          <p className="eyebrow">Recommendations</p>
+          <h1>{displayName}</h1>
         </div>
         <form action={signOutOfOsQuest} className="admin-session">
           <span className="mono">
@@ -191,16 +199,16 @@ export default async function AdminSubmissionDetailPage({
 
       <p className="admin-toolbar">
         <Link className="btn" href="/admin/submissions">
-          ← Back to submission queue
+          ← Back to recommendations
         </Link>{" "}
-        <a className="btn" href={githubUrl} target="_blank" rel="noopener noreferrer">
+        <a className="btn" href={submission.repoUrl} target="_blank" rel="noopener noreferrer">
           View on GitHub <span aria-hidden="true">↗</span>
         </a>
       </p>
 
-      <article className="admin-card" aria-label={`Submission ${submission.fullName}`}>
+      <article className="admin-card" aria-label={`Recommendation ${displayName}`}>
         <div className="admin-card-header">
-          <h2>{submission.fullName}</h2>
+          <h2>{displayName}</h2>
           <span className="claim-status-chip" data-submission-status={submission.status}>
             {SUBMISSION_STATUS_LABELS[submission.status]}
           </span>
@@ -208,6 +216,7 @@ export default async function AdminSubmissionDetailPage({
 
         <ul className="chip-row admin-chips" aria-label="Submission status">
           <li className="chip">check: {SUBMISSION_CHECK_LABELS[submission.checkState]}</li>
+          <li className="chip">repository: {submission.fullName}</li>
           <li className="chip">submitter: {submission.submitterLogin}</li>
           <li className="chip">submitted: {formatUtcDateTime(submission.createdAt)}</li>
           {submission.submitterDeclaredMaintainer ? (
@@ -221,13 +230,36 @@ export default async function AdminSubmissionDetailPage({
         {submission.checkError !== null ? (
           <p className="form-field-error">Check failed: {submission.checkError}</p>
         ) : null}
-        {submission.rejectReason !== null ? (
-          <p className="claim-reason">Reject reason: {submission.rejectReason}</p>
+        {autoRejectReason !== null ? (
+          <p className="claim-reason">Auto-reject reason: {autoRejectReason}</p>
         ) : null}
 
-        <section className="admin-card-section" aria-labelledby="submission-pitch-heading">
-          <h3 id="submission-pitch-heading">Pitch</h3>
+        <section className="admin-card-section" aria-labelledby="submission-details-heading">
+          <h3 id="submission-details-heading">Submitted details</h3>
+          <dl className="admin-meta">
+            <dt>Project name</dt>
+            <dd>{submission.projectName ?? "Not provided"}</dd>
+            <dt>GitHub link</dt>
+            <dd>
+              <a href={submission.repoUrl} target="_blank" rel="noopener noreferrer">
+                {submission.repoUrl}
+              </a>
+            </dd>
+            <dt>Submitter</dt>
+            <dd className="mono">{submission.submitterLogin}</dd>
+          </dl>
+        </section>
+
+        <section className="admin-card-section" aria-labelledby="submission-description-heading">
+          <h3 id="submission-description-heading">Description</h3>
           <p className="submission-pitch">{submission.pitch}</p>
+        </section>
+
+        <section className="admin-card-section" aria-labelledby="submission-support-heading">
+          <h3 id="submission-support-heading">What you want from MUGEN</h3>
+          <p className="submission-pitch">
+            {submission.wantedSupport ?? "Not provided (legacy submission)."}
+          </p>
         </section>
 
         <section className="admin-card-section" aria-labelledby="submission-facts-heading">
@@ -236,7 +268,7 @@ export default async function AdminSubmissionDetailPage({
         </section>
 
         <section className="admin-card-section" aria-labelledby="submission-gates-heading">
-          <h3 id="submission-gates-heading">Automated quality gates</h3>
+          <h3 id="submission-gates-heading">Automated repository signals (advisory)</h3>
           <GateList gates={submission.gates} />
           {submission.checkedAt !== null ? (
             <p className="admin-hint">Checked at {formatUtcDateTime(submission.checkedAt)}.</p>
@@ -255,10 +287,16 @@ export default async function AdminSubmissionDetailPage({
                   <dd>{formatUtcDateTime(submission.reviewedAt)}</dd>
                 </>
               ) : null}
-              {submission.rejectReason !== null ? (
+              {submission.decisionMessage !== null ? (
                 <>
-                  <dt>Reason</dt>
-                  <dd>{submission.rejectReason}</dd>
+                  <dt>Decision message</dt>
+                  <dd>{submission.decisionMessage}</dd>
+                </>
+              ) : null}
+              {autoRejectReason !== null ? (
+                <>
+                  <dt>Auto-reject reason</dt>
+                  <dd>{autoRejectReason}</dd>
                 </>
               ) : null}
               {submission.curatedSummary !== null ? (
@@ -281,7 +319,7 @@ export default async function AdminSubmissionDetailPage({
         ) : (
           <AdminSubmissionReviewActions
             submissionId={submission.id}
-            fullName={submission.fullName}
+            fullName={displayName}
             checkState={submission.checkState}
             initialSummary={submission.curatedSummary ?? ""}
             initialDifficulty={submission.difficultyHint}

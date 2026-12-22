@@ -62,7 +62,7 @@ describe("submission-display helpers", () => {
         checkError: null,
         rejectReason: "Not a fit",
       }),
-    ).toContain("Not a fit");
+    ).toBe("Rejected by a curator.");
     expect(
       submissionStatusSummary({
         status: "rejected",

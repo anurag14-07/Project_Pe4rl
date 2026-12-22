@@ -8,7 +8,7 @@ test("home renders seeded repos", async ({ page }) => {
 });
 
 test("catalog operators filter by language via URL", async ({ page }) => {
-  await page.goto("/repos?language=TypeScript");
+  await page.goto("/projects?language=TypeScript");
   await expect(page).toHaveURL(/language=TypeScript/);
   const cards = page.locator(".repo-card");
   await expect(cards.first()).toBeVisible();

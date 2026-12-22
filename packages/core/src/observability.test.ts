@@ -41,7 +41,7 @@ describe("isSensitiveLogKey", () => {
     ["ipAddress", true],
     ["x-forwarded-for", true],
     ["x-real-ip", true],
-    ["emailNotifications", false],
+    ["profilePublic", false],
     ["requestId", false],
     ["method", false],
     ["path", false],

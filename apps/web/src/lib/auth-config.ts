@@ -1,5 +1,5 @@
 import type { WebEnv } from "@osquest/config";
-import type { Database } from "@osquest/db";
+import { type Database, ensureWelcomeNotification } from "@osquest/db";
 import type { NextAuthConfig, Session, User } from "next-auth";
 import GitHub from "next-auth/providers/github";
 import { z } from "zod";
@@ -147,6 +147,7 @@ export interface CreateAuthConfigInput {
 }
 
 export function createAuthConfig({ env, db }: CreateAuthConfigInput): NextAuthConfig {
+  const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   return {
     secret: env.AUTH_SECRET,
     trustHost: true,
@@ -217,6 +218,25 @@ export function createAuthConfig({ env, db }: CreateAuthConfigInput): NextAuthCo
           },
         };
         return nextSession as Session;
+      },
+    },
+    events: {
+      async signIn({ user, account }) {
+        // Welcome notification is created once per user on their next GitHub
+        // login; signed-out visitors never reach this event and get no rows.
+        if (account?.provider !== "github") return;
+        const adapterUser = user as Partial<OsQuestAdapterUser>;
+        const userId = adapterUser.id;
+        if (typeof userId !== "string" || !UUID_PATTERN.test(userId)) return;
+        try {
+          await ensureWelcomeNotification(db, { userId, now: new Date() });
+        } catch (error) {
+          // Never fail login or log provider/profile data; only the error name.
+          console.error(
+            "[auth] welcome notification failed:",
+            error instanceof Error ? error.name : "unknown",
+          );
+        }
       },
     },
   };

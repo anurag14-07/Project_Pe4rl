@@ -32,7 +32,7 @@ REQUIREMENTS
    `pnpm dev` starts Postgres (if not running), web and worker together.
 4. packages/config: zod-validated env (webEnv, workerEnv). Variables to define now:
    DATABASE_URL, GITHUB_TOKENS (comma-separated pool), AUTH_SECRET, AUTH_GITHUB_ID, AUTH_GITHUB_SECRET,
-   RESEND_API_KEY, ADMIN_GITHUB_IDS (comma-separated), REVALIDATE_SECRET, SITE_URL, LOG_LEVEL.
+   ADMIN_GITHUB_IDS (comma-separated), REVALIDATE_SECRET, SITE_URL, LOG_LEVEL.
    Mark which are required in which runtime. Provide a `.env.test` loader for tests.
 5. CI: GitHub Actions workflow that runs install (with cache), typecheck, lint, test on every push and PR,
    with a Postgres service container.

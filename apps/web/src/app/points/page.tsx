@@ -55,8 +55,8 @@ function PointsGate({
 }: Readonly<{ lede: string; notice?: string; children: ReactNode }>) {
   return (
     <div className="shell admin-gate">
-      <p className="eyebrow">Points</p>
-      <h1>Points history</h1>
+      <p className="eyebrow">EXP</p>
+      <h1>EXP history</h1>
       <p className="lede">{lede}</p>
       {notice !== undefined ? <div className="notice">{notice}</div> : null}
       {children}
@@ -112,7 +112,7 @@ export default async function PointsPage({
 
   if (access.kind === "unauthenticated") {
     return (
-      <PointsGate lede="Sign in with GitHub to see every ledger entry behind your points.">
+      <PointsGate lede="Sign in with GitHub to see every ledger entry behind your EXP.">
         <form action={signInWithGitHub}>
           <input type="hidden" name="callbackUrl" value="/points" />
           <button type="submit" className="btn btn-primary">
@@ -126,8 +126,8 @@ export default async function PointsPage({
   if (access.kind === "banned") {
     return (
       <PointsGate
-        lede="Points history is unavailable for this account."
-        notice="This account cannot view points history. If you believe this is a mistake, contact the site owner."
+        lede="EXP history is unavailable for this account."
+        notice="This account cannot view EXP history. If you believe this is a mistake, contact the site owner."
       >
         <form action={signOutOfOsQuest}>
           <button type="submit" className="btn">
@@ -149,17 +149,17 @@ export default async function PointsPage({
   return (
     <div className="shell points-page">
       <header className="page-heading">
-        <p className="eyebrow">Points</p>
-        <h1>Points history</h1>
+        <p className="eyebrow">EXP</p>
+        <h1>EXP history</h1>
         <p className="lede">
-          Every point event in your append-only ledger, including negative reversals, so your totals
+          Every EXP event in your append-only ledger, including negative reversals, so your totals
           are fully explainable.
         </p>
       </header>
 
       <dl className="facts-grid points-totals">
         <div>
-          <dt>All-time points</dt>
+          <dt>All-time EXP</dt>
           <dd className="mono">{formatPoints(totals.allTimePoints)}</dd>
         </div>
         <div>
@@ -174,7 +174,7 @@ export default async function PointsPage({
 
       <div className="notice cap-notice" role="note">
         <strong>Monthly per-repository cap:</strong> each repository can contribute at most{" "}
-        {capPoints} points to your account per UTC calendar month. Additional merged PRs in the same
+        {capPoints} EXP to your account per UTC calendar month. Additional merged PRs in the same
         repository that month earn nothing extra until the cap resets. Reversed awards stay in this
         ledger as negative rows.
       </div>
@@ -189,7 +189,7 @@ export default async function PointsPage({
         <h2 id="points-ledger-heading">Ledger entries</h2>
         {history.page.items.length === 0 ? (
           <p className="empty-state">
-            No point events yet. Merged pull requests that close claimed issues appear here.
+            No EXP events yet. Merged pull requests that close claimed issues appear here.
           </p>
         ) : (
           <ol className="points-history">
@@ -203,7 +203,7 @@ export default async function PointsPage({
                         : "point-delta mono points-positive"
                     }
                   >
-                    {formatSignedPoints(entry.points)} pts
+                    {formatSignedPoints(entry.points)} EXP
                   </span>
                   <span className="point-reason">{ledgerReasonLabel(entry.reason)}</span>
                 </div>
@@ -221,7 +221,7 @@ export default async function PointsPage({
 
       <p className="leaderboard-footnote">
         Want to know how each award is calculated? Read{" "}
-        <Link href="/how-points-work">How points work</Link> or adjust your{" "}
+        <Link href="/how-points-work">How EXP works</Link> or adjust your{" "}
         <Link href="/settings/profile">profile settings</Link>.
       </p>
     </div>

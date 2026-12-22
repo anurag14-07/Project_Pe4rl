@@ -28,7 +28,7 @@ export function IssueRow({ issue, showRepo = false, pointsEligible = true }: Iss
         {issue.bodyExcerpt !== null && issue.bodyExcerpt.length > 0 ? (
           <p className="issue-excerpt">{issue.bodyExcerpt}</p>
         ) : null}
-        {!pointsEligible ? <p className="issue-excerpt mono">No points for this repo</p> : null}
+        {!pointsEligible ? <p className="issue-excerpt mono">No EXP for this repo</p> : null}
         <ul className="issue-meta mono" aria-label="Issue facts">
           <li>#{issue.number}</li>
           <li>{formatNumber(issue.commentsCount)} comments</li>
@@ -39,7 +39,7 @@ export function IssueRow({ issue, showRepo = false, pointsEligible = true }: Iss
           <li className="rating-chip-item">
             <details className="rating-disclosure">
               <summary className="chip rating-chip" aria-describedby={reasonsId}>
-                {issue.rating} rating · {issue.points} pts
+                {issue.rating} rating · {issue.points} EXP
                 <span className="rating-chip-hint" aria-hidden="true">
                   {" "}
                   ▾
@@ -47,7 +47,7 @@ export function IssueRow({ issue, showRepo = false, pointsEligible = true }: Iss
               </summary>
               <div id={reasonsId} className="rating-reasons">
                 <p className="rating-reasons-title">
-                  Rating {issue.rating} · {issue.points} pts · source: {issue.ratingSource}
+                  Rating {issue.rating} · {issue.points} EXP · source: {issue.ratingSource}
                 </p>
                 {issue.ratingReasons.length > 0 ? (
                   <ul className="rating-reasons-list">
@@ -76,7 +76,7 @@ export function IssueRow({ issue, showRepo = false, pointsEligible = true }: Iss
         <WorkOnButton
           issueId={issue.id}
           disabled={!pointsEligible}
-          disabledReason="No points for this repo"
+          disabledReason="No EXP for this repo"
         />
         {showRepo ? (
           <Link className="issue-repo-link" href={`/repos/${owner}/${name}`}>

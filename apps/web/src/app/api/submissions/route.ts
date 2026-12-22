@@ -22,7 +22,7 @@ import {
  * database-backed user identity (non-banned), bounded JSON body, strict zod
  * validation, then the durable queued submission row + audit_log insert.
  * No GitHub API call happens here; the worker's `check-submissions` job fetches
- * facts/gates asynchronously and queues notification emails in the outbox.
+ * facts asynchronously and in-app notifications report curator decisions.
  */
 export const dynamic = "force-dynamic";
 

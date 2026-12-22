@@ -27,7 +27,7 @@ import {
 } from "@/lib/submission-display";
 
 export const metadata: Metadata = {
-  title: pageTitle("Submission review"),
+  title: pageTitle("Recommendations"),
   robots: { index: false, follow: false },
 };
 
@@ -99,7 +99,7 @@ function AdminSubmissionGate({
   children: ReactNode;
 }>) {
   return (
-    <div className="shell admin-gate">
+    <div className="shell admin-gate admin-console">
       <p className="eyebrow">Admin</p>
       <h1>{title}</h1>
       <p className="lede">{lede}</p>
@@ -112,18 +112,26 @@ function AdminSubmissionGate({
 function QueueCard({ submission }: Readonly<{ submission: SubmissionDetail }>) {
   const failedGates = submission.gates.filter((gate) => !gate.passed);
   const passedGates = submission.gates.length - failedGates.length;
+  const displayName = submission.projectName ?? submission.fullName;
   return (
     <article className="admin-card" aria-labelledby={`submission-${submission.id}`}>
       <div className="admin-card-header">
         <h2 id={`submission-${submission.id}`}>
           <Link href={`/admin/submissions/${submission.id}`} className="admin-card-title-link">
-            {submission.fullName}
+            {displayName}
           </Link>
         </h2>
         <Link className="btn btn-small" href={`/admin/submissions/${submission.id}`}>
-          {submission.status === "pending" ? "Review submission" : "View details"}
+          {submission.status === "pending" ? "Review recommendation" : "View details"}
         </Link>
       </div>
+
+      <p className="admin-hint mono">
+        {submission.fullName} ·{" "}
+        <a href={submission.repoUrl} target="_blank" rel="noopener noreferrer">
+          View on GitHub <span aria-hidden="true">↗</span>
+        </a>
+      </p>
 
       <p className="submission-summary">{submissionStatusSummary(submission)}</p>
 
@@ -134,7 +142,7 @@ function QueueCard({ submission }: Readonly<{ submission: SubmissionDetail }>) {
         <li className="chip">submitted: {formatUtcDateTime(submission.createdAt)}</li>
         {submission.gates.length > 0 ? (
           <li className="chip">
-            gates: {passedGates}/{submission.gates.length} passed
+            signals: {passedGates}/{submission.gates.length} passed
           </li>
         ) : null}
         {submission.submitterDeclaredMaintainer ? (
@@ -144,12 +152,20 @@ function QueueCard({ submission }: Readonly<{ submission: SubmissionDetail }>) {
 
       {failedGates.length > 0 ? (
         <p className="claim-reason">
-          Failed gates: {failedGates.map((gate) => gate.gate).join(", ")}
+          Advisory signals: {failedGates.map((gate) => gate.gate).join(", ")} — review before
+          deciding.
         </p>
       ) : null}
 
-      <section className="admin-card-section" aria-label="Pitch">
-        <h3>Pitch</h3>
+      {submission.wantedSupport !== null ? (
+        <section className="admin-card-section" aria-label="What you want from MUGEN">
+          <h3>What you want from MUGEN</h3>
+          <p className="submission-pitch">{truncateText(submission.wantedSupport, 240)}</p>
+        </section>
+      ) : null}
+
+      <section className="admin-card-section" aria-label="Description">
+        <h3>Description</h3>
         <p className="submission-pitch">{truncateText(submission.pitch, 320)}</p>
       </section>
     </article>
@@ -187,7 +203,7 @@ export default async function AdminSubmissionsPage({
   if (access.kind === "unauthenticated") {
     return (
       <AdminSubmissionGate
-        title="Submission review"
+        title="Recommendations"
         lede="Sign in with GitHub to review submitted repositories."
       >
         <form action={signInWithGitHub}>
@@ -203,9 +219,9 @@ export default async function AdminSubmissionsPage({
   if (access.kind === "forbidden") {
     return (
       <AdminSubmissionGate
-        title="Submission review"
-        lede="Submission review is limited to approved MUGEN reviewers and administrators."
-        notice="This GitHub account does not have submission review access. If you believe this is a mistake, contact the site owner."
+        title="Recommendations"
+        lede="Recommendations are limited to approved MUGEN reviewers and administrators."
+        notice="This GitHub account does not have recommendation review access. If you believe this is a mistake, contact the site owner."
       >
         <form action={signOutOfOsQuest}>
           <button type="submit" className="btn">
@@ -225,11 +241,11 @@ export default async function AdminSubmissionsPage({
   const tabs = buildTabs(counts);
 
   return (
-    <div className="shell">
+    <div className="shell admin-console">
       <div className="admin-heading">
         <div>
           <p className="eyebrow">Admin</p>
-          <h1>Submission review</h1>
+          <h1>Recommendations</h1>
         </div>
         <form action={signOutOfOsQuest} className="admin-session">
           <span className="mono">
@@ -244,8 +260,9 @@ export default async function AdminSubmissionsPage({
       <AdminNav current="submissions" isAdmin={access.actor.role === "admin"} />
 
       <p className="lede">
-        Oldest submissions appear first. Every submission is checked automatically before it reaches
-        this queue; approve to list and ingest, or reject with a reason.
+        Oldest recommendations appear first. Every submission is checked automatically before it
+        reaches this queue. Advisory repository signals warn you, but every decision needs a message
+        that reaches the owner&apos;s in-app inbox.
       </p>
 
       <nav className="admin-tabs" aria-label="Submission status">
@@ -264,7 +281,7 @@ export default async function AdminSubmissionsPage({
       {counts.autoRejected > 0 ? (
         <p className="admin-hint">
           {counts.autoRejected} of {counts.rejected} rejected submissions were auto-rejected by the
-          quality gates.
+          automated repository check.
         </p>
       ) : null}
 
@@ -279,10 +296,10 @@ export default async function AdminSubmissionsPage({
           <h2>Nothing in this queue</h2>
           <p>
             {params.status === "pending"
-              ? "No submissions are waiting for review."
+              ? "No recommendations are waiting for review."
               : params.status === "approved"
-                ? "No submissions have been approved yet."
-                : "No submissions have been rejected yet."}
+                ? "No recommendations have been selected yet."
+                : "No recommendations have been rejected yet."}
           </p>
         </div>
       ) : (

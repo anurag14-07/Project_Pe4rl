@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
-import type { ReactNode } from "react";
-import { NotificationToast } from "@/components/NotificationToast";
+import { type ReactNode, Suspense } from "react";
+import { AnalyticsBeacon } from "@/components/AnalyticsBeacon";
+import { PageEnter } from "@/components/PageEnter";
+import { PaperBackground } from "@/components/PaperBackground";
 import { PaperFooter } from "@/components/PaperFooter";
-import { SiteDock } from "@/components/SiteDock";
 import { SiteHeader } from "@/components/SiteHeader";
-import { getAdminActor } from "@/lib/admin-auth";
+import { ViewerFooterAdminLink, ViewerSiteHeader } from "@/components/ViewerChrome";
 import { pageTitle, SITE_NAME, SITE_TAGLINE, siteUrl } from "@/lib/site";
 import "./globals.css";
 import "./paper.css";
@@ -27,26 +28,30 @@ export const metadata: Metadata = {
 export default async function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   // A fresh proxy nonce is attached to every request, so pages cannot be
   // statically pre-rendered without one. Data stays cached in `unstable_cache`
-  // (home/trending/leaderboard/repo tags); only the HTML shell is dynamic.
+  // (home/trending/leaderboard/repo tags); only the HTML shell is dynamic and
+  // personalized slots stream in behind Suspense.
   await connection();
-  // This is only a navigation shortcut; the /admin pages and APIs keep their
-  // own fresh authorization checks. Fail closed so a lookup error never breaks
-  // public pages or exposes the shortcut.
-  const adminActor = await getAdminActor().catch(() => null);
-  const showAdminPanel = adminActor?.kind === "admin";
   return (
     <html lang="en">
       <body className="paper-body">
+        <PaperBackground />
         <a className="skip-link" href="#main">
           Skip to content
         </a>
-        <SiteHeader showAdminPanel={showAdminPanel} />
+        <Suspense fallback={<SiteHeader pending />}>
+          <ViewerSiteHeader />
+        </Suspense>
         <main id="main" className="site-main">
-          {children}
+          <PageEnter>{children}</PageEnter>
         </main>
-        <PaperFooter showAdminPanel={showAdminPanel} />
-        <SiteDock showAdminPanel={showAdminPanel} />
-        <NotificationToast />
+        <PaperFooter
+          adminLink={
+            <Suspense fallback={null}>
+              <ViewerFooterAdminLink />
+            </Suspense>
+          }
+        />
+        <AnalyticsBeacon />
       </body>
     </html>
   );

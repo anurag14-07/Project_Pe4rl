@@ -51,9 +51,7 @@ export function submissionStatusSummary(
     case "approved":
       return "Approved and listed by a curator.";
     case "rejected":
-      return submission.rejectReason !== null
-        ? `Rejected by a curator: ${submission.rejectReason}`
-        : "Rejected by a curator.";
+      return "Rejected by a curator.";
     case "auto_rejected":
       return submission.rejectReason !== null
         ? `Automatically rejected: ${submission.rejectReason}`

@@ -228,3 +228,40 @@ export async function checkRevalidateRateLimit(
     options,
   );
 }
+
+export async function checkAnalyticsCollectRateLimit(
+  db: Database,
+  input: { readonly ip: string },
+  options: { readonly now?: Date } = {},
+): Promise<RateLimitDecision> {
+  return consumeWebRateLimits(
+    db,
+    [
+      {
+        scope: "analytics-collect-ip",
+        identifier: input.ip,
+        policy: RATE_LIMITS.analyticsCollectPerIp,
+      },
+    ],
+    options,
+  );
+}
+
+export async function checkAnalyticsReadRateLimit(
+  db: Database,
+  input: { readonly userId: string; readonly ip: string },
+  options: { readonly now?: Date } = {},
+): Promise<RateLimitDecision> {
+  return consumeWebRateLimits(
+    db,
+    [
+      { scope: "analytics-read-ip", identifier: input.ip, policy: RATE_LIMITS.analyticsReadPerIp },
+      {
+        scope: "analytics-read-user",
+        identifier: input.userId,
+        policy: RATE_LIMITS.analyticsReadPerUser,
+      },
+    ],
+    options,
+  );
+}

@@ -23,6 +23,8 @@ try {
 const NOW = new Date("2026-12-17T12:00:00Z");
 const PITCH =
   "A carefully written pitch about a repository that helps newcomers contribute safely.";
+const PROJECT_NAME = "Octo Tool";
+const WANTED_SUPPORT = "More newcomer issues and help triaging pull requests.";
 
 let nextGithubId = 900_000_000_000n;
 function nextGithubIdString(): string {
@@ -57,6 +59,8 @@ async function seedSubmission(
     userId,
     repoUrl,
     pitch: PITCH,
+    projectName: PROJECT_NAME,
+    wantedSupport: WANTED_SUPPORT,
     now: NOW,
   });
   if (created.kind !== "created") {
@@ -104,7 +108,7 @@ describe.runIf(hasTestDb)("check-submissions integration", () => {
   });
 
   it("fetches facts once and stores passed gates for a passing submission", async () => {
-    const user = await seedUser(handle);
+    const user = await seedUser(handle, { login: "octocat" });
     const id = await seedSubmission(handle, user.userId, "https://github.com/OctoCat/Good-Repo/");
     fake.repos.set(
       "octocat/good-repo",
@@ -144,8 +148,8 @@ describe.runIf(hasTestDb)("check-submissions integration", () => {
     expect(again.claimed).toBe(0);
   });
 
-  it("auto-rejects failing gates with a specific reason", async () => {
-    const user = await seedUser(handle, { email: "submitter@example.com" });
+  it("stores failed quality gates as advisory warnings instead of auto-rejecting", async () => {
+    const user = await seedUser(handle, { login: "octocat", email: "submitter@example.com" });
     const id = await seedSubmission(handle, user.userId, "https://github.com/octocat/bad-repo");
     fake.repos.set(
       "octocat/bad-repo",
@@ -161,19 +165,19 @@ describe.runIf(hasTestDb)("check-submissions integration", () => {
 
     const runtime = makeRuntime(handle, fake);
     const stats = await runtime.runner.run("check-submissions", {});
-    expect(stats.autoRejected).toBe(1);
-    expect(stats.checked).toBe(0);
+    expect(stats.autoRejected).toBe(0);
+    expect(stats.checked).toBe(1);
 
     const detail = await getSubmissionForReview(handle.db, { submissionId: id });
-    expect(detail?.status).toBe("auto_rejected");
+    expect(detail?.status).toBe("pending");
     expect(detail?.checkState).toBe("checked");
-    expect(detail?.rejectReason).toBe("The repository is archived.");
+    expect(detail?.rejectReason).toBeNull();
     const archivedGate = detail?.gates.find((gate) => gate.gate === "not_archived");
     expect(archivedGate?.passed).toBe(false);
   });
 
-  it("treats a missing README as a failed gate", async () => {
-    const user = await seedUser(handle, { email: null });
+  it("treats a missing README as an advisory failed gate", async () => {
+    const user = await seedUser(handle, { login: "octocat", email: null });
     const id = await seedSubmission(handle, user.userId, "https://github.com/octocat/no-readme");
     fake.repos.set(
       "octocat/no-readme",
@@ -183,12 +187,14 @@ describe.runIf(hasTestDb)("check-submissions integration", () => {
     const runtime = makeRuntime(handle, fake);
     await runtime.runner.run("check-submissions", {});
     const detail = await getSubmissionForReview(handle.db, { submissionId: id });
-    expect(detail?.status).toBe("auto_rejected");
-    expect(detail?.rejectReason).toBe("No README file was found on the default branch.");
+    expect(detail?.status).toBe("pending");
+    expect(detail?.checkState).toBe("checked");
+    expect(detail?.rejectReason).toBeNull();
+    expect(detail?.gates.find((gate) => gate.gate === "readme")?.passed).toBe(false);
   });
 
-  it("records a failed fetch per item and keeps processing the batch", async () => {
-    const user = await seedUser(handle);
+  it("auto-rejects private or missing repositories without recording a failure", async () => {
+    const user = await seedUser(handle, { login: "octocat" });
     const missing = await seedSubmission(handle, user.userId, "https://github.com/octocat/missing");
     const good = await seedSubmission(handle, user.userId, "https://github.com/octocat/present");
     fake.repos.set(
@@ -200,19 +206,81 @@ describe.runIf(hasTestDb)("check-submissions integration", () => {
     const runtime = makeRuntime(handle, fake);
     const stats = await runtime.runner.run("check-submissions", {});
     expect(stats.claimed).toBe(2);
+    expect(stats.failed).toBe(0);
+    expect(stats.autoRejected).toBe(1);
+    expect(stats.checked).toBe(1);
+
+    const rejected = await getSubmissionForReview(handle.db, { submissionId: missing });
+    expect(rejected?.status).toBe("auto_rejected");
+    expect(rejected?.checkState).toBe("checked");
+    expect(rejected?.rejectReason).toBe("Private repositories can't be submitted.");
+    const checked = await getSubmissionForReview(handle.db, { submissionId: good });
+    expect(checked?.status).toBe("pending");
+    expect(checked?.checkState).toBe("checked");
+  });
+
+  it("auto-rejects ownership mismatches before calling GitHub", async () => {
+    const user = await seedUser(handle, { login: "not-octocat" });
+    const id = await seedSubmission(
+      handle,
+      user.userId,
+      "https://github.com/not-octocat/owned-elsewhere",
+    );
+    // Simulate a row whose owner no longer matches the submitter (for example a
+    // rename or legacy row): the worker must re-check ownership before GitHub.
+    await handle.pool.query(
+      `UPDATE submissions
+       SET owner = 'octocat', name = 'owned-elsewhere', repo_url = 'https://github.com/octocat/owned-elsewhere'
+       WHERE id = $1`,
+      [id],
+    );
+    const runtime = makeRuntime(handle, fake);
+    const stats = await runtime.runner.run("check-submissions", {});
+    expect(stats.autoRejected).toBe(1);
+    expect(stats.checked).toBe(0);
+    expect(fake.calls).toEqual([]);
+    const detail = await getSubmissionForReview(handle.db, { submissionId: id });
+    expect(detail?.status).toBe("auto_rejected");
+    expect(detail?.checkState).toBe("checked");
+    expect(detail?.rejectReason).toBe("You do not own this repository.");
+  });
+
+  it("records an unexpected fetch failure per item and keeps processing the batch", async () => {
+    const user = await seedUser(handle, { login: "octocat" });
+    const first = await seedSubmission(handle, user.userId, "https://github.com/octocat/one");
+    const second = await seedSubmission(handle, user.userId, "https://github.com/octocat/two");
+    void first;
+    void second;
+    // Force a non-404 error from the fake client for one item while the other succeeds.
+    fake.repos.set(
+      "octocat/one",
+      makeRepoFacts({ owner: "octocat", name: "one", openIssuesCount: 5 }),
+    );
+    fake.readmes.set("octocat/one", "# One\n\nDocs.");
+    const originalGetRepo = fake.getRepo.bind(fake);
+    fake.getRepo = async (owner: string, name: string) => {
+      if (owner.toLowerCase() === "octocat" && name.toLowerCase() === "two") {
+        throw new Error("GitHub returned an unexpected 500");
+      }
+      return originalGetRepo(owner, name);
+    };
+
+    const runtime = makeRuntime(handle, fake);
+    const stats = await runtime.runner.run("check-submissions", {});
+    expect(stats.claimed).toBe(2);
     expect(stats.failed).toBe(1);
     expect(stats.checked).toBe(1);
 
-    const failed = await getSubmissionForReview(handle.db, { submissionId: missing });
+    const failed = await getSubmissionForReview(handle.db, { submissionId: second });
     expect(failed?.status).toBe("pending");
     expect(failed?.checkState).toBe("failed");
-    expect(failed?.checkError).toBe("Repository not found on GitHub (or it is private).");
-    const checked = await getSubmissionForReview(handle.db, { submissionId: good });
+    expect(failed?.checkError).toBe("GitHub returned an unexpected 500");
+    const checked = await getSubmissionForReview(handle.db, { submissionId: first });
     expect(checked?.checkState).toBe("checked");
   });
 
   it("reclaims a stale checking row and uses stored rows on not-modified repo responses", async () => {
-    const user = await seedUser(handle);
+    const user = await seedUser(handle, { login: "octocat" });
     const id = await seedSubmission(handle, user.userId, "https://github.com/octocat/cached");
     await handle.pool.query("UPDATE submissions SET check_state = 'checking' WHERE id = $1", [id]);
     const updated = await handle.pool.query<{ updated_at: Date }>(

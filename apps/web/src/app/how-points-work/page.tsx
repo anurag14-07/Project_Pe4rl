@@ -4,8 +4,8 @@ import { readRulesMarkdown } from "@/lib/rules";
 import { canonicalUrl, pageTitle } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: pageTitle("How points work"),
-  description: "Issue ratings, points, caps, reversals, trending and tiers — the full MUGEN rules.",
+  title: pageTitle("How EXP works"),
+  description: "Issue ratings, EXP, caps, reversals, trending and tiers — the full MUGEN rules.",
   alternates: { canonical: canonicalUrl("/how-points-work") },
 };
 
@@ -127,7 +127,7 @@ export default async function HowPointsWorkPage() {
   const markdown = await readRulesMarkdown();
   return (
     <div className="shell prose">
-      <h1>How points work</h1>
+      <h1>How EXP works</h1>
       <RulesContent markdown={markdown} />
     </div>
   );

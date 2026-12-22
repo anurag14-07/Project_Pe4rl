@@ -221,9 +221,13 @@ export async function getCatalogPage(
   return { items: page.items.map(toRepoCard), nextCursor: page.nextCursor };
 }
 
-export async function getFacets(): Promise<RepoFilterOptions> {
-  return getRepoFilterOptions(getDb());
-}
+const fetchFacets = unstable_cache(
+  async (): Promise<RepoFilterOptions> => getRepoFilterOptions(getDb()),
+  ["repo-filter-facets"],
+  { tags: ["home"], revalidate: 120 },
+);
+
+export const getFacets = cache(async (): Promise<RepoFilterOptions> => fetchFacets());
 
 export async function getIssuesExplorer(
   input: Parameters<typeof listIssues>[1],

@@ -1,18 +1,26 @@
 import {
+  evaluateSubmissionOwnership,
   MIN_SUBMISSION_OPEN_ISSUES,
   parseSubmissionRepoUrl,
   SUBMISSION_GATES,
   type SubmissionGateResult,
   type SubmissionRepoFacts,
+  submissionDecisionMessageSchema,
   submissionPitchSchema,
+  submissionProjectNameSchema,
   submissionRepoFactsSchema,
+  submissionWantedSupportSchema,
 } from "@osquest/core";
 import { and, asc, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../client";
 import { auditLog, repoIngestionQueue, repos, submissions, users } from "../schema";
 import { decodeCursor, encodeCursor, parseInput, QueryInputError, UUID_REGEX } from "./cursor";
+import { insertUserNotification } from "./notification-outbox";
 import type { Page } from "./repos";
+
+/** Postgres NOTIFY channel fired when a queued submission is inserted. */
+export const SUBMISSION_QUEUED_CHANNEL = "submission_queued";
 
 /**
  * Submission and curator decision persistence.
@@ -33,7 +41,6 @@ const uuidSchema = z.string().regex(UUID_REGEX, "must be a UUID");
 const validDateSchema = z
   .date()
   .refine((value) => !Number.isNaN(value.getTime()), "must be a valid Date");
-const reasonSchema = z.string().trim().min(1, "a reason is required").max(1000);
 const curatedSummarySchema = z.string().trim().max(10_000).nullable().optional();
 const difficultyHintSchema = z.enum(["easy", "medium", "hard"]).nullable().optional();
 const difficultyHintCountSchema = z.number().int().min(1).max(500).nullable().optional();
@@ -64,6 +71,9 @@ export interface SubmissionRecord {
   readonly curatedSummary: string | null;
   readonly difficultyHint: "easy" | "medium" | "hard" | null;
   readonly difficultyHintIssueCount: number | null;
+  readonly projectName: string | null;
+  readonly wantedSupport: string | null;
+  readonly decisionMessage: string | null;
 }
 
 export interface SubmissionDetail extends SubmissionRecord {
@@ -105,6 +115,9 @@ function toSubmissionRecord(row: typeof submissions.$inferSelect): SubmissionRec
     curatedSummary: row.curatedSummary,
     difficultyHint: row.difficultyHint,
     difficultyHintIssueCount: row.difficultyHintIssueCount,
+    projectName: row.projectName,
+    wantedSupport: row.wantedSupport,
+    decisionMessage: row.decisionMessage,
   };
 }
 
@@ -136,6 +149,8 @@ const createSubmissionSchema = z
     userId: uuidSchema,
     repoUrl: z.string().max(500),
     pitch: submissionPitchSchema,
+    projectName: submissionProjectNameSchema,
+    wantedSupport: submissionWantedSupportSchema,
     submitterDeclaredMaintainer: z.boolean().default(false),
     now: validDateSchema,
   })
@@ -151,6 +166,7 @@ export type CreateSubmissionResult =
   | { readonly kind: "created"; readonly submission: SubmissionRecord }
   | { readonly kind: "user_not_found" }
   | { readonly kind: "user_banned" }
+  | { readonly kind: "not_owner"; readonly message: string }
   | { readonly kind: "invalid_repo_url"; readonly error: string }
   | { readonly kind: "already_pending"; readonly existingSubmissionId: string | null }
   | { readonly kind: "already_listed"; readonly repoId: string }
@@ -194,12 +210,23 @@ export async function createSubmission(
   try {
     return await db.transaction(async (tx) => {
       const [user] = await tx
-        .select({ id: users.id, bannedAt: users.bannedAt })
+        .select({ id: users.id, login: users.login, bannedAt: users.bannedAt })
         .from(users)
         .where(eq(users.id, parsed.userId))
         .for("update");
       if (user === undefined) return { kind: "user_not_found" as const };
       if (user.bannedAt !== null) return { kind: "user_banned" as const };
+
+      const ownership = evaluateSubmissionOwnership({
+        owner,
+        submitterLogin: user.login,
+      });
+      if (!ownership.owned) {
+        return {
+          kind: "not_owner" as const,
+          message: ownership.message ?? "You do not own this repository.",
+        };
+      }
 
       const [listedRepo] = await tx
         .select({ id: repos.id })
@@ -259,6 +286,8 @@ export async function createSubmission(
           owner,
           name,
           pitch: parsed.pitch,
+          projectName: parsed.projectName,
+          wantedSupport: parsed.wantedSupport,
           submitterDeclaredMaintainer: parsed.submitterDeclaredMaintainer,
           status: "pending",
           checkState: "queued",
@@ -273,7 +302,9 @@ export async function createSubmission(
         meta: {
           repoUrl: normalizedUrl,
           fullName,
+          projectName: parsed.projectName,
           pitchLength: parsed.pitch.length,
+          wantedSupportLength: parsed.wantedSupport.length,
           submitterDeclaredMaintainer: parsed.submitterDeclaredMaintainer,
           checkState: "queued",
         },
@@ -517,6 +548,7 @@ const approveSubmissionSchema = z
   .object({
     submissionId: uuidSchema,
     actorId: uuidSchema,
+    message: submissionDecisionMessageSchema,
     now: validDateSchema,
     curatedSummary: curatedSummarySchema,
     difficultyHint: difficultyHintSchema,
@@ -715,6 +747,7 @@ export async function approveSubmission(
         curatedSummary,
         difficultyHint,
         difficultyHintIssueCount,
+        decisionMessage: parsed.message,
         reviewedBy: actor.id,
         reviewedAt: now,
       })
@@ -723,6 +756,17 @@ export async function approveSubmission(
     if (updatedSubmission === undefined) {
       throw new Error("Submission approval update returned no row");
     }
+
+    await insertUserNotification(tx, {
+      userId: submission.submittedBy,
+      kind: "admin_message",
+      dedupeKey: `submission_decision:${submission.id}:approved`,
+      title: "Your project was selected",
+      body: parsed.message,
+      href: "/my-repo",
+      payload: { submissionId: submission.id, decision: "approved" },
+      createdAt: now,
+    });
 
     await insertSubmissionAudit(tx, {
       actorId: actor.id,
@@ -734,6 +778,7 @@ export async function approveSubmission(
         curatedSummary,
         difficultyHint,
         difficultyHintIssueCount,
+        decisionMessageLength: parsed.message.length,
         actorLogin: actor.login,
       },
     });
@@ -765,7 +810,7 @@ const rejectSubmissionSchema = z
   .object({
     submissionId: uuidSchema,
     actorId: uuidSchema,
-    reason: reasonSchema,
+    message: submissionDecisionMessageSchema,
     now: validDateSchema,
   })
   .strict();
@@ -818,7 +863,8 @@ export async function rejectSubmission(
       .update(submissions)
       .set({
         status: "rejected",
-        rejectReason: parsed.reason,
+        rejectReason: parsed.message,
+        decisionMessage: parsed.message,
         reviewedBy: actor.id,
         reviewedAt: parsed.now,
       })
@@ -828,13 +874,24 @@ export async function rejectSubmission(
 
     const fullName = `${submission.owner}/${submission.name}`;
 
+    await insertUserNotification(tx, {
+      userId: submission.submittedBy,
+      kind: "admin_message",
+      dedupeKey: `submission_decision:${submission.id}:rejected`,
+      title: "Update on your project submission",
+      body: parsed.message,
+      href: "/my-repo",
+      payload: { submissionId: submission.id, decision: "rejected" },
+      createdAt: parsed.now,
+    });
+
     await insertSubmissionAudit(tx, {
       actorId: actor.id,
       action: "submission.rejected",
       target: submission.id,
       meta: {
         fullName,
-        reason: parsed.reason,
+        reason: parsed.message,
         actorLogin: actor.login,
       },
     });
@@ -1012,6 +1069,46 @@ export async function getSubmissionForReview(
     .limit(1);
   if (row === undefined) return null;
   return { ...toSubmissionRecord(row.submission), submitterLogin: row.login };
+}
+
+const getSubmissionStatusSchema = z
+  .object({ submissionId: uuidSchema, userId: uuidSchema })
+  .strict();
+export type GetSubmissionStatusInput = z.input<typeof getSubmissionStatusSchema>;
+
+export interface SubmissionStatusRecord {
+  readonly id: string;
+  readonly status: SubmissionStatus;
+  readonly checkState: SubmissionCheckState;
+  readonly rejectReason: string | null;
+  readonly projectName: string | null;
+  readonly decisionMessage: string | null;
+  readonly updatedAt: Date;
+}
+
+/**
+ * Owner-scoped live status for the My repo form poller. Returns null when the
+ * submission does not exist or belongs to another user.
+ */
+export async function getSubmissionStatusForUser(
+  db: Database,
+  input: GetSubmissionStatusInput,
+): Promise<SubmissionStatusRecord | null> {
+  const parsed = parseInput(getSubmissionStatusSchema, input);
+  const [row] = await db
+    .select({
+      id: submissions.id,
+      status: submissions.status,
+      checkState: submissions.checkState,
+      rejectReason: submissions.rejectReason,
+      projectName: submissions.projectName,
+      decisionMessage: submissions.decisionMessage,
+      updatedAt: submissions.updatedAt,
+    })
+    .from(submissions)
+    .where(and(eq(submissions.id, parsed.submissionId), eq(submissions.submittedBy, parsed.userId)))
+    .limit(1);
+  return row ?? null;
 }
 
 /**

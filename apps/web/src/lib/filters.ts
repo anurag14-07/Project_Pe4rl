@@ -6,13 +6,13 @@ export const ISSUES_PAGE_SIZE = 30;
 
 export type SearchParamsInput = Readonly<Record<string, string | string[] | undefined>>;
 
-function firstValue(input: SearchParamsInput, key: string): string | undefined {
+export function firstValue(input: SearchParamsInput, key: string): string | undefined {
   const value = input[key];
   if (Array.isArray(value)) return value[0];
   return value;
 }
 
-function recordOf(input: SearchParamsInput): Record<string, string> {
+export function recordOf(input: SearchParamsInput): Record<string, string> {
   const record: Record<string, string> = {};
   for (const key of Object.keys(input)) {
     const value = firstValue(input, key);
@@ -123,4 +123,22 @@ export function pageHref(
   cursor: string | null,
 ): string {
   return `${path}${buildQuery(params, cursor)}`;
+}
+
+/**
+ * Canonical `/projects` URL for parsed catalog parameters. Empty and default
+ * values are omitted so equivalent filters share one shareable URL.
+ */
+export function repoCatalogHref(params: Partial<RepoCatalogParams>, path = "/projects"): string {
+  return `${path}${buildQuery({
+    q: params.q,
+    language: params.language,
+    topic: params.topic,
+    license: params.license,
+    minStars: params.minStars,
+    beginner: params.beginner === true ? true : undefined,
+    pushedWithinDays: params.pushedWithinDays,
+    sort: params.sort !== undefined && params.sort !== "trending" ? params.sort : undefined,
+    cursor: params.cursor,
+  })}`;
 }

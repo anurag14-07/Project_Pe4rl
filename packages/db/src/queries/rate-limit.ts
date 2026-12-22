@@ -108,5 +108,8 @@ export const RATE_LIMITS = {
   accountDeletePerIp: { limit: 10, windowSeconds: 60 * 60 },
   adminMutationPerUser: { limit: 60, windowSeconds: 60 },
   adminMutationPerIp: { limit: 120, windowSeconds: 60 },
+  analyticsCollectPerIp: { limit: 120, windowSeconds: 60 },
+  analyticsReadPerUser: { limit: 240, windowSeconds: 60 },
+  analyticsReadPerIp: { limit: 240, windowSeconds: 60 },
   revalidatePerIp: { limit: 60, windowSeconds: 60 },
 } as const satisfies Record<string, RateLimitPolicy>;

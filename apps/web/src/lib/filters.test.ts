@@ -5,6 +5,7 @@ import {
   parseRepoCatalogParams,
   parseRepoIssuesParams,
   ratingRangeBounds,
+  repoCatalogHref,
 } from "./filters";
 
 describe("repo catalog params", () => {
@@ -89,6 +90,39 @@ describe("buildQuery", () => {
       "?language=Go&beginner=1&cursor=abc",
     );
     expect(buildQuery({ language: undefined }, null)).toBe("");
+  });
+});
+
+describe("repoCatalogHref", () => {
+  it("builds a canonical Projects URL omitting empty and default params", () => {
+    expect(repoCatalogHref(parseRepoCatalogParams({}))).toBe("/projects");
+    expect(repoCatalogHref(parseRepoCatalogParams({ sort: "trending", beginner: "0" }))).toBe(
+      "/projects",
+    );
+  });
+
+  it("keeps every recognized filter and cursor, and encodes values", () => {
+    const href = repoCatalogHref(
+      parseRepoCatalogParams({
+        q: "hello world",
+        language: "TypeScript",
+        topic: "cli-tools",
+        license: "MIT",
+        minStars: "250",
+        beginner: "1",
+        pushedWithinDays: "90",
+        sort: "stars",
+        cursor: "abc+/=",
+        ignored: "drop-me",
+      }),
+    );
+    expect(href).toBe(
+      "/projects?q=hello+world&language=TypeScript&topic=cli-tools&license=MIT&minStars=250&beginner=1&pushedWithinDays=90&sort=stars&cursor=abc%2B%2F%3D",
+    );
+  });
+
+  it("supports a custom base path", () => {
+    expect(repoCatalogHref({ language: "Go" }, "/admin/repos")).toBe("/admin/repos?language=Go");
   });
 });
 

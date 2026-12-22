@@ -37,7 +37,7 @@ function SystemGate({
   children: ReactNode;
 }>) {
   return (
-    <div className="shell admin-gate">
+    <div className="shell admin-gate admin-console">
       <p className="eyebrow">Admin system</p>
       <h1>{title}</h1>
       <p className="lede">{lede}</p>
@@ -201,7 +201,7 @@ export default async function AdminSystemPage() {
   ]);
 
   return (
-    <div className="shell">
+    <div className="shell admin-console">
       <div className="admin-heading">
         <div>
           <p className="eyebrow">Admin system</p>

@@ -87,7 +87,7 @@ function SubmissionsGate({
 }>) {
   return (
     <div className="shell admin-gate">
-      <p className="eyebrow">My submissions</p>
+      <p className="eyebrow">My repo</p>
       <h1>{title}</h1>
       <p className="lede">{lede}</p>
       {notice !== undefined ? <div className="notice">{notice}</div> : null}
@@ -98,6 +98,15 @@ function SubmissionsGate({
 
 function SubmissionCard({ submission }: Readonly<{ submission: SubmissionRecord }>) {
   const headingId = `submission-${submission.id}-heading`;
+  const displayName = submission.projectName ?? submission.fullName;
+  const curatorMessage =
+    submission.decisionMessage !== null && submission.status !== "pending"
+      ? submission.decisionMessage
+      : null;
+  const showRejectReason =
+    submission.rejectReason !== null &&
+    submission.rejectReason !== curatorMessage &&
+    (submission.status === "auto_rejected" || submission.status === "rejected");
   return (
     <article className="admin-card" aria-labelledby={headingId}>
       <div className="admin-card-header">
@@ -108,7 +117,7 @@ function SubmissionCard({ submission }: Readonly<{ submission: SubmissionRecord 
             rel="noopener noreferrer"
             className="admin-card-title-link"
           >
-            {submission.fullName}
+            {displayName}
             <span aria-hidden="true"> ↗</span>
           </a>
         </h2>
@@ -116,6 +125,10 @@ function SubmissionCard({ submission }: Readonly<{ submission: SubmissionRecord 
           {SUBMISSION_STATUS_LABELS[submission.status]}
         </span>
       </div>
+
+      {submission.projectName !== null ? (
+        <p className="admin-hint mono">{submission.fullName}</p>
+      ) : null}
 
       <ul className="chip-row admin-chips" aria-label="Submission status">
         <li className="chip">Submitted {formatUtcDateTime(submission.createdAt)}</li>
@@ -129,18 +142,47 @@ function SubmissionCard({ submission }: Readonly<{ submission: SubmissionRecord 
 
       <p className="submission-summary">{submissionStatusSummary(submission)}</p>
 
-      <section className="admin-card-section" aria-label="Pitch">
-        <h3>Your pitch</h3>
+      {curatorMessage !== null ? (
+        <section className="admin-card-section" aria-label="Curator message">
+          <h3>Message from the curator</h3>
+          <p className="submission-pitch">{curatorMessage}</p>
+        </section>
+      ) : null}
+      {showRejectReason ? (
+        <section
+          className="admin-card-section"
+          aria-label={
+            submission.status === "auto_rejected" ? "Automatic check result" : "Curator message"
+          }
+        >
+          <h3>
+            {submission.status === "auto_rejected"
+              ? "Automatic check result"
+              : "Message from the curator"}
+          </h3>
+          <p className="submission-pitch">{submission.rejectReason}</p>
+        </section>
+      ) : null}
+
+      {submission.wantedSupport !== null ? (
+        <section className="admin-card-section" aria-label="What you want from MUGEN">
+          <h3>What you want from MUGEN</h3>
+          <p className="submission-pitch">{submission.wantedSupport}</p>
+        </section>
+      ) : null}
+
+      <section className="admin-card-section" aria-label="Description">
+        <h3>Description</h3>
         <p className="submission-pitch">{submission.pitch}</p>
       </section>
 
       {submission.gates.length > 0 ? (
-        <section className="admin-card-section" aria-label="Automated repository checks">
-          <h3>Automated repository checks</h3>
+        <section className="admin-card-section" aria-label="Automated repository signals">
+          <h3>Automated repository signals (advisory)</h3>
           <ul className="gate-list">
             {submission.gates.map((gate) => (
               <li key={gate.gate} data-passed={gate.passed}>
-                <span className="mono">{gate.gate}</span>: {gate.passed ? "pass" : "fail"} —{" "}
+                <span className="mono">{gate.gate}</span>: {gate.passed ? "pass" : "warning"} —{" "}
                 {gate.passed ? "Passed." : truncateText(gate.message, 300)}
               </li>
             ))}
@@ -160,7 +202,7 @@ export default async function MySubmissionsPage({
     return (
       <SubmissionsGate
         title="My submissions"
-        lede="Sign in with GitHub to track the repositories you have suggested."
+        lede="Sign in with GitHub to track the repositories you have shared."
       >
         <form action={signInWithGitHub}>
           <input type="hidden" name="callbackUrl" value="/my/submissions" />
@@ -195,7 +237,7 @@ export default async function MySubmissionsPage({
     <div className="shell">
       <div className="admin-heading">
         <div>
-          <p className="eyebrow">My submissions</p>
+          <p className="eyebrow">My repo</p>
           <h1>My submissions</h1>
         </div>
         <form action={signOutOfOsQuest} className="admin-session">
@@ -207,13 +249,13 @@ export default async function MySubmissionsPage({
       </div>
 
       <p className="lede">
-        Track every repository you have suggested, from queued checks through the curator’s
-        decision.
+        Track every repository you have shared, from queued checks through the curator’s decision.
+        Curator messages also arrive in your in-app inbox.
       </p>
 
       <p className="admin-toolbar">
-        <Link className="btn btn-primary" href="/submit">
-          Submit a repository
+        <Link className="btn btn-primary" href="/my-repo">
+          Share a repository
         </Link>
       </p>
 
@@ -226,9 +268,9 @@ export default async function MySubmissionsPage({
       {submissions.page.items.length === 0 ? (
         <div className="empty-state">
           <h2>No submissions yet</h2>
-          <p>Know a welcoming open-source repository? Suggest it for the catalog.</p>
-          <Link className="btn" href="/submit">
-            Submit a repository
+          <p>Own a welcoming open-source repository? Share it for review.</p>
+          <Link className="btn" href="/my-repo">
+            Share a repository
           </Link>
         </div>
       ) : (

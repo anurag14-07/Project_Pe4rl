@@ -20,14 +20,13 @@ schemas, and retry policy live in `apps/worker/src/schedule.ts` and
 | `snapshot-stars` | daily 00:10 | `{}` | 1 | One `repo_snapshots` row per listed repo (listed rows are approved by DB check) per UTC day; same-day rerun inserts nothing. |
 | `recompute-trending` | every 30 min | `{}` | 1 | 7d gains from snapshots for listed repos (missing baseline → 0), `@osquest/core` `trendingScore`, bulk update. Enqueues revalidate `home`. |
 | `refresh-leaderboards` | every 5 min | `{}` | 1 | `REFRESH MATERIALIZED VIEW CONCURRENTLY` for `leaderboard_all_time`, `leaderboard_monthly` and `leaderboard_language`. |
-| `evaluate-decorations` | nightly `15 4 * * *` + enqueued after awards | `{userId?: uuid, batchSize?: 1..1000}` | 1 | Syncs `decorations` from `DECORATION_CATALOG`, then evaluates pure `evaluateDecorations` for one user (`userId`) or non-banned users with ledger rows in keyset pages (default 200). `awardDecorations` inserts `user_decorations` with `ON CONFLICT DO NOTHING` and emits `decoration_unlocked` notifications/optional emails only for newly inserted keys; per-user errors go to `stats.errors` and the batch continues. `verify-claims` enqueues `{userId}` with singleton key `evaluate-decorations:<userId>` after any award. Stats: `itemsProcessed`, `decorationsAwarded`, `notificationsCreated`, `emailsQueued`, `errors`. |
+| `evaluate-decorations` | nightly `15 4 * * *` + enqueued after awards | `{userId?: uuid, batchSize?: 1..1000}` | 1 | Syncs `decorations` from `DECORATION_CATALOG`, then evaluates pure `evaluateDecorations` for one user (`userId`) or non-banned users with ledger rows in keyset pages (default 200). `awardDecorations` inserts `user_decorations` with `ON CONFLICT DO NOTHING` and emits `decoration_unlocked` in-app notifications only for newly inserted keys; per-user errors go to `stats.errors` and the batch continues. `verify-claims` enqueues `{userId}` with singleton key `evaluate-decorations:<userId>` after any award. Stats: `itemsProcessed`, `decorationsAwarded`, `notificationsCreated`, `errors`. |
 | `revalidate-web` | enqueued | `{tags, reason?}` | 2 | `POST {SITE_URL}/api/revalidate`, `Authorization: Bearer REVALIDATE_SECRET`, JSON `{tags}`. Own job: failure never fails a sync. Dev failures log at debug only. |
 | `rerate-issues` | manual only (`pnpm worker:rerate` / `worker:run-job rerate-issues`) | `{batchSize?}` | 1 | Keyset re-rating of `rating_source IN ('heuristic','label')` rows; manual/AI/calibrated rows and frozen claims untouched; idempotent. Enqueues `revalidate-web` with `home`, `issues`, `repo-page` + affected `repo:{id}` tags in chunks of ≤20. |
 | `verify-claims` | every 10 min (`normal`) + every 2 min (`fast-lane`) | `{}` / `{fastLane?: boolean, limit?: 1..500}` | 1 | Non-banned users with active claims selected oldest `claims_checked_at` first (`NULLS FIRST`, userId tiebreak, default limit 100); `fastLane` restricts to users with an active claim created in the last 24h. Fetches the user's PUBLIC merged PRs via worker tokens (`userMergedPullRequests(login, {mergedSince: earliest active claimed_at, maxPages: 5})`), qualifies each active claim with core `selectQualifyingMergedPr`, rejects a qualifying PR with no `mergedBy` (`merged_by_unknown`, audited), otherwise calls `awardMergedClaim` (frozen `points_at_claim`, core `awardForMergedPr`, ledger `ON CONFLICT DO NOTHING` + claim `merged` or core-block `rejected` + audit). After any award for a user, runs 90-day anti-abuse hooks (`detectReciprocalPairs` → `reciprocal_merges`, `isBurstFarming` → `burst_farming`; flags only, never auto-ban). After any award for a user, `verify-claims` enqueues `evaluate-decorations` (`{userId}`, singleton key `evaluate-decorations:<userId>`). Records per-user errors in `stats.errors` and always advances `claims_checked_at` in `finally`; bubbles rate limits. Stats: `usersChecked`, `claimsChecked`, `awarded`, `rejected`, `alreadyAwarded`, `abuseFlagged`, `fastLane`. |
 | `detect-reversals` | daily 04:00 | `{limit?: 1..500}` | 1 | Keyset-paginates merged claims updated within the last 60 days without a `revert` ledger row (`listReversalCandidates`, `(updated_at DESC, id DESC)`, default 100). Candidate checks in order: closing issue `open` → cause `reopened`; else PR not merged or not closed → `force_closed`; else timeline scan for a merged revert PR (`detectRevertPullRequest`) → `reverted` (truncated scans are counted and left unchanged). Writes one negative `revert` row via `reverseAwardForClaim` (core `reverseAward`, `ON CONFLICT DO NOTHING`, audit `claim.award_reversed`, claim stays `merged`). Per-item errors continue; rate limits bubble. Stats: `candidates`, `pages`, `reversed`, `alreadyReversed`, `unchanged`, `truncated`. |
 | `expire-claims` | hourly (`0 * * * *`) | `{}` | 1 | Single conditional UPDATE: active claims with `claimed_at <= now - 30 days` move to `expired` with `status_reason = 'stale_no_linked_pr'`; reruns update zero rows. Stats: `itemsProcessed`, `expiredCount`, `claimIds`. |
-| `check-submissions` | every minute (`* * * * *`) | `{limit?: 1..100}` | 1 | Claims queued or stale (`checking` older than 10 min) pending submissions oldest first with `FOR UPDATE SKIP LOCKED` (default 25). For each, fetches repository facts + README excerpt once (ETag 304 reuses stored repo facts), evaluates pure `@osquest/core` `evaluateSubmissionGates` (license, not archived, not fork, pushed within 365 days, ≥3 open issues, README present), stores normalized facts/gates and marks `checked` (queues curator email when `CURATOR_EMAIL` is set) or `auto_rejected` with the combined specific reason (queues submitter email). Per-item failures call `failSubmissionCheck` (`check_state='failed'`, `check_error`, audit) and continue; rate limits bubble. Stats: `claimed`, `checked`, `autoRejected`, `emailsQueued`, `failed`. |
-| `send-emails` | every minute (`* * * * *`) | `{limit?: 1..200}` | 1 | Drains due `email_deliveries` rows (`pending`/`failed`, `next_attempt_at <= now`, `attempts < 5`, default 25) via Resend REST `POST https://api.resend.com/emails` with `Idempotency-Key` equal to the unique delivery key (`submission:<id>:<event>`). Success stores provider id + `sent_at`; failure stores the error and schedules exponential retry (60s × 2^attempts, capped 3600s). Without `RESEND_API_KEY` it leaves rows queued and records `skippedNoConfig`; never logs secrets. Stats: `due`, `sent`, `failedAttempts`, `alreadySent`, `skippedNoConfig`. |
+| `check-submissions` | every minute (`* * * * *`) + NOTIFY from new submission inserts | `{limit?: 1..100}` | 1 | Claims queued or stale (`checking` older than 10 min) pending submissions oldest first with `FOR UPDATE SKIP LOCKED` (default 25). A Postgres NOTIFY on submission insert wakes a dedicated LISTEN connection (`src/submissions-notify.ts`) immediately; cron is the fallback. For each, re-checks ownership (`evaluateSubmissionOwnership`), fetches repository facts + README excerpt once (ETag 304 reuses stored repo facts), stores normalized facts and advisory `evaluateSubmissionGates` results (license, not archived, not fork, pushed within 365 days, ≥3 open issues, README present) and marks `checked` unless a hard check auto-rejects: ownership mismatch (`You do not own this repository.`) or GitHub 404/403 (`Private repositories can't be submitted.`). Per-item failures call `failSubmissionCheck` (`check_state='failed'`, `check_error`, audit) and continue; rate limits bubble. Stats: `claimed`, `checked`, `autoRejected`, `failed`. |
 
 Every queue has retry with exponential backoff (queue-configured) and a
 dead-letter queue named `{queue}-dead-letter`. Failed jobs also land in
@@ -99,17 +98,20 @@ stops gracefully (30s), then the health server, boss, and DB pool close.
   requeue the request before bubbling; per-request failures are isolated.
 - **Poison isolation:** sync jobs are per-repo; batch jobs catch per item and
   record `stats.errors`, continuing with the rest.
-- **Submission checks and email outbox (Part 08):** web `POST /api/submissions`
-  only inserts a `pending` row with `check_state='queued'`; it never calls GitHub and
-  never sends email. `check-submissions` is the single GitHub fact fetch per
-  submission and is idempotent: only `queued` (or stale `checking`) rows are
-  claimed, one transaction stores facts/gates plus status/audit/outbox via
-  `completeSubmissionCheck`, and reruns skip completed rows. `email_deliveries.key`
-  is unique (`submission:<id>:<event>`) and approval/rejection/auto-rejection queue
-  with `ON CONFLICT DO NOTHING`, so worker retries and duplicate curator actions
-  never duplicate notifications. `send-emails` passes the same key as Resend's
-  `Idempotency-Key` and retries up to 5 attempts with capped exponential backoff.
-  Without `RESEND_API_KEY` rows stay queued; no email is ever the source of truth.
+- **Submission checks and in-app notifications (My repo + admin messages):** web
+  `POST /api/submissions` only inserts a `pending` row with `check_state='queued'`
+  and fires a Postgres NOTIFY; it never calls GitHub. `check-submissions` is the
+  single GitHub fact fetch per submission and is idempotent: only `queued` (or
+  stale `checking`) rows are claimed, one transaction stores facts/gates plus
+  status/audit via `completeSubmissionCheck`, and reruns skip completed rows.
+  Only hard checks (ownership mismatch, private/missing repository) auto-reject;
+  quality gates are stored as advisory warnings for the curator. Admin decisions
+  require a decision message and insert one idempotent in-app `admin_message`
+  notification (`submission_decision:<id>:approved|rejected`); admin broadcasts
+  and direct messages fan out idempotent notifications
+  (`admin_message:<messageId>:<userId>`) to active users only via
+  `sendAdminMessage`, and the first GitHub sign-in inserts one `welcome`
+  notification keyed `welcome:<userId>`.
 - **Manual difficulty hint:** curator approval may store
   `manualDifficulty` (`easy|medium|hard`) and `manualDifficultyIssueCount` (1..500,
   default 3) in `repos.discovery_evidence`. `sync-issues` applies the matching
@@ -268,14 +270,14 @@ fast-lane selection, burst-farming and reciprocal-pair flags without banning,
 `detect-reversals` idempotent negative rows for reverted PRs, reopened issues and
 force-closed PRs with per-item error isolation, `expire-claims` boundary/idempotency,
 per-user failure continuation, and rate-limit signal bubbling; `src/schedule.test.ts`
-covers multi-schedule registration and payload validation. Part 08 coverage
-(`src/jobs/submissions.integration.test.ts`): `check-submissions` stores facts/gates,
-auto-rejects with specific reasons, skips already-completed rows and isolates per-item
-errors; `send-emails` posts Resend requests with stable `Idempotency-Key`, retries with
-backoff, marks sent once, and leaves rows queued without `RESEND_API_KEY`. Part 09
-coverage (`src/jobs/evaluate-decorations.integration.test.ts`): single-user and
-nightly-batch evaluation, catalog sync, badge notifications and optional emails only for
-newly inserted rows, rerun idempotency, reversals never revoking permanent decorations,
+covers multi-schedule registration and payload validation. Submission coverage
+(`src/jobs/submissions.integration.test.ts`): `check-submissions` stores facts and
+advisory gates, auto-rejects only hard-check failures with specific reasons, skips
+already-completed rows and isolates per-item errors; `src/submissions-notify.test.ts`
+and `src/submissions-notify.integration.test.ts` cover immediate NOTIFY wake-up.
+Part 09 coverage (`src/jobs/evaluate-decorations.integration.test.ts`): single-user
+and nightly-batch evaluation, catalog sync, badge notifications only for newly
+inserted rows, rerun idempotency, reversals never revoking permanent decorations,
 missing-user handling, unknown-key isolation and payload bounds. Admin discovery
 coverage (`src/jobs/discovery-requests.integration.test.ts`): queued request claim and
 completion stores only passing, unknown candidates up to `result_limit` with evidence

@@ -95,6 +95,9 @@ async function seedFullAccount() {
       owner: repo.owner,
       name: repo.name,
       pitch: "A useful project for contributors.",
+      projectName: "Acme Widget",
+      wantedSupport: "Help triaging newcomer issues.",
+      decisionMessage: "Thanks, we will review it soon.",
       submitterIsOwner: false,
       submitterDeclaredMaintainer: false,
       status: "pending",
@@ -123,7 +126,7 @@ async function seedFullAccount() {
     userId: user.id,
     kind: "points_awarded",
     dedupeKey: `points_awarded:${event.id}`,
-    title: "+120 points",
+    title: "+120 EXP",
     body: "Merged a PR.",
     href: "/points",
     payload: { eventId: event.id },
@@ -193,6 +196,9 @@ describe("account export", () => {
     expect(data.submissions[0]).toMatchObject({
       id: seeded.submission.id,
       pitch: "A useful project for contributors.",
+      projectName: "Acme Widget",
+      wantedSupport: "Help triaging newcomer issues.",
+      decisionMessage: "Thanks, we will review it soon.",
       status: "pending",
     });
     expect(data.notifications).toHaveLength(1);

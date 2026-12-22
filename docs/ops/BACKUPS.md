@@ -10,8 +10,8 @@
 | Restore testing | Monthly (staging), before launch, after any DB incident | This document's drill. |
 
 The database is the source of truth for claims, the append-only ledger,
-submissions, email outbox, notifications and audit history. Losing it loses
-user trust; there is no external replica of the ledger.
+submissions, notifications and audit history. Losing it loses user trust;
+there is no external replica of the ledger.
 
 ## What is backed up
 

@@ -1,12 +1,20 @@
 import { z } from "zod";
 import {
+  ADMIN_MESSAGE_MAX_LENGTH,
+  ADMIN_MESSAGE_MIN_LENGTH,
   MANUAL_DIFFICULTY_RATINGS,
   MIN_SUBMISSION_OPEN_ISSUES,
+  SUBMISSION_DECISION_MESSAGE_MAX_LENGTH,
+  SUBMISSION_DECISION_MESSAGE_MIN_LENGTH,
   SUBMISSION_PITCH_MAX_LENGTH,
   SUBMISSION_PITCH_MIN_LENGTH,
+  SUBMISSION_PROJECT_NAME_MAX_LENGTH,
+  SUBMISSION_PROJECT_NAME_MIN_LENGTH,
   SUBMISSION_PUSH_WINDOW_DAYS,
   SUBMISSION_PUSH_WINDOW_MS,
   SUBMISSION_README_EXCERPT_MAX_LENGTH,
+  SUBMISSION_WANTED_SUPPORT_MAX_LENGTH,
+  SUBMISSION_WANTED_SUPPORT_MIN_LENGTH,
 } from "./constants";
 import { epochMillisecondsSchema, nonNegativeIntegerSchema, ratingSchema } from "./types";
 
@@ -122,6 +130,93 @@ export const submissionPitchSchema = z
     `Pitch must be at most ${SUBMISSION_PITCH_MAX_LENGTH} characters.`,
   );
 
+/** Project display name shown on the My repo form and admin review. */
+export const submissionProjectNameSchema = z
+  .string({ error: "Enter a project name." })
+  .trim()
+  .min(
+    SUBMISSION_PROJECT_NAME_MIN_LENGTH,
+    `Project name must be at least ${SUBMISSION_PROJECT_NAME_MIN_LENGTH} characters.`,
+  )
+  .max(
+    SUBMISSION_PROJECT_NAME_MAX_LENGTH,
+    `Project name must be at most ${SUBMISSION_PROJECT_NAME_MAX_LENGTH} characters.`,
+  );
+
+/** "What do you want from MUGEN?" support request text. */
+export const submissionWantedSupportSchema = z
+  .string({ error: "Tell us what you want from MUGEN." })
+  .trim()
+  .min(
+    SUBMISSION_WANTED_SUPPORT_MIN_LENGTH,
+    `Tell us what you want from MUGEN in at least ${SUBMISSION_WANTED_SUPPORT_MIN_LENGTH} characters.`,
+  )
+  .max(
+    SUBMISSION_WANTED_SUPPORT_MAX_LENGTH,
+    `Keep the support request under ${SUBMISSION_WANTED_SUPPORT_MAX_LENGTH} characters.`,
+  );
+
+/** Optional admin decision message; required at the HTTP boundary for decisions. */
+export const submissionDecisionMessageSchema = z
+  .string({ error: "Write a message for the submitter." })
+  .trim()
+  .min(
+    SUBMISSION_DECISION_MESSAGE_MIN_LENGTH,
+    `Message must be at least ${SUBMISSION_DECISION_MESSAGE_MIN_LENGTH} characters.`,
+  )
+  .max(
+    SUBMISSION_DECISION_MESSAGE_MAX_LENGTH,
+    `Message must be at most ${SUBMISSION_DECISION_MESSAGE_MAX_LENGTH} characters.`,
+  );
+
+/** Admin broadcast/DM body sent as an in-app notification. */
+export const adminMessageBodySchema = z
+  .string({ error: "Write a message." })
+  .trim()
+  .min(ADMIN_MESSAGE_MIN_LENGTH, `Message must be at least ${ADMIN_MESSAGE_MIN_LENGTH} characters.`)
+  .max(ADMIN_MESSAGE_MAX_LENGTH, `Message must be at most ${ADMIN_MESSAGE_MAX_LENGTH} characters.`);
+
+// ---------------------------------------------------------------------------
+// Ownership (instant, GitHub-free)
+// ---------------------------------------------------------------------------
+
+export const evaluateSubmissionOwnershipInputSchema = z
+  .object({
+    owner: z.string().min(1).max(100),
+    submitterLogin: z.string().min(1).max(100),
+  })
+  .strict();
+export type EvaluateSubmissionOwnershipInput = z.input<
+  typeof evaluateSubmissionOwnershipInputSchema
+>;
+
+export interface SubmissionOwnershipResult {
+  /** True only when the repository owner equals the signed-in GitHub login (case-insensitive). */
+  readonly owned: boolean;
+  /** Fixed user-facing message when not owned, or null when owned. */
+  readonly message: string | null;
+}
+
+export const NOT_REPO_OWNER_MESSAGE = "You do not own this repository.";
+
+/**
+ * Instant GitHub-free ownership check: the repository owner must equal the
+ * signed-in GitHub login. Comparison is case-insensitive. Organization-owned
+ * repositories fail because a user login can never match an org owner.
+ *
+ * @example
+ * evaluateSubmissionOwnership({ owner: "Acme", submitterLogin: "acme" }).owned === true;
+ * evaluateSubmissionOwnership({ owner: "acme-labs", submitterLogin: "acme" }).message ===
+ *   "You do not own this repository.";
+ */
+export function evaluateSubmissionOwnership(
+  input: EvaluateSubmissionOwnershipInput,
+): SubmissionOwnershipResult {
+  const { owner, submitterLogin } = evaluateSubmissionOwnershipInputSchema.parse(input);
+  const owned = owner.trim().toLowerCase() === submitterLogin.trim().toLowerCase();
+  return { owned, message: owned ? null : NOT_REPO_OWNER_MESSAGE };
+}
+
 const isoDateTimeSchema = z.iso.datetime({ offset: true });
 
 /** Normalized repository facts stored as JSON on the submission after one fetch. */
@@ -176,6 +271,16 @@ export interface SubmissionGateResult {
   readonly passed: boolean;
   /** Specific, helpful message shown to the submitter and stored as reject_reason. */
   readonly message: string;
+}
+
+/**
+ * Advisory quality gate failures. Since the My repo flow these are warnings
+ * for the reviewing admin only and never auto-reject a submission.
+ */
+export function failedSubmissionGates(
+  gates: readonly SubmissionGateResult[],
+): readonly SubmissionGateResult[] {
+  return gates.filter((gate) => !gate.passed);
 }
 
 export interface SubmissionGateEvaluation {

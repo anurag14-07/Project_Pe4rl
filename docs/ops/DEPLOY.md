@@ -5,10 +5,9 @@ Target topology:
 | Runtime | Provider | Notes |
 | --- | --- | --- |
 | `apps/web` | Vercel (Next.js App Router) | Serverless/Node runtime, pooled Postgres URL, no GitHub tokens. |
-| `apps/worker` | Fly.io or Railway (long-running Node) | Direct Postgres URL, one process, health server on `/healthz`, GitHub/Resend/AI credentials. |
+| `apps/worker` | Fly.io or Railway (long-running Node) | Direct Postgres URL, one process, health server on `/healthz`, GitHub/AI credentials. |
 | PostgreSQL | Neon (or Supabase) | Pooled URL for web, direct URL for worker/migrations, PITR enabled. |
 | Cache/CDN | Vercel edge | Cached pages use `unstable_cache` tags; add edge rate limits in Vercel Firewall/Cloudflare. |
-| Email | Resend | Verified sending domain; worker drains `email_deliveries`. |
 | Error tracking | Sentry-compatible DSN (optional) | Scrubbed envelopes only; no request headers/bodies/identities. |
 
 Nothing in this document was deployed from this checkout. Provider projects,
@@ -25,9 +24,9 @@ domains, secrets, alerts and backups are owner actions.
 
 Preview deployments **must not** use production secrets or the production
 database. Use a separate GitHub OAuth app (or preview callback URLs), a
-preview-only Resend key (or leave worker email disabled), a dedicated read-only
-GitHub token if a preview worker is needed, and `SITE_URL` set to the preview
-URL. Vercel Preview environment variables must not inherit Production values.
+dedicated read-only GitHub token if a preview worker is needed, and `SITE_URL` set
+to the preview URL. Vercel Preview environment variables must not inherit
+Production values.
 
 ## Environment variable matrix
 
@@ -41,9 +40,6 @@ characters (`openssl rand -base64 32`). See `docs/ENV.md` for formats.
 | `GITHUB_TOKENS` | not set (no worker) | Dedicated staging token(s), read-only public repos | Production token pool, read-only public repos, rotated quarterly |
 | `AUTH_SECRET` | Preview-only random secret | Staging random secret | Production random secret; rotating signs everyone out |
 | `AUTH_GITHUB_ID` / `AUTH_GITHUB_SECRET` | Preview OAuth app | Staging OAuth app | Production OAuth app; callback `https://<domain>/api/auth/callback/github` |
-| `RESEND_API_KEY` | Preview/test key or unset (web only validates) | Staging key; worker sends only to team inboxes | Production key on a verified domain |
-| `EMAIL_FROM` | n/a | `MUGEN Staging <staging@<domain>>` | `MUGEN <notifications@<domain>>` |
-| `CURATOR_EMAIL` | n/a | Team inbox | Monitored owner inbox |
 | `ADMIN_GITHUB_IDS` | Owner GitHub ID only | Owner + staging reviewer IDs | Owner + trusted admins only |
 | `REVALIDATE_SECRET` | Preview random secret | Shared by staging web + worker | Shared by production web + worker |
 | `SITE_URL` | `https://<preview-url>` | `https://staging.<domain>` | `https://<domain>` |
@@ -59,8 +55,7 @@ characters (`openssl rand -base64 32`). See `docs/ENV.md` for formats.
 | `AI_DAILY_CALL_BUDGET` | n/a | `50` if testing AI | `500` (tune to cost) |
 
 `apps/web` never receives `GITHUB_TOKENS` or AI credentials. `apps/worker`
-never receives `AUTH_*`, `ADMIN_GITHUB_IDS` or the web-only Resend key
-requirement.
+never receives `AUTH_*` or `ADMIN_GITHUB_IDS`.
 
 ## Database roles and connection URLs
 
@@ -139,17 +134,15 @@ The same matrix is asserted by
 4. Create the Fly/Railway worker service with the Dockerfile/build command
    `pnpm --filter @osquest/worker build` and start
    `node apps/worker/dist/index.js`, health check `GET /healthz` on port 8081.
-   Add worker env vars (direct DB URL, tokens, Resend, AI, Sentry).
-5. Create a Resend account/domain, verify SPF/DKIM/DMARC, set
-   `EMAIL_FROM`/`CURATOR_EMAIL`, and configure bounce/complaint alerts.
-6. Create Sentry-compatible projects and set `SENTRY_DSN` for web and worker.
-7. Create provider alerts from `docs/ops/RUNBOOKS.md` (uptime, 5xx, latency,
+   Add worker env vars (direct DB URL, tokens, AI, Sentry).
+5. Create Sentry-compatible projects and set `SENTRY_DSN` for web and worker.
+6. Create provider alerts from `docs/ops/RUNBOOKS.md` (uptime, 5xx, latency,
    worker health/silence, queue depth, job failures, GitHub quota, DB
-   connections/CPU/storage, email failures, backup missing, cost, certificate).
-8. Run migrations from CI/CD or a secure shell with the migrator URL, then seed
+   connections/CPU/storage, backup missing, cost, certificate).
+7. Run migrations from CI/CD or a secure shell with the migrator URL, then seed
    the curated catalog (`pnpm db:seed` is local/dev only; production catalog is
    added through reviewed submissions/admin approval or `worker:add-repo`).
-9. Deploy the worker, then web. Confirm `/healthz`, `/`, `/repos`,
+8. Deploy the worker, then web. Confirm `/healthz`, `/`, `/repos`,
    `/leaderboard`, `/privacy`, `/terms`, `/sitemap/repos.xml`, `/sitemap/issues.xml`, `/robots.txt` and a
    signed-in claim/submission in a clean browser.
 
@@ -218,10 +211,10 @@ failed release artifacts for the incident note.
 - Use a Neon **branch** per PR, created from the staging schema (never
   production data). Set `DATABASE_URL` to the branch pooled URL and run
   migrations against the branch direct URL.
-- Use preview-only OAuth/Resend/Sentry credentials. Do not use production
+- Use preview-only OAuth/Sentry credentials. Do not use production
   `AUTH_SECRET`/`REVALIDATE_SECRET`.
 - Do not run write-capable GitHub jobs in previews. If a preview worker is
-  required, use a dedicated read-only token and disable `rate-ai`/email sends.
+  required, use a dedicated read-only token and disable `rate-ai`.
 - Preview URLs are `noindex` by default through Vercel; confirm
   `X-Robots-Tag`/`robots.txt` behavior and never submit preview URLs to search
   engines.
@@ -241,10 +234,9 @@ failed release artifacts for the incident note.
 
 ## Cost guardrails
 
-- Vercel/Neon/Fly/Railway/Resend/AI provider: set spend alerts at 50/80/100% of
+- Vercel/Neon/Fly/Railway/AI provider: set spend alerts at 50/80/100% of
   the monthly budget (`CostThreshold`).
 - Neon: enable autoscaling with a maximum compute size, set a storage alert, and
   use the pooled URL for web to avoid connection storms.
-- Resend: cap daily sends if available; monitor bounces/complaints.
 - AI: `AI_DAILY_CALL_BUDGET` is DB-backed; alert when exhausted early.
 - Delete stale preview branches/deployments monthly.

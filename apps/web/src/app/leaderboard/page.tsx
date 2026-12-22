@@ -25,7 +25,7 @@ import { pageTitle } from "@/lib/site";
 export const metadata: Metadata = {
   title: pageTitle("Leaderboard"),
   description:
-    "See MUGEN contributors ranked by points earned from merged pull requests that close claimed open-source issues.",
+    "See MUGEN contributors ranked by EXP earned from merged pull requests that close claimed open-source issues.",
 };
 
 /**
@@ -126,7 +126,7 @@ function LeaderboardTable({
             <th scope="col">Avatar</th>
             <th scope="col">Login</th>
             <th scope="col">Tier</th>
-            <th scope="col">Points</th>
+            <th scope="col">EXP</th>
             <th scope="col">Merged PRs</th>
           </tr>
         </thead>
@@ -180,8 +180,8 @@ export default async function LeaderboardPage({
         <p className="eyebrow">Gamification</p>
         <h1>Leaderboard</h1>
         <p className="lede">
-          Contributors ranked by points earned from merged pull requests. Ties break by who reached
-          the score first, then by GitHub login.
+          Contributors ranked by EXP earned from merged pull requests. Ties break by who reached the
+          score first, then by GitHub login.
         </p>
       </header>
 
@@ -249,8 +249,8 @@ export default async function LeaderboardPage({
             <p>No language leaderboards are available yet.</p>
           ) : (
             <p>
-              No ranked contributors on this board yet. Merged PRs that earn points appear here
-              after the next leaderboard refresh.
+              No ranked contributors on this board yet. Merged PRs that earn EXP appear here after
+              the next leaderboard refresh.
             </p>
           )}
         </div>
@@ -268,8 +268,8 @@ export default async function LeaderboardPage({
       />
 
       <p className="leaderboard-footnote">
-        Every total is the sum of the append-only points ledger. Learn how ratings become points on{" "}
-        <Link href="/how-points-work">How points work</Link>.
+        Every total is the sum of the append-only EXP ledger. Learn how ratings become EXP on{" "}
+        <Link href="/how-points-work">How EXP works</Link>.
       </p>
     </div>
   );

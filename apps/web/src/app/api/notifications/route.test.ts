@@ -59,8 +59,8 @@ beforeEach(() => {
     {
       id: NOTIFICATION_ID,
       kind: "points_awarded",
-      title: "Points awarded",
-      body: "+120 points for a merged PR.",
+      title: "EXP awarded",
+      body: "+120 EXP for a merged PR.",
       href: "/points",
       payload: { secret: "do-not-leak" },
       readAt: null,
@@ -115,8 +115,8 @@ describe("GET /api/notifications", () => {
         {
           id: NOTIFICATION_ID,
           kind: "points_awarded",
-          title: "Points awarded",
-          body: "+120 points for a merged PR.",
+          title: "EXP awarded",
+          body: "+120 EXP for a merged PR.",
           href: "/points",
           createdAt: "2026-12-19T12:00:00.000Z",
         },

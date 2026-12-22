@@ -1,5 +1,6 @@
 import {
   evaluateSubmissionGates,
+  evaluateSubmissionOwnership,
   SUBMISSION_README_EXCERPT_MAX_LENGTH,
   type SubmissionRepoFacts,
   submissionReadmeExcerpt,
@@ -13,7 +14,7 @@ import {
 } from "@osquest/db";
 import type { RepoFacts } from "@osquest/github";
 import type { JobContext } from "../context";
-import { isNotFound, RateLimitedSignal } from "../github-port";
+import { isForbidden, isNotFound, RateLimitedSignal } from "../github-port";
 import type { CheckSubmissionsPayload } from "../payloads";
 import { getRepoByFullName } from "../store";
 
@@ -21,6 +22,10 @@ import { getRepoByFullName } from "../store";
 export const DEFAULT_CHECK_SUBMISSIONS_LIMIT = 25;
 /** A claimed check older than this is considered crashed and reclaimed. */
 export const SUBMISSION_CHECK_STALE_MS = 10 * 60_000;
+/** Hard-check message when GitHub answers 404/403 (private and missing repos are indistinguishable). */
+export const PRIVATE_OR_MISSING_REPO_MESSAGE = "Private repositories can't be submitted.";
+/** Hard-check message when ownership fails. */
+export const SUBMISSION_NOT_OWNER_MESSAGE = "You do not own this repository.";
 
 async function fetchRepoFacts(
   ctx: JobContext,
@@ -104,7 +109,40 @@ async function processSubmission(
 ): Promise<{
   readonly outcome: "checked" | "auto_rejected" | "skipped";
 }> {
-  const repo = await fetchRepoFacts(ctx, item.owner, item.name);
+  const ownership = evaluateSubmissionOwnership({
+    owner: item.owner,
+    submitterLogin: item.submitterLogin,
+  });
+  if (!ownership.owned) {
+    const completed = await completeSubmissionCheck(ctx.db, {
+      submissionId: item.id,
+      outcome: "auto_rejected",
+      facts: null,
+      gates: [],
+      rejectReason: ownership.message ?? SUBMISSION_NOT_OWNER_MESSAGE,
+      now,
+    });
+    return { outcome: completed.kind === "completed" ? "auto_rejected" : "skipped" };
+  }
+
+  let repo: Awaited<ReturnType<typeof fetchRepoFacts>>;
+  try {
+    repo = await fetchRepoFacts(ctx, item.owner, item.name);
+  } catch (error) {
+    if (isNotFound(error) || isForbidden(error)) {
+      const completed = await completeSubmissionCheck(ctx.db, {
+        submissionId: item.id,
+        outcome: "auto_rejected",
+        facts: null,
+        gates: [],
+        rejectReason: PRIVATE_OR_MISSING_REPO_MESSAGE,
+        now,
+      });
+      return { outcome: completed.kind === "completed" ? "auto_rejected" : "skipped" };
+    }
+    throw error;
+  }
+
   const readme = await fetchReadmeExcerpt(ctx, item.owner, item.name);
   const facts: SubmissionRepoFacts = submissionRepoFactsSchema.parse({
     githubId: repo.githubId.toString(),
@@ -126,21 +164,22 @@ async function processSubmission(
     readmeExcerpt: readme.readmeExcerpt,
     fetchedAt: now.toISOString(),
   });
+  // Quality gates are advisory warnings for the reviewing admin now; only hard
+  // checks (ownership, missing/private repo) auto-reject a submission.
   const evaluation = evaluateSubmissionGates({ facts, nowMs: now.getTime() });
-  const outcome = evaluation.passed ? "checked" : "auto_rejected";
 
   const completed = await completeSubmissionCheck(ctx.db, {
     submissionId: item.id,
-    outcome,
+    outcome: "checked",
     facts,
     gates: [...evaluation.results],
-    rejectReason: evaluation.rejectReason,
+    rejectReason: null,
     now,
   });
   if (completed.kind !== "completed") {
     return { outcome: "skipped" };
   }
-  return { outcome };
+  return { outcome: "checked" };
 }
 
 function errorMessage(error: unknown): string {
@@ -150,10 +189,10 @@ function errorMessage(error: unknown): string {
 
 /**
  * Claim up to `limit` queued (or stale `checking`) submissions and fetch each
- * repository's facts and README exactly once. Gates are evaluated by
- * `@osquest/core`; failures auto-reject with a specific reason while passing
- * submissions await curator review. Per-item errors are recorded on the
- * submission and never fail the batch.
+ * repository's facts and README exactly once. Hard checks only (ownership and
+ * missing/private repository) auto-reject with a specific reason; quality gates
+ * are stored as advisory warnings for curator review. Per-item errors are
+ * recorded on the submission and never fail the batch.
  */
 export async function checkSubmissionsHandler(
   ctx: JobContext,

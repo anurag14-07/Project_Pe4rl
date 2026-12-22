@@ -50,9 +50,9 @@ describe("IssueRow", () => {
     expect(html).toContain(
       '<summary class="chip rating-chip" aria-describedby="rating-reasons-issue-1">',
     );
-    expect(html).toContain("1300 rating · 130 pts");
+    expect(html).toContain("1300 rating · 130 EXP");
     expect(html).toContain('id="rating-reasons-issue-1" class="rating-reasons"');
-    expect(html).toContain("Rating 1300 · 130 pts · source: ai");
+    expect(html).toContain("Rating 1300 · 130 EXP · source: ai");
     expect(html).toContain("Has tests");
     expect(html).toContain("Touches core");
     expect(html).not.toContain("medium ·");

@@ -100,6 +100,11 @@ export function isNotFound(error: unknown): boolean {
   return error instanceof GitHubCallError && error.kind === "not_found";
 }
 
+/** True when GitHub answered with a typed 403 (private or forbidden repo). */
+export function isForbidden(error: unknown): boolean {
+  return error instanceof GitHubCallError && error.kind === "forbidden";
+}
+
 function unwrap<T>(result: Result<T, GitHubError>): T {
   if (result.ok) {
     return result.value;

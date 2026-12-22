@@ -2,7 +2,7 @@ import { loadWebEnv } from "@osquest/config";
 
 export const SITE_NAME = "MUGEN";
 export const SITE_TAGLINE =
-  "Find a welcoming open-source repo, solve a real issue, and earn points for merged work.";
+  "Find a welcoming open-source repo, solve a real issue, and earn EXP for merged work.";
 
 export function pageTitle(page: string): string {
   return `${page} · ${SITE_NAME}`;

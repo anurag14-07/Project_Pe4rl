@@ -101,6 +101,9 @@ export interface AccountExportSubmission {
   readonly owner: string;
   readonly name: string;
   readonly pitch: string;
+  readonly projectName: string | null;
+  readonly wantedSupport: string | null;
+  readonly decisionMessage: string | null;
   readonly submitterIsOwner: boolean | null;
   readonly submitterDeclaredMaintainer: boolean;
   readonly status: string;
@@ -281,6 +284,9 @@ export async function exportAccount(
         owner: string;
         name: string;
         pitch: string;
+        project_name: string | null;
+        wanted_support: string | null;
+        decision_message: string | null;
         submitter_is_owner: boolean | null;
         submitter_declared_maintainer: boolean;
         status: string;
@@ -295,6 +301,7 @@ export async function exportAccount(
       }>(sql`
         SELECT
           id, repo_url, owner::text AS owner, name::text AS name, pitch,
+          project_name, wanted_support, decision_message,
           submitter_is_owner, submitter_declared_maintainer,
           status::text AS status, check_state::text AS check_state,
           reject_reason, curated_summary, difficulty_hint::text AS difficulty_hint,
@@ -416,6 +423,9 @@ export async function exportAccount(
             owner: row.owner,
             name: row.name,
             pitch: row.pitch,
+            projectName: row.project_name,
+            wantedSupport: row.wanted_support,
+            decisionMessage: row.decision_message,
             submitterIsOwner: row.submitter_is_owner,
             submitterDeclaredMaintainer: row.submitter_declared_maintainer,
             status: row.status,

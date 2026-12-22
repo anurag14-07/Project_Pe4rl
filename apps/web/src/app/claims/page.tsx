@@ -193,7 +193,7 @@ function ClaimCard({ claim }: Readonly<{ claim: UserClaimListItem }>) {
 
       <ul className="chip-row claim-chips" aria-label="Frozen claim values">
         <li className="chip">
-          Rating {claim.ratingAtClaim} · {claim.pointsAtClaim} pts (frozen at claim)
+          Rating {claim.ratingAtClaim} · {claim.pointsAtClaim} EXP (frozen at claim)
         </li>
         {claim.difficultyAtClaim !== null ? (
           <li className="chip">Difficulty: {claim.difficultyAtClaim}</li>
@@ -235,7 +235,7 @@ export default async function ClaimsPage({
     return (
       <ClaimsGate
         title="My claims"
-        lede="Sign in with GitHub to see the issues you are working on and the points you have earned."
+        lede="Sign in with GitHub to see the issues you are working on and the EXP you have earned."
       >
         <form action={signInWithGitHub}>
           <input type="hidden" name="callbackUrl" value="/claims" />
@@ -289,13 +289,13 @@ export default async function ClaimsPage({
       </div>
 
       <p className="lede">
-        Active claims expire after 30 days without a merged PR (at most 5 active at once). Point
+        Active claims expire after 30 days without a merged PR (at most 5 active at once). EXP
         totals are summed straight from the append-only ledger.
       </p>
 
-      <dl className="facts-grid" aria-label="Points summary">
+      <dl className="facts-grid" aria-label="EXP summary">
         <div>
-          <dt>All-time points</dt>
+          <dt>All-time EXP</dt>
           <dd>{allTimePoints}</dd>
         </div>
         <div>

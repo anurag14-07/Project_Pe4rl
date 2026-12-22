@@ -72,6 +72,7 @@ describe("AccountSettingsPage", () => {
     expect(html).toContain('name="confirm"');
     expect(html).toContain("Delete account");
     expect(html).toContain("append-only");
+    expect(html).toContain("EXP ledger events");
     expect(html).toContain('href="/settings/profile"');
     expect(html).toContain('href="/privacy"');
   });

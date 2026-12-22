@@ -41,16 +41,28 @@ Source of truth: `packages/db/src/schema/*.ts` (Drizzle ORM). Migrations live in
   was hand-edited only to remove a spurious drop/re-add of the unchanged
   `repos_review_metadata_check`.
 
-- `0007_lethal_sage.sql` — adds enums `submission_check_state` and
-  `email_delivery_status`, extends `submissions` with
-  `submitter_declared_maintainer`, `check_state` (default `queued`), `facts`/`gates`
-  JSONB (object/array CHECKs), `checked_at`, `check_error`, `curated_summary`,
-  `difficulty_hint` and `difficulty_hint_issue_count` (`NULL OR > 0`), and creates
-  `email_deliveries` (unique `key`, retry/due indexes, FK to `submissions` cascade,
-  status/attempts/sent-at checks, `set_updated_at()` trigger). Adds indexes
+- `0007_lethal_sage.sql` — adds enum `submission_check_state`, extends
+  `submissions` with `submitter_declared_maintainer`, `check_state` (default
+  `queued`), `facts`/`gates` JSONB (object/array CHECKs), `checked_at`,
+  `check_error`, `curated_summary`, `difficulty_hint` and
+  `difficulty_hint_issue_count` (`NULL OR > 0`), and creates the legacy delivery
+  outbox table (later removed). Adds indexes
   `submissions_submitted_by_created_at_idx` and partial `submissions_check_queued_idx`.
   No backfill needed: existing submissions become `queued` checks with empty
   facts/gates; new columns are nullable/defaulted.
+- `0013_far_dreadnoughts.sql` — drops the legacy delivery outbox, its status enum
+  and the old user delivery-preference column; all notifications are in-app.
+- `0014_sticky_payback.sql` — adds enum `admin_message_audience` (`all`, `user`),
+  extends `notification_kind` with `welcome` and `admin_message`, creates
+  `admin_messages`, adds nullable `submissions.project_name`,
+  `submissions.wanted_support` and `submissions.decision_message` with non-empty
+  CHECKs, grants web insert on `admin_messages`/`user_notifications` and adds the
+  `submissions_notify_queued` AFTER INSERT trigger calling
+  `pg_notify('submission_queued', NEW.id::text)` for pending+queued rows.
+- `0015_fluffy_northstar.sql` — creates `analytics_page_views` (`id`, `path`,
+  `visitor_hash`, `created_at`) with leading-slash and 64-lowercase-hex CHECKs,
+  plus `(created_at DESC)` and `(visitor_hash, created_at)` indexes. Grants
+  `SELECT, INSERT` to `osquest_web` only (no update/delete for either app role).
 
 The typed query helpers in `packages/db/src/queries/` are the supported read/write API
 for other packages (`listRepos`, `listIssues`, `getRepoWithIssues`, `getLeaderboard`,
@@ -62,11 +74,12 @@ for other packages (`listRepos`, `listIssues`, `getRepoWithIssues`, `getLeaderbo
 `expireStaleClaims`, `listReversalCandidates`, `reverseAwardForClaim`,
 `listMergeEventsForAbuse` and `recordAbuseFlag`, plus Part 08 helpers
 (`createSubmission`, `listUserSubmissions`, `listSubmissionQueue`, `getSubmissionCounts`,
-`getSubmissionForReview`, `claimSubmissionChecks`, `completeSubmissionCheck`,
-`failSubmissionCheck`, `approveSubmission`, `rejectSubmission`,
-`listDueEmailDeliveries`, `markEmailDeliverySent`, `markEmailDeliveryFailed`,
-`listLatestJobRuns`, `listFailedJobRuns`, `listAbuseFlaggedUsers`, `banUser`,
-`unbanUser`, `setUserRole`)). All inputs are validated with zod at the boundary and all
+`getSubmissionForReview`, `getSubmissionStatusForUser`, `claimSubmissionChecks`,
+`completeSubmissionCheck`, `failSubmissionCheck`, `approveSubmission`,
+`rejectSubmission`, `sendAdminMessage`, `listAdminMessages`,
+`ensureWelcomeNotification`, `listLatestJobRuns`, `listFailedJobRuns`,
+`listAbuseFlaggedUsers`, `banUser`, `unbanUser`, `setUserRole`, and the
+first-party analytics helpers `recordPageView`, `getSiteActivity`). All inputs are validated with zod at the boundary and all
 pagination is keyset (cursor) based. Public repo/issue queries only return
 `review_state = 'approved' AND status = 'listed'` repos and publicly eligible issues
 (`rating_state = 'rated'`, or `pending`/`rating_failed` strictly older than the 24h
@@ -83,6 +96,9 @@ erDiagram
     users ||--o{ submissions : "submits"
     users ||--o{ submissions : "reviews"
     users ||--o{ user_decorations : "wears"
+    users ||--o{ user_notifications : "receives"
+    users ||--o{ admin_messages : "sends"
+    users ||--o{ admin_messages : "receives"
     users ||--o{ audit_log : "acts"
     users ||--o{ repo_ingestion_queue : "requests"
 
@@ -279,6 +295,9 @@ erDiagram
         citext owner
         citext name
         text pitch
+        text project_name "nullable, non-empty"
+        text wanted_support "nullable, non-empty"
+        text decision_message "nullable, non-empty"
         bool submitter_is_owner
         bool submitter_declared_maintainer
         submission_status status
@@ -297,23 +316,26 @@ erDiagram
         timestamptz updated_at
     }
 
-    email_deliveries {
+    admin_messages {
         uuid id PK
-        text key UK
-        text kind
-        uuid submission_id FK
-        text recipient
-        text subject
-        text html
-        text text
-        email_delivery_status status
-        int attempts
-        timestamptz next_attempt_at
-        text provider_id
-        text last_error
-        timestamptz sent_at
+        uuid sent_by FK
+        admin_message_audience audience
+        uuid target_user_id FK "nullable"
+        text body
         timestamptz created_at
-        timestamptz updated_at
+    }
+
+    user_notifications {
+        uuid id PK
+        uuid user_id FK
+        notification_kind kind
+        text dedupe_key UK
+        text title
+        text body
+        text href "nullable"
+        jsonb payload
+        timestamptz read_at "nullable"
+        timestamptz created_at
     }
 
     decorations {
@@ -383,8 +405,8 @@ Materialized views (not shown as entities; derived read models over `point_event
 ### Gamification tables (migration 0008)
 
 - `decorations` gains `kind decoration_kind` (`frame | badge | name_effect`, default
-  `badge`); `users` gains `profile_public` and `email_notifications` booleans (both default
-  `true`).
+  `badge`); `users` gains `profile_public` boolean (default `true`). The legacy
+  notification-preference column was dropped in migration 0013.
 - `user_equipped_frames` (`user_id` PK/FK, `decoration_id` FK, timestamps) stores at most one
   frame per user. It does not enforce frame-kind ownership in SQL; `updateProfileSettings`
   validates ownership and kind in the same transaction.
@@ -393,12 +415,25 @@ Materialized views (not shown as entities; derived read models over `point_event
   stores equipped badges and rejects unowned badge rows at the database boundary. Both
   equipment tables have `set_updated_at()` triggers.
 - `user_notifications` (`id`, `user_id` FK cascade, `kind notification_kind`
-  (`points_awarded | decoration_unlocked`), `dedupe_key` unique, non-empty `title`/`body`
-  CHECKs, nullable `href`, `payload jsonb`, `read_at`, `created_at`) stores lightweight
-  in-app notifications. Indexes: unique `dedupe_key`, unread `(user_id, created_at DESC, id
-  DESC) WHERE read_at IS NULL`, and all `(user_id, created_at DESC, id DESC)`.
-- Notification email delivery reuses `email_deliveries` with keys
-  `points_awarded:<eventId>` / `decoration_unlocked:<userId>:<key>` (no new table).
+  (`points_awarded | decoration_unlocked | welcome | admin_message`), `dedupe_key`
+  unique, non-empty `title`/`body` CHECKs, nullable `href`, `payload jsonb`, `read_at`,
+  `created_at`) stores lightweight in-app notifications. Indexes: unique `dedupe_key`,
+  unread `(user_id, created_at DESC, id DESC) WHERE read_at IS NULL`, and all
+  `(user_id, created_at DESC, id DESC)`. Delivery is in-app only; welcome
+  (`welcome:<userId>`), submission decisions
+  (`submission_decision:<id>:approved|rejected`) and admin messages
+  (`admin_message:<messageId>:<userId>`) are deduped by `dedupe_key`.
+
+### Admin messages (migration 0014)
+
+- `admin_messages` stores each broadcast or direct message: `sent_by` FK users
+  restrict, `audience admin_message_audience` (`all | user`), nullable
+  `target_user_id` FK users restrict, non-empty `body`. CHECK enforces
+  `(audience='all' AND target_user_id IS NULL) OR (audience='user' AND
+  target_user_id IS NOT NULL)`. Indexes: `(created_at DESC, id DESC)` for history
+  and `(target_user_id, created_at DESC)` for direct-message lookups. `sendAdminMessage`
+  fans out `admin_message` notifications to active (non-banned, non-deleted) users
+  in the same transaction and writes `admin_message.sent` to `audit_log`.
 
 ## Conventions
 
@@ -421,7 +456,8 @@ Materialized views (not shown as entities; derived read models over `point_event
   `claim_status`, `point_reason`, `submission_status`,
   `decoration_rarity` (`common | rare | epic | legendary`), `decoration_kind`
   (`frame | badge | name_effect`), `notification_kind`
-  (`points_awarded | decoration_unlocked`), `job_status`.
+  (`points_awarded | decoration_unlocked | welcome | admin_message`),
+  `admin_message_audience` (`all | user`), `job_status`.
 
 ## Constraints and why they exist
 
@@ -604,19 +640,14 @@ Materialized views (not shown as entities; derived read models over `point_event
   checks inside the transaction locking the submitting user; partial unique
   `submissions_pending_repo_url_key` and `submissions_submitted_by_created_at_idx` serve
   these checks. Approval requires `check_state='checked'` (enforced by the query helper
-  under row lock); auto-rejection stores the failing gate messages in `reject_reason`.
-
-### `email_deliveries` (transactional email outbox)
-
-- `key` is unique and non-empty (`submission:<submission_id>:<event>` where event is
-  `curator_pending | approved | rejected | auto_rejected`); recipient non-empty.
-- `status` enum `pending | sent | failed`; `attempts >= 0`; CHECK enforces
-  `(status='sent' AND sent_at IS NOT NULL) OR (status<>'sent' AND sent_at IS NULL)`.
-- `submission_id` references `submissions` `ON DELETE CASCADE`; partial index
-  `email_deliveries_pending_retry_idx` serves due retry selection, and
-  `email_deliveries_submission_id_idx` serves per-submission lookups.
-- Rows store already-rendered `subject`/`html`/`text`; the worker only transports them
-  through Resend with `Idempotency-Key = key` and never re-renders.
+  under row lock); hard-check auto-rejection stores the specific ownership or
+  private/missing message in `reject_reason`. Curator decisions store a required
+  `decision_message` (5–2000 chars validation at the boundary; non-empty CHECK in SQL).
+  `project_name`, `wanted_support` and `decision_message` are nullable for legacy rows.
+- Migration 0014 adds the `submissions_notify_queued` AFTER INSERT trigger calling
+  `pg_notify('submission_queued', NEW.id::text)` when `status='pending' AND
+  check_state='queued'`; execute is revoked from `PUBLIC` and granted to
+  `osquest_web` and `osquest_worker`.
 
 ### `decorations`, `user_decorations`
 
@@ -703,9 +734,8 @@ Materialized views (not shown as entities; derived read models over `point_event
 | `submissions_status_created_at_idx` | `(status, created_at)` | Pending/review queue ordered by age. |
 | `submissions_submitted_by_created_at_idx` | `(submitted_by, created_at DESC, id DESC)` | User's "My submissions" keyset list and rolling-24h daily cap check. |
 | `submissions_check_queued_idx` | partial `(created_at, id) WHERE check_state='queued'` | Worker `claimSubmissionChecks` oldest-first queued checks. |
-| `email_deliveries_key_key` | unique btree `(key)` | Idempotent outbox insert (`ON CONFLICT DO NOTHING`) and Resend `Idempotency-Key`. |
-| `email_deliveries_pending_retry_idx` | partial `(next_attempt_at, created_at) WHERE status IN ('pending','failed')` | `listDueEmailDeliveries` due retry scan. |
-| `email_deliveries_submission_id_idx` | `(submission_id)` | Per-submission delivery lookup. |
+| `admin_messages_created_at_idx` | `(created_at DESC NULLS LAST, id DESC NULLS LAST)` | Admin messages history newest-first. |
+| `admin_messages_target_user_idx` | `(target_user_id, created_at DESC NULLS LAST)` | Direct-message history for one member. |
 | `accounts_user_id_idx`, `sessions_user_id_idx` | btree `(user_id)` | Auth.js lookups/cleanup by user. |
 | `job_runs_name_started_at_idx` | `(name, started_at DESC NULLS LAST)` | Latest job run per job name. |
 | `audit_log_created_at_idx` | `(created_at DESC NULLS LAST)` | Recent audit pages. |
@@ -843,10 +873,13 @@ leaderboard queries read the materialized views with their unique indexes.
   0005 → 0006 preserving existing claims/users while adding the new columns/checks/indexes
   and enforcing the abuse paired-null/non-empty and PR number/status-reason checks,
   upgrading 0006 → 0007 preserving existing submissions/rows while adding check state,
-  facts/gates JSON checks, email outbox key/status checks and indexes; Part 08 submission
-  integration coverage (`submissions.integration.test.ts`) checks duplicate/pending/daily
-  limits, enqueue/complete/fail checks, approval gating on `checked`, idempotent
-  approve/reject with single audit/outbox/ingestion rows, email retry/sent transitions,
+  facts/gates JSON checks and indexes, migration 0013 dropping the legacy
+  delivery outbox and preference toggle, and migration 0014 adding `admin_messages`, `notification_kind` values and
+  submission fields/trigger; submission integration coverage
+  (`submissions.integration.test.ts`) checks duplicate/pending/daily limits,
+  enqueue/complete/fail checks, approval gating on `checked`, idempotent
+  approve/reject with a required decision message and single audit/ingestion/notification
+  rows, admin message fan-out/audit idempotency, welcome notification dedupe,
   admin system role/ban idempotency and abuse/job-run listings,
   unique/check/partial-index constraint violations (including review/approval checks,
   outbox reason check and cascade, rating-state and discovery-evidence shape), `accounts`

@@ -30,7 +30,7 @@ export default async function sitemap({
   const repos = await getAllListedRepos();
   return [
     { url: canonicalUrl("/"), changeFrequency: "daily" as const, priority: 1 },
-    { url: canonicalUrl("/repos"), changeFrequency: "daily" as const, priority: 0.9 },
+    { url: canonicalUrl("/projects"), changeFrequency: "daily" as const, priority: 0.9 },
     { url: canonicalUrl("/issues"), changeFrequency: "daily" as const, priority: 0.8 },
     { url: canonicalUrl("/about"), changeFrequency: "monthly" as const, priority: 0.4 },
     { url: canonicalUrl("/how-points-work"), changeFrequency: "monthly" as const, priority: 0.4 },

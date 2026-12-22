@@ -6,7 +6,7 @@ export default function NotFound() {
       <h1>Not found</h1>
       <p className="lede">That page or repository is not listed.</p>
       <p>
-        <Link href="/repos">Browse repositories</Link> · <Link href="/">Go home</Link>
+        <Link href="/projects">Browse projects</Link> · <Link href="/">Go home</Link>
       </p>
     </div>
   );

@@ -14,6 +14,38 @@ export {
   exportAccount,
 } from "./account";
 export {
+  type AdminMessageRecord,
+  type ListAdminMessagesInput,
+  listAdminMessages,
+  type SendAdminMessageInput,
+  type SendAdminMessageResult,
+  sendAdminMessage,
+} from "./admin-messages";
+export {
+  type AdminAccountSummary,
+  type AdminSessionSummary,
+  type AdminUserDetail,
+  type AdminUserStatus,
+  type AdminUserSummary,
+  type GetAdminUserDetailInput,
+  getAdminUserDetail,
+  type ListAdminUsersInput,
+  listAdminUsers,
+  type RevokeUserSessionsInput,
+  type RevokeUserSessionsResult,
+  revokeUserSessions,
+} from "./admin-users";
+export {
+  ANALYTICS_RANGES,
+  type AnalyticsBucket,
+  type AnalyticsRange,
+  type GetSiteActivityInput,
+  getSiteActivity,
+  type RecordPageViewInput,
+  recordPageView,
+  type SiteActivitySummary,
+} from "./analytics";
+export {
   type AuthAccountRecord,
   type AuthSessionRecord,
   type AuthSessionTokenInput,
@@ -177,6 +209,13 @@ export {
   refreshLeaderboards,
 } from "./leaderboard";
 export {
+  type EnsureWelcomeNotificationInput,
+  ensureWelcomeNotification,
+  insertUserNotification,
+  type UserNotificationInsert,
+  type UserNotificationKind,
+} from "./notification-outbox";
+export {
   type ConsumeRateLimitInput,
   consumeRateLimit,
   RATE_LIMITS,
@@ -206,6 +245,7 @@ export {
   deferRepo,
   dismissRepo,
   getRepoForReview,
+  getReviewQueueCounts,
   type ListReviewAuditInput,
   type ListReviewQueueInput,
   listRepoReviewAudit,
@@ -217,6 +257,7 @@ export {
   type RepoReviewAuditEntry,
   type RepoReviewRecord,
   type RepoReviewState,
+  type ReviewQueueCounts,
 } from "./reviews";
 export {
   type ApproveSubmissionInput,
@@ -233,8 +274,10 @@ export {
   type FailSubmissionCheckInput,
   failSubmissionCheck,
   type GetSubmissionInput,
+  type GetSubmissionStatusInput,
   getSubmissionCounts,
   getSubmissionForReview,
+  getSubmissionStatusForUser,
   type ListSubmissionQueueInput,
   type ListUserSubmissionsInput,
   listSubmissionQueue,
@@ -242,6 +285,7 @@ export {
   type RejectSubmissionInput,
   type RejectSubmissionResult,
   rejectSubmission,
+  SUBMISSION_QUEUED_CHANNEL,
   type SubmissionCheckItem,
   type SubmissionCheckState,
   type SubmissionCounts,
@@ -250,6 +294,7 @@ export {
   type SubmissionQueueFilter,
   type SubmissionRecord,
   type SubmissionStatus,
+  type SubmissionStatusRecord,
   submissionGateSummary,
 } from "./submissions";
 export {

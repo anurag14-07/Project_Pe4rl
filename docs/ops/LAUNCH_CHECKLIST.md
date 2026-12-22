@@ -12,7 +12,7 @@ before public launch.
       previous schema; role test verifies web cannot write `point_events` and
       worker cannot mutate it.
 - [x] `/privacy` and `/terms` describe stored data, retention, export/deletion
-      and notification providers; account export/delete work from
+      and in-app notifications; account export/delete work from
       `/settings/account` and APIs.
 - [x] `robots.txt`, sitemap, canonical URLs, metadata, JSON-LD and OG image
       routes exist (`/opengraph-image`, repo `opengraph-image`).
@@ -48,9 +48,13 @@ before public launch.
       30-day expiry (or SQL-simulated clock on staging).
 - [ ] Confirm banned user sessions cannot claim/submit and public pages hide
       banned/flagged profiles.
-- [ ] Confirm maintainer submission path: submit repo, receive `curator_pending`
-      email, auto-reject path, review in `/admin/submissions`, approve creates
-      listed+approved repo and outbox row; verify idempotent repeats.
+- [ ] Confirm maintainer submission path: submit repo from `/my-repo`, see
+      live status, verify hard-check auto-reject paths (ownership mismatch,
+      private/missing), review advisory gates in `/admin/submissions/[id]`, send
+      a required decision message, approve creates listed+approved repo and
+      outbox row plus an in-app notification; verify idempotent repeats.
+- [ ] Confirm admin messages from `/admin/messages` reach the notification
+      inbox (broadcast and direct message) and that unknown targets fail clearly.
 
 ## Admin and account controls
 
@@ -97,7 +101,7 @@ before public launch.
       revalidation works from staging/production; secret rotation procedure
       documented.
 - [ ] Edge/WAF rate limits configured for public reads and `/api/auth/*`;
-      spend alerts set at 50/80/100% on Vercel, Neon, Fly/Railway, Resend and AI.
+      spend alerts set at 50/80/100% on Vercel, Neon, Fly/Railway and AI.
 - [ ] Load test run on staging per `docs/ops/LOADTEST.md` at 200 VUs; p95
       thresholds met or written plan recorded; top bottlenecks verified/fixed.
 - [ ] Chaos drills executed on staging or local throwaway DB per
@@ -120,16 +124,8 @@ before public launch.
 - [ ] Verify `/healthz` returns 200 and includes DB/queue status; uptime monitor
       checks `/` and `/healthz`.
 
-## Email and external providers
+## External providers
 
-- [ ] Resend domain verified (SPF/DKIM/DMARC), `EMAIL_FROM` and
-      `CURATOR_EMAIL` set, bounce/complaint alerts configured.
-- [ ] Test the full submission email path on staging:
-      submitter → `check-submissions` → `curator_pending`/`auto_rejected` →
-      `send-emails` → delivered; retry path leaves no duplicates.
-- [ ] Test points-award and decoration-unlock emails; verify
-      `users.email_notifications=false` suppresses email but not in-app
-      notifications.
 - [ ] GitHub OAuth app scopes limited to `read:user`; callback URLs restricted
       to production/staging/preview domains; client secret stored only in
       provider secrets.
@@ -146,7 +142,7 @@ before public launch.
 - [ ] Deploy worker then web via approved pipeline; run production smoke
       (`/`, `/repos`, repo page, `/leaderboard`, `/privacy`, `/terms`, login,
       account export).
-- [ ] Watch alerts, `job_runs`, queue depth, DB connections/CPU, Resend
-      delivery and Vercel error rate for 2 hours; no unresolved P1 incidents.
+- [ ] Watch alerts, `job_runs`, queue depth, DB connections/CPU and Vercel
+      error rate for 2 hours; no unresolved P1 incidents.
 - [ ] Post-launch: schedule monthly restore drill, weekly Dependabot review and
       quarterly token rotation.

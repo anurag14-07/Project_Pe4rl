@@ -54,6 +54,8 @@ describe("migrations", () => {
         "user_equipped_frames",
         "user_equipped_badges",
         "user_notifications",
+        "admin_messages",
+        "analytics_page_views",
         "rate_limit_buckets",
       ]) {
         expect(tableNames).toContain(expected);
@@ -113,6 +115,43 @@ describe("migrations", () => {
           hasDefault: row.column_default !== null,
         })),
       ).toEqual([{ name: "profile_public", nullable: "NO", hasDefault: true }]);
+
+      const notificationKinds = await client.query<{ enumlabel: string }>(
+        `SELECT e.enumlabel
+         FROM pg_enum e
+         JOIN pg_type t ON t.oid = e.enumtypid
+         WHERE t.typname = 'notification_kind'
+         ORDER BY e.enumsortorder`,
+      );
+      expect(notificationKinds.rows.map((row) => row.enumlabel)).toEqual([
+        "points_awarded",
+        "decoration_unlocked",
+        "welcome",
+        "admin_message",
+      ]);
+      const submissionFormColumns = await client.query<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'submissions'
+           AND column_name IN ('project_name', 'wanted_support', 'decision_message')
+         ORDER BY column_name`,
+      );
+      expect(submissionFormColumns.rows.map((row) => row.column_name)).toEqual([
+        "decision_message",
+        "project_name",
+        "wanted_support",
+      ]);
+      const adminAudienceValues = await client.query<{ enumlabel: string }>(
+        `SELECT e.enumlabel
+         FROM pg_enum e
+         JOIN pg_type t ON t.oid = e.enumtypid
+         WHERE t.typname = 'admin_message_audience'
+         ORDER BY e.enumsortorder`,
+      );
+      expect(adminAudienceValues.rows.map((row) => row.enumlabel)).toEqual(["all", "user"]);
+      const submissionNotifyTrigger = await client.query(
+        "SELECT 1 FROM pg_trigger WHERE tgname = 'submissions_notify_queued'",
+      );
+      expect(submissionNotifyTrigger.rows).toHaveLength(1);
 
       const leaderboardColumns = await client.query<{ column_name: string }>(
         `SELECT attname AS column_name FROM pg_attribute
@@ -926,6 +965,250 @@ describe("migrations", () => {
       expect(body.rows[0]?.def).toContain(
         "pg_notify('repo_discovery_request_queued', NEW.id::text)",
       );
+    } finally {
+      try {
+        await resetToEmptySchema(client);
+        await migrate(drizzle(client), { migrationsFolder });
+      } finally {
+        await client.end();
+      }
+    }
+  });
+
+  it("adds admin messages, submission form fields and the queued-submission trigger when upgrading from 0013", async () => {
+    const client = new Client({ connectionString: resolveSafeTestDatabaseUrl() });
+    await client.connect();
+    try {
+      await resetToEmptySchema(client);
+
+      const journalRaw = await readFile(join(migrationsFolder, "meta", "_journal.json"), "utf8");
+      const journal = JSON.parse(journalRaw) as {
+        entries: Array<{ idx: number; when: number; tag: string }>;
+      };
+      const priorEntries = journal.entries.filter((entry) => entry.idx <= 13);
+      for (const entry of priorEntries) {
+        const sql = await readFile(join(migrationsFolder, `${entry.tag}.sql`), "utf8");
+        await client.query(sql);
+      }
+      const lastPrior = priorEntries.at(-1);
+      if (lastPrior === undefined) throw new Error("Missing prior migration entries");
+      await client.query("CREATE SCHEMA drizzle");
+      await client.query(
+        `CREATE TABLE drizzle.__drizzle_migrations (
+           id SERIAL PRIMARY KEY,
+           hash text NOT NULL,
+           created_at bigint
+         )`,
+      );
+      await client.query(
+        "INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ($1, $2)",
+        ["prior-schema-0013-test", lastPrior.when],
+      );
+
+      const legacyUser = await client.query<{ id: string }>(
+        "INSERT INTO users (github_id, login) VALUES (930001, 'pre-0014') RETURNING id",
+      );
+      const userId = legacyUser.rows[0]?.id;
+      if (userId === undefined) throw new Error("0014 upgrade fixture missing");
+      const legacySubmission = await client.query<{ id: string }>(
+        `INSERT INTO submissions (submitted_by, repo_url, owner, name, pitch)
+         VALUES ($1, 'https://github.com/pre-0014/legacy-repo', 'pre-0014', 'legacy-repo', 'Submitted before 0014')
+         RETURNING id`,
+        [userId],
+      );
+      const submissionId = legacySubmission.rows[0]?.id;
+      if (submissionId === undefined) throw new Error("0014 legacy submission missing");
+
+      const beforeTable = await client.query(
+        "SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'admin_messages'",
+      );
+      expect(beforeTable.rows).toEqual([]);
+      const beforeTrigger = await client.query(
+        "SELECT 1 FROM pg_trigger WHERE tgname = 'submissions_notify_queued'",
+      );
+      expect(beforeTrigger.rows).toEqual([]);
+
+      await migrate(drizzle(client), { migrationsFolder });
+
+      const upgraded = await client.query<{
+        project_name: string | null;
+        wanted_support: string | null;
+        decision_message: string | null;
+      }>(
+        "SELECT project_name, wanted_support, decision_message FROM submissions WHERE id = $1::uuid",
+        [submissionId],
+      );
+      expect(upgraded.rows).toEqual([
+        { project_name: null, wanted_support: null, decision_message: null },
+      ]);
+
+      let badDecision: unknown;
+      try {
+        await client.query("UPDATE submissions SET decision_message = '   ' WHERE id = $1::uuid", [
+          submissionId,
+        ]);
+      } catch (error) {
+        badDecision = error;
+      }
+      expect(errorCode(badDecision)).toBe("23514");
+
+      const messageRow = await client.query<{ id: string }>(
+        `INSERT INTO admin_messages (sent_by, audience, body)
+         VALUES ($1, 'all', 'Hello members') RETURNING id`,
+        [userId],
+      );
+      expect(messageRow.rows).toHaveLength(1);
+
+      let invalidAudience: unknown;
+      try {
+        await client.query(
+          "INSERT INTO admin_messages (sent_by, audience, target_user_id, body) VALUES ($1, 'user', NULL, 'Missing target')",
+          [userId],
+        );
+      } catch (error) {
+        invalidAudience = error;
+      }
+      expect(errorCode(invalidAudience)).toBe("23514");
+
+      const trigger = await client.query<{
+        tgname: string;
+        tgenabled: string;
+        proname: string;
+        tgtype: number;
+      }>(
+        `SELECT t.tgname, t.tgenabled, p.proname, t.tgtype
+         FROM pg_trigger t
+         JOIN pg_proc p ON p.oid = t.tgfoid
+         WHERE t.tgname = 'submissions_notify_queued'`,
+      );
+      expect(trigger.rows).toEqual([
+        {
+          tgname: "submissions_notify_queued",
+          tgenabled: "O",
+          proname: "notify_submission_queued",
+          // AFTER INSERT FOR EACH ROW: 4 + 1 = 5
+          tgtype: 5,
+        },
+      ]);
+
+      const grants = await client.query<{
+        web_exec: boolean;
+        worker_exec: boolean;
+        public_exec: boolean;
+      }>(
+        `SELECT
+           has_function_privilege('osquest_web', 'public.notify_submission_queued()', 'EXECUTE') AS web_exec,
+           has_function_privilege('osquest_worker', 'public.notify_submission_queued()', 'EXECUTE') AS worker_exec,
+           EXISTS (
+             SELECT 1
+             FROM pg_proc p
+             CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
+             WHERE p.proname = 'notify_submission_queued'
+               AND p.pronamespace = 'public'::regnamespace
+               AND acl.grantee = 0
+               AND acl.privilege_type = 'EXECUTE'
+           ) AS public_exec`,
+      );
+      expect(grants.rows).toEqual([{ web_exec: true, worker_exec: true, public_exec: false }]);
+
+      const body = await client.query<{ def: string }>(
+        "SELECT pg_get_functiondef('public.notify_submission_queued()'::regprocedure) AS def",
+      );
+      expect(body.rows[0]?.def).toContain("pg_notify('submission_queued', NEW.id::text)");
+
+      const tablePrivileges = await client.query<{
+        web_insert: boolean;
+        web_update: boolean;
+        web_delete: boolean;
+        worker_insert: boolean;
+        worker_update: boolean;
+        worker_delete: boolean;
+        web_notify_insert: boolean;
+      }>(
+        `SELECT
+           has_table_privilege('osquest_web', 'public.admin_messages', 'INSERT') AS web_insert,
+           has_table_privilege('osquest_web', 'public.admin_messages', 'UPDATE') AS web_update,
+           has_table_privilege('osquest_web', 'public.admin_messages', 'DELETE') AS web_delete,
+           has_table_privilege('osquest_worker', 'public.admin_messages', 'INSERT') AS worker_insert,
+           has_table_privilege('osquest_worker', 'public.admin_messages', 'UPDATE') AS worker_update,
+           has_table_privilege('osquest_worker', 'public.admin_messages', 'DELETE') AS worker_delete,
+           has_table_privilege('osquest_web', 'public.user_notifications', 'INSERT') AS web_notify_insert`,
+      );
+      expect(tablePrivileges.rows).toEqual([
+        {
+          web_insert: true,
+          web_update: false,
+          web_delete: false,
+          worker_insert: false,
+          worker_update: false,
+          worker_delete: false,
+          web_notify_insert: true,
+        },
+      ]);
+
+      const analyticsPrivileges = await client.query<{
+        web_select: boolean;
+        web_insert: boolean;
+        web_update: boolean;
+        web_delete: boolean;
+        worker_select: boolean;
+        worker_insert: boolean;
+        worker_update: boolean;
+        worker_delete: boolean;
+      }>(
+        `SELECT
+           has_table_privilege('osquest_web', 'public.analytics_page_views', 'SELECT') AS web_select,
+           has_table_privilege('osquest_web', 'public.analytics_page_views', 'INSERT') AS web_insert,
+           has_table_privilege('osquest_web', 'public.analytics_page_views', 'UPDATE') AS web_update,
+           has_table_privilege('osquest_web', 'public.analytics_page_views', 'DELETE') AS web_delete,
+           has_table_privilege('osquest_worker', 'public.analytics_page_views', 'SELECT') AS worker_select,
+           has_table_privilege('osquest_worker', 'public.analytics_page_views', 'INSERT') AS worker_insert,
+           has_table_privilege('osquest_worker', 'public.analytics_page_views', 'UPDATE') AS worker_update,
+           has_table_privilege('osquest_worker', 'public.analytics_page_views', 'DELETE') AS worker_delete`,
+      );
+      expect(analyticsPrivileges.rows).toEqual([
+        {
+          web_select: true,
+          web_insert: true,
+          web_update: false,
+          web_delete: false,
+          worker_select: true,
+          worker_insert: false,
+          worker_update: false,
+          worker_delete: false,
+        },
+      ]);
+
+      const analyticsColumns = await client.query<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'analytics_page_views'
+         ORDER BY ordinal_position`,
+      );
+      expect(analyticsColumns.rows.map((row) => row.column_name)).toEqual([
+        "id",
+        "path",
+        "visitor_hash",
+        "created_at",
+      ]);
+
+      await expect(
+        client.query(
+          "INSERT INTO analytics_page_views (path, visitor_hash) VALUES ('no-leading-slash', $1)",
+          ["a".repeat(64)],
+        ),
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        client.query(
+          "INSERT INTO analytics_page_views (path, visitor_hash) VALUES ('/', 'raw-ip')",
+        ),
+      ).rejects.toMatchObject({ code: "23514" });
+      await client.query("INSERT INTO analytics_page_views (path, visitor_hash) VALUES ('/', $1)", [
+        "b".repeat(64),
+      ]);
+      const analyticsCount = await client.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM analytics_page_views",
+      );
+      expect(analyticsCount.rows).toEqual([{ n: 1 }]);
     } finally {
       try {
         await resetToEmptySchema(client);

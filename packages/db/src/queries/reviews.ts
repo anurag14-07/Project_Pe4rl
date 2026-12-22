@@ -200,6 +200,32 @@ export async function listReviewQueue(
   };
 }
 
+export interface ReviewQueueCounts {
+  readonly pending: number;
+  readonly approved: number;
+  readonly dismissed: number;
+}
+
+/** Counts of reviewable repositories by review state (removed rows excluded) for admin summaries. */
+export async function getReviewQueueCounts(db: Database): Promise<ReviewQueueCounts> {
+  const [row] = await db
+    .select({
+      pending: sql<number>`(count(*) filter (where ${repos.reviewState} = 'pending' and ${repos.status} <> 'removed'))::int`,
+      approved: sql<number>`(count(*) filter (where ${repos.reviewState} = 'approved' and ${repos.status} <> 'removed'))::int`,
+      dismissed: sql<number>`(count(*) filter (where ${repos.reviewState} = 'dismissed' and ${repos.status} <> 'removed'))::int`,
+    })
+    .from(repos);
+  const toCount = (value: unknown): number => {
+    const count = Number(value);
+    return Number.isFinite(count) && count >= 0 ? Math.trunc(count) : 0;
+  };
+  return {
+    pending: toCount(row?.pending),
+    approved: toCount(row?.approved),
+    dismissed: toCount(row?.dismissed),
+  };
+}
+
 /** Full review record for one repository, or null when it does not exist. */
 export async function getRepoForReview(
   db: Database,

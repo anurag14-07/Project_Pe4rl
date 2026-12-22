@@ -105,7 +105,7 @@ describe("PointsPage", () => {
   it("shows a banned gate with sign out", async () => {
     mocks.getClaimActor.mockResolvedValue({ kind: "banned" });
     const html = await renderPage();
-    expect(html).toContain("Points history is unavailable for this account.");
+    expect(html).toContain("EXP history is unavailable for this account.");
     expect(html).toContain("Sign out");
     expect(mocks.getUserTotals).not.toHaveBeenCalled();
   });
@@ -142,10 +142,10 @@ describe("PointsPage", () => {
     expect(html).toContain("1,450");
     expect(html).toContain("320");
     expect(html).toContain("Monthly per-repository cap:");
-    expect(html).toContain("1,200 points");
-    expect(html).toContain("+120 pts");
-    expect(html).toContain("-120 pts");
-    expect(html).toContain("+40 pts");
+    expect(html).toContain("1,200 EXP");
+    expect(html).toContain("+120 EXP");
+    expect(html).toContain("-120 EXP");
+    expect(html).toContain("+40 EXP");
     expect(html).toContain("Merged PR");
     expect(html).toContain("Reversal");
     expect(html).toContain("Bonus");
@@ -182,7 +182,7 @@ describe("PointsPage", () => {
       limit: 20,
     });
     expect(html).toContain("That history page link was no longer valid");
-    expect(html).toContain("+120 pts");
+    expect(html).toContain("+120 EXP");
   });
 
   it("drops oversized cursors at the URL boundary", async () => {
@@ -196,6 +196,6 @@ describe("PointsPage", () => {
   it("shows an empty ledger state", async () => {
     mocks.listUserPointHistory.mockResolvedValue({ items: [], nextCursor: null });
     const html = await renderPage();
-    expect(html).toContain("No point events yet.");
+    expect(html).toContain("No EXP events yet.");
   });
 });

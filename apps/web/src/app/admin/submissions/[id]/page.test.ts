@@ -105,6 +105,9 @@ function submission(overrides: Record<string, unknown> = {}) {
     curatedSummary: "Initial summary",
     difficultyHint: null,
     difficultyHintIssueCount: null,
+    projectName: null,
+    wantedSupport: null,
+    decisionMessage: null,
     ...overrides,
   };
 }
@@ -131,7 +134,7 @@ describe("AdminSubmissionDetailPage", () => {
 
     mocks.getReviewerActor.mockResolvedValueOnce({ kind: "forbidden" });
     const forbidden = await renderPage();
-    expect(forbidden).toContain("does not have submission review access");
+    expect(forbidden).toContain("does not have recommendation review access");
     expect(forbidden).toContain("Sign out");
 
     expect(mocks.getSubmissionForReview).not.toHaveBeenCalled();
@@ -147,24 +150,39 @@ describe("AdminSubmissionDetailPage", () => {
     await expect(renderPage()).rejects.toBeInstanceOf(NotFoundSignal);
   });
 
-  it("renders facts, gates, pitch, links and review actions for pending submissions", async () => {
+  it("renders submitted details, advisory signals, GitHub link and review actions for pending recommendations", async () => {
     mocks.getReviewerActor.mockResolvedValue(REVIEWER);
-    mocks.getSubmissionForReview.mockResolvedValue(submission());
+    mocks.getSubmissionForReview.mockResolvedValue(
+      submission({
+        projectName: "Tool",
+        wantedSupport: "Help reviewing starter issues and docs.",
+      }),
+    );
     const html = await renderPage();
     expect(mocks.getSubmissionForReview).toHaveBeenCalledWith(expect.anything(), {
       submissionId: SUBMISSION_ID,
     });
     expect(html).toContain("Signed in as rev (reviewer)");
-    expect(html).toContain("octocat/tool");
+    expect(html).toContain("<h1>Tool</h1>");
+    expect(html).toContain("repository: octocat/tool");
+    expect(html).toContain("← Back to recommendations");
     expect(html).toContain('href="https://github.com/octocat/tool"');
+    expect(html).toContain("Submitted details");
+    expect(html).toContain("Project name");
+    expect(html).toContain("Tool");
+    expect(html).toContain("Description");
     expect(html).toContain("A detailed pitch");
+    expect(html).toContain("What you want from MUGEN");
+    expect(html).toContain("Help reviewing starter issues and docs.");
     expect(html).toContain("A useful tool");
     expect(html).toContain("License: MIT");
     expect(html).toContain("Helpful docs");
+    expect(html).toContain("Automated repository signals (advisory)");
+    expect(html).toContain("advisory warning");
     expect(html).toContain("open_issues");
     expect(html).toContain("Fewer than 3 open issues");
     expect(html).toContain("submission-review-actions");
-    expect(html).toContain("Actions for octocat/tool");
+    expect(html).toContain("Actions for Tool");
     expect(html).toContain("&quot;initialSummary&quot;:&quot;Initial summary&quot;");
     expect(html).toContain('href="/admin/submissions"');
     expect(html).not.toContain("Recorded decision");
@@ -183,7 +201,7 @@ describe("AdminSubmissionDetailPage", () => {
     );
     const html = await renderPage();
     expect(html).toContain("facts have not been collected yet");
-    expect(html).toContain("No automated gate results are stored yet.");
+    expect(html).toContain("No automated repository signals are stored yet.");
     expect(html).toContain("&quot;checkState&quot;:&quot;queued&quot;");
   });
 
@@ -193,6 +211,7 @@ describe("AdminSubmissionDetailPage", () => {
       submission({
         status: "approved",
         reviewedAt: NOW,
+        decisionMessage: "Welcome aboard — listed and ready for contributors.",
         curatedSummary: "Curated copy",
         difficultyHint: "medium",
         difficultyHintIssueCount: 5,
@@ -200,6 +219,7 @@ describe("AdminSubmissionDetailPage", () => {
     );
     const html = await renderPage();
     expect(html).toContain("Recorded decision");
+    expect(html).toContain("Welcome aboard — listed and ready for contributors.");
     expect(html).toContain("Curated copy");
     expect(html).toContain("medium for first 5 issues");
     expect(html).not.toContain("submission-review-actions");
@@ -216,7 +236,7 @@ describe("AdminSubmissionDetailPage", () => {
     );
     const html = await renderPage();
     expect(html).toContain("Check failed: GitHub timeout");
-    expect(html).toContain("Reject reason: No license file");
+    expect(html).toContain("Auto-reject reason: No license file");
     expect(html).toContain("Auto-rejected");
     expect(html).not.toContain("submission-review-actions");
   });

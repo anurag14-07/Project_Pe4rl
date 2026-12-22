@@ -63,6 +63,9 @@ function submission(overrides: Record<string, unknown> = {}) {
     curatedSummary: null,
     difficultyHint: null,
     difficultyHintIssueCount: null,
+    projectName: null,
+    wantedSupport: null,
+    decisionMessage: null,
     ...overrides,
   };
 }
@@ -107,7 +110,7 @@ describe("MySubmissionsPage", () => {
     mocks.listUserSubmissions.mockResolvedValue({ items: [], nextCursor: null });
     const html = await renderPage();
     expect(html).toContain("No submissions yet");
-    expect(html).toContain('href="/submit"');
+    expect(html).toContain('href="/my-repo"');
     expect(mocks.listUserSubmissions).toHaveBeenCalledWith(expect.anything(), {
       userId: USER_ID,
       limit: 20,
@@ -163,8 +166,11 @@ describe("MySubmissionsPage", () => {
           id: "33333333-3333-4333-8333-333333333333",
           fullName: "octocat/other",
           repoUrl: "https://github.com/octocat/other",
+          projectName: "Other Tool",
+          wantedSupport: "Help reviewing starter issues.",
           status: "rejected",
-          rejectReason: "Not a fit",
+          decisionMessage: "Not a fit yet — add contributor docs and resubmit.",
+          rejectReason: "Not a fit yet — add contributor docs and resubmit.",
         }),
         submission({
           id: "44444444-4444-4444-8444-444444444444",
@@ -176,8 +182,35 @@ describe("MySubmissionsPage", () => {
       nextCursor: null,
     });
     const html = await renderPage();
-    expect(html).toContain("Rejected by a curator: Not a fit");
+    expect(html).toContain("Other Tool");
+    expect(html).toContain("Rejected by a curator.");
+    expect(html).toContain("Message from the curator");
+    expect(html).toContain("Not a fit yet — add contributor docs and resubmit.");
+    expect(html).toContain("What you want from MUGEN");
+    expect(html).toContain("Help reviewing starter issues.");
+    expect(html).toContain("Description");
     expect(html).toContain("Approved and listed by a curator.");
     expect(html).not.toContain("Check: Checked");
+  });
+
+  it("shows the automatic check result separately from curator messages", async () => {
+    mocks.getClaimActor.mockResolvedValue({
+      kind: "authenticated",
+      actor: { id: USER_ID, login: "octocat", githubId: "1" },
+    });
+    mocks.listUserSubmissions.mockResolvedValue({
+      items: [
+        submission({
+          status: "auto_rejected",
+          rejectReason: "No license file was found on the default branch.",
+        }),
+      ],
+      nextCursor: null,
+    });
+    const html = await renderPage();
+    expect(html).toContain("Automatic check result");
+    expect(html).toContain("No license file was found on the default branch.");
+    expect(html).toContain("Automatically rejected: No license file was found");
+    expect(html).not.toContain("Message from the curator");
   });
 });

@@ -161,7 +161,7 @@ without echoing them.
 - `apps/worker` has no auth or admin secrets, so it does not receive those values.
   It never reads the admin allow-list. Web-only variables are absent from the worker
   config and vice versa. A missing variable for the other runtime is never an error.
-  MUGEN has no email delivery configuration or outbox; notifications stay in-app.
+  Notifications are delivered in-app only.
 
 ## Usage
 

@@ -5,7 +5,7 @@ import { canonicalUrl, pageTitle } from "@/lib/site";
 export const metadata: Metadata = {
   title: pageTitle("Terms"),
   description:
-    "The plain-language rules for using MUGEN, claiming issues, earning points, and submitting repositories.",
+    "The plain-language rules for using MUGEN, claiming issues, earning EXP, and submitting repositories.",
   alternates: { canonical: canonicalUrl("/terms") },
 };
 
@@ -25,28 +25,30 @@ export default function TermsPage() {
         the <code>read:user</code> scope and never stores OAuth access tokens.
       </p>
 
-      <h2>Claims and points</h2>
+      <h2>Claims and EXP</h2>
       <p>
         Starting a claim records your intent to work on an issue and sends you to the issue on
         GitHub. Claims are limited to five active claims per account. When a pull request authored
-        by you merges and closes the claimed issue, the worker may award the points frozen on the
+        by you merges and closes the claimed issue, the worker may award the EXP frozen on the
         claim; if the pull request is reverted or the issue is reopened, a reversal entry may be
         added to the append-only ledger.
       </p>
       <p>
-        Points, levels, decorations, and leaderboard positions are a fun record of contribution.
-        They have no monetary value, are not redeemable, and may be reversed or flagged for review
-        when a merge is reverted, a submission is found to be fraudulent, or automated abuse is
-        suspected. Attempts to farm points, manipulate claims, or bypass rate limits are not
-        allowed.
+        EXP, levels, decorations, and leaderboard positions are a fun record of contribution. They
+        have no monetary value, are not redeemable, and may be reversed or flagged for review when a
+        merge is reverted, a submission is found to be fraudulent, or automated abuse is suspected.
+        Attempts to farm EXP, manipulate claims, or bypass rate limits are not allowed.
       </p>
 
       <h2>Repository submissions</h2>
       <p>
-        If you submit a repository, you confirm that the information is accurate and that you are
-        authorized to submit it for listing. Submissions are reviewed by a human and may be
-        approved, rejected, deferred, or removed at any time. Listing does not transfer ownership of
-        any repository or change its license.
+        You can share a repository you own on <Link href="/my-repo">My repo</Link>. By submitting,
+        you confirm that the information is accurate and that you are authorized to submit the
+        repository. MUGEN checks ownership and whether the repository is public before human review,
+        and a curator reviews submission quality before listing. Submissions may be approved,
+        rejected, deferred, or removed at any time, and curators communicate decisions through
+        in-app notifications. Listing does not transfer ownership of any repository or change its
+        license.
       </p>
 
       <h2>Acceptable use</h2>
@@ -77,13 +79,23 @@ export default function TermsPage() {
         <Link href="/privacy">Privacy policy</Link>.
       </p>
 
+      <h2>First-party analytics</h2>
+      <p>
+        MUGEN records cookie-free page-view counts in its own database for an admin-only Site
+        activity dashboard. We store only the page path, a timestamp, and a keyed visitor digest; we
+        do not store raw IP addresses, user agents, or cross-site identifiers, and we respect Do Not
+        Track. These counts are used only to understand aggregate site usage and are not used for
+        advertising or sold to third parties. See the <Link href="/privacy">Privacy policy</Link>{" "}
+        for details.
+      </p>
+
       <h2>Changes</h2>
       <p>
         These terms may be updated as MUGEN changes; the current version is always published on this
         page. Continued use after an update means you accept the revised terms.
       </p>
 
-      <p className="settings-help">Effective date: 20 December 2026.</p>
+      <p className="settings-help">Effective date: 21 December 2026.</p>
     </div>
   );
 }

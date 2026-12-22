@@ -60,7 +60,7 @@ export function JumpToMe(props: JumpToMeProps) {
       }
       if (payload.position === null || payload.page === undefined) {
         setMessage(
-          "You are not on this leaderboard yet. Merged PRs that earn points will place you here.",
+          "You are not on this leaderboard yet. Merged PRs that earn EXP will place you here.",
         );
         return;
       }
@@ -96,7 +96,7 @@ export function JumpToMe(props: JumpToMeProps) {
         <section className="jump-panel" aria-label="Your leaderboard position">
           <p>
             You are <strong>#{formatPoints(result.position.rank)}</strong> with{" "}
-            <strong>{formatPoints(result.position.totalPoints)} points</strong>.
+            <strong>{formatPoints(result.position.totalPoints)} EXP</strong>.
           </p>
           <div className="leaderboard-table-wrap">
             <table className="leaderboard-table">
@@ -107,7 +107,7 @@ export function JumpToMe(props: JumpToMeProps) {
                   <th scope="col">Avatar</th>
                   <th scope="col">Login</th>
                   <th scope="col">Tier</th>
-                  <th scope="col">Points</th>
+                  <th scope="col">EXP</th>
                   <th scope="col">Merged PRs</th>
                 </tr>
               </thead>

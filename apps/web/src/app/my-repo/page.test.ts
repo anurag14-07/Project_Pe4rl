@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,9 +9,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/link", () => ({
-  default: (props: { href: string; children?: unknown; [key: string]: unknown }) => {
+  default: (props: { href: string; children?: ReactNode; [key: string]: unknown }) => {
     const { href, children, ...rest } = props;
-    return createElement("a", { href, ...rest }, children as never);
+    return createElement("a", { href, ...rest }, children);
   },
 }));
 vi.mock("@/lib/claim-auth", () => ({ getClaimActor: mocks.getClaimActor }));
@@ -20,10 +20,19 @@ vi.mock("@/app/login/actions", () => ({
   signOutOfOsQuest: mocks.signOutOfOsQuest,
 }));
 vi.mock("@/components/SubmissionForm", () => ({
-  SubmissionForm: () => createElement("form", { "data-testid": "submission-form" }),
+  SubmissionForm: ({ submitterLogin }: { submitterLogin: string }) =>
+    createElement(
+      "form",
+      { "data-testid": "submission-form", "data-login": submitterLogin },
+      "Submission form",
+    ),
 }));
 
-import SubmitPage from "./page";
+import MyRepoPage from "./page";
+
+async function renderPage(): Promise<string> {
+  return renderToString(await MyRepoPage()).replace(/<!-- -->/g, "");
+}
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
@@ -31,34 +40,36 @@ beforeEach(() => {
   mocks.signOutOfOsQuest.mockResolvedValue(undefined);
 });
 
-describe("SubmitPage", () => {
-  it("shows a sign-in gate with the /submit callback when signed out", async () => {
+describe("MyRepoPage", () => {
+  it("gates signed-out visitors with a sign-in form that returns to My repo", async () => {
     mocks.getClaimActor.mockResolvedValue({ kind: "unauthenticated" });
-    const html = renderToString(await SubmitPage());
+    const html = await renderPage();
     expect(html).toContain("Sign in with GitHub");
-    expect(html).toContain('value="/submit"');
+    expect(html).toContain('value="/my-repo"');
     expect(html).not.toContain("submission-form");
   });
 
-  it("blocks banned accounts from seeing the submission form", async () => {
+  it("shows a banned gate with a sign-out action", async () => {
     mocks.getClaimActor.mockResolvedValue({ kind: "banned" });
-    const html = renderToString(await SubmitPage());
+    const html = await renderPage();
     expect(html).toContain("Submissions are unavailable for this account.");
     expect(html).toContain("Sign out");
     expect(html).not.toContain("submission-form");
   });
 
-  it("renders the submission guidelines and form for signed-in users", async () => {
+  it("renders the two-column guide and form with the signed-in login", async () => {
     mocks.getClaimActor.mockResolvedValue({
       kind: "authenticated",
       actor: { id: "11111111-1111-4111-8111-111111111111", login: "octocat", githubId: "1" },
     });
-    const html = renderToString(await SubmitPage()).replace(/<!-- -->/g, "");
-    expect(html).toContain("Submit a repository");
+    const html = await renderPage();
+    expect(html).toContain("<h1>Share your own project</h1>");
+    expect(html).toContain("How to share your own project");
+    expect(html).toContain("How MUGEN can help your project");
+    expect(html).toContain("MUGEN inbox");
+    expect(html).toContain("EXP rewards");
     expect(html).toContain("Signed in as octocat");
-    expect(html).toContain("license file on the default branch");
-    expect(html).toContain("A push within the last 12 months");
+    expect(html).toContain('data-login="octocat"');
     expect(html).toContain('href="/my/submissions"');
-    expect(html).toContain("submission-form");
   });
 });

@@ -1,11 +1,15 @@
 "use client";
 
+import {
+  SUBMISSION_DECISION_MESSAGE_MAX_LENGTH,
+  SUBMISSION_DECISION_MESSAGE_MIN_LENGTH,
+  submissionDecisionMessageSchema,
+} from "@osquest/core";
 import type { SubmissionCheckState } from "@osquest/db";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 
 const MAX_SUMMARY_LENGTH = 10_000;
-const MAX_REASON_LENGTH = 1000;
 const DEFAULT_HINT_ISSUES = 3;
 const MIN_HINT_ISSUES = 1;
 const MAX_HINT_ISSUES = 500;
@@ -50,13 +54,15 @@ function errorMessage(
         ? serverMessage
         : "This action conflicts with the submission's current state.";
     case "invalid_body":
-      return fields.length > 0
-        ? `Check the form fields: ${fields.join(", ")}.`
-        : "Check the form and try again.";
+      return fields.includes("message")
+        ? `Decision message must be ${SUBMISSION_DECISION_MESSAGE_MIN_LENGTH}-${SUBMISSION_DECISION_MESSAGE_MAX_LENGTH} characters.`
+        : fields.length > 0
+          ? `Check the form fields: ${fields.join(", ")}.`
+          : "Check the form and try again.";
     case "invalid_json":
       return "The request could not be read. Reload the page and try again.";
     case "payload_too_large":
-      return "The summary or reason is too long.";
+      return "The message or summary is too long.";
     case "invalid_origin":
     case "cross_site_request":
     case "invalid_content_type":
@@ -79,11 +85,25 @@ export function AdminSubmissionReviewActions({
 }: AdminSubmissionReviewActionsProps) {
   const router = useRouter();
   const [summary, setSummary] = useState(initialSummary);
+  const [message, setMessage] = useState("");
   const [difficulty, setDifficulty] = useState<DifficultyHint | "">(initialDifficulty ?? "");
   const [issueCount, setIssueCount] = useState(String(initialIssueCount ?? DEFAULT_HINT_ISSUES));
-  const [rejectReason, setRejectReason] = useState("");
   const [pending, setPending] = useState<"approve" | "reject" | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+
+  function readDecisionMessage(): string | null {
+    const parsed = submissionDecisionMessageSchema.safeParse(message);
+    if (!parsed.success) {
+      setFeedback({
+        kind: "error",
+        message:
+          parsed.error.issues[0]?.message ??
+          `Decision message must be ${SUBMISSION_DECISION_MESSAGE_MIN_LENGTH}-${SUBMISSION_DECISION_MESSAGE_MAX_LENGTH} characters.`,
+      });
+      return null;
+    }
+    return parsed.data;
+  }
 
   async function send(
     action: "approve" | "reject",
@@ -128,14 +148,15 @@ export function AdminSubmissionReviewActions({
         setFeedback({
           kind: "success",
           message:
-            "Approved and listed. Ingestion has been queued and the submitter email is queued.",
+            "Selected and listed. Ingestion has been queued and the owner was notified in their in-app inbox.",
         });
-        setRejectReason("");
+        setMessage("");
       } else {
         setFeedback({
           kind: "success",
-          message: "Rejected. The reason was stored and the submitter email is queued.",
+          message: "Rejected. The owner was notified in their in-app inbox.",
         });
+        setMessage("");
       }
       router.refresh();
     } catch {
@@ -154,10 +175,12 @@ export function AdminSubmissionReviewActions({
     if (checkState !== "checked") {
       setFeedback({
         kind: "error",
-        message: "Approval unlocks after the automated repository check completes.",
+        message: "Selection unlocks after the automated repository check completes.",
       });
       return;
     }
+    const decisionMessage = readDecisionMessage();
+    if (decisionMessage === null) return;
     let issueCountValue: number | null = null;
     if (difficulty !== "") {
       const parsedCount = Number(issueCount);
@@ -178,6 +201,7 @@ export function AdminSubmissionReviewActions({
     await send("approve", {
       action: "approve",
       submissionId,
+      message: decisionMessage,
       curatedSummary: trimmedSummary.length > 0 ? trimmedSummary : null,
       difficultyHint: difficulty === "" ? null : difficulty,
       difficultyHintIssueCount: difficulty === "" ? null : issueCountValue,
@@ -187,12 +211,9 @@ export function AdminSubmissionReviewActions({
   async function handleReject(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (pending !== null) return;
-    const reason = rejectReason.trim();
-    if (reason.length === 0) {
-      setFeedback({ kind: "error", message: "A rejection reason is required." });
-      return;
-    }
-    await send("reject", { action: "reject", submissionId, reason });
+    const decisionMessage = readDecisionMessage();
+    if (decisionMessage === null) return;
+    await send("reject", { action: "reject", submissionId, message: decisionMessage });
   }
 
   const busy = pending !== null;
@@ -200,13 +221,32 @@ export function AdminSubmissionReviewActions({
 
   return (
     <section className="admin-actions" aria-label={`Curator decision for ${fullName}`}>
+      <label className="admin-field">
+        Decision message (required)
+        <textarea
+          name="message"
+          required
+          rows={4}
+          minLength={SUBMISSION_DECISION_MESSAGE_MIN_LENGTH}
+          maxLength={SUBMISSION_DECISION_MESSAGE_MAX_LENGTH}
+          value={message}
+          onChange={(event) => setMessage(event.target.value)}
+          placeholder="Write the message the owner receives in their MUGEN inbox."
+        />
+      </label>
+      <p className="admin-hint">
+        The owner receives this message as an in-app notification.{" "}
+        {SUBMISSION_DECISION_MESSAGE_MIN_LENGTH}–{SUBMISSION_DECISION_MESSAGE_MAX_LENGTH}{" "}
+        characters.
+      </p>
+
       <div className="admin-forms admin-forms-decision">
-        <form className="admin-form" aria-label={`Approve ${fullName}`} onSubmit={handleApprove}>
-          <h3>Approve</h3>
+        <form className="admin-form" aria-label={`Select ${fullName}`} onSubmit={handleApprove}>
+          <h3>Select &amp; notify owner</h3>
           {!approvalReady ? (
             <p className="admin-hint">
-              Approval unlocks after the automated repository check completes. You can still reject
-              the submission with a reason.
+              Selection unlocks after the automated repository check completes. You can still reject
+              the submission with a message.
             </p>
           ) : null}
           <label className="admin-field">
@@ -251,26 +291,18 @@ export function AdminSubmissionReviewActions({
             Leave it off to use the default rating flow.
           </p>
           <button type="submit" className="btn btn-primary" disabled={busy || !approvalReady}>
-            {pending === "approve" ? "Approving…" : "Approve and list"}
+            {pending === "approve" ? "Selecting…" : "Select & notify owner"}
           </button>
         </form>
 
         <form className="admin-form" aria-label={`Reject ${fullName}`} onSubmit={handleReject}>
-          <h3>Reject</h3>
-          <label className="admin-field">
-            Rejection reason (required)
-            <textarea
-              name="reason"
-              required
-              rows={4}
-              maxLength={MAX_REASON_LENGTH}
-              value={rejectReason}
-              onChange={(event) => setRejectReason(event.target.value)}
-              placeholder="Tell the submitter why this repository was not accepted."
-            />
-          </label>
+          <h3>Reject &amp; notify owner</h3>
+          <p className="admin-hint">
+            The repository stays out of the Recommendations catalog. The decision message above is
+            sent to the owner as an in-app notification.
+          </p>
           <button type="submit" className="btn" disabled={busy}>
-            {pending === "reject" ? "Rejecting…" : "Reject submission"}
+            {pending === "reject" ? "Rejecting…" : "Reject & notify owner"}
           </button>
         </form>
       </div>

@@ -101,6 +101,9 @@ function submission(overrides: Record<string, unknown> = {}) {
     curatedSummary: null,
     difficultyHint: null,
     difficultyHintIssueCount: null,
+    projectName: null,
+    wantedSupport: null,
+    decisionMessage: null,
     ...overrides,
   };
 }
@@ -138,16 +141,21 @@ describe("AdminSubmissionsPage", () => {
   it("denies non-reviewers without querying data", async () => {
     mocks.getReviewerActor.mockResolvedValue({ kind: "forbidden" });
     const html = await renderPage();
-    expect(html).toContain("does not have submission review access");
+    expect(html).toContain("does not have recommendation review access");
     expect(html).toContain("Sign out");
     expect(mocks.getSubmissionCounts).not.toHaveBeenCalled();
     expect(mocks.listSubmissionQueue).not.toHaveBeenCalled();
   });
 
-  it("renders queue tabs, counts, submission cards and pagination", async () => {
+  it("renders recommendation tabs, counts, cards with submitted details and pagination", async () => {
     mocks.getReviewerActor.mockResolvedValue(REVIEWER);
     mocks.listSubmissionQueue.mockResolvedValue({
-      items: [submission()],
+      items: [
+        submission({
+          projectName: "Tool",
+          wantedSupport: "Help reviewing starter issues and docs.",
+        }),
+      ],
       nextCursor: "cursor-2",
     });
     const html = await renderPage();
@@ -156,21 +164,29 @@ describe("AdminSubmissionsPage", () => {
       limit: 50,
     });
     expect(html).toContain("Signed in as rev (reviewer)");
+    expect(html).toContain("<h1>Recommendations</h1>");
     expect(html).toContain('href="/admin/submissions"');
     expect(html).toContain('href="/admin/submissions?status=approved"');
     expect(html).toContain('href="/admin/submissions?status=rejected"');
     expect(html).toContain("Submission status");
     expect(html).toContain('aria-current="page"');
+    expect(html).toContain("Tool");
     expect(html).toContain("octocat/tool");
+    expect(html).toContain('href="https://github.com/octocat/tool"');
+    expect(html).toContain("What you want from MUGEN");
+    expect(html).toContain("Help reviewing starter issues and docs.");
+    expect(html).toContain("Description");
+    expect(html).toContain("A detailed pitch about a welcoming repository");
     expect(html).toContain("1/2 passed");
-    expect(html).toContain("Failed gates: open_issues");
+    expect(html).toContain("Advisory signals: open_issues");
     expect(html).toContain("1 of 2 rejected submissions were auto-rejected");
     expect(html).toContain('href="/admin/submissions/22222222-2222-4222-8222-222222222222"');
     expect(html).toContain("cursor-2");
     expect(html).not.toContain('href="/admin/system"');
+    expect(html).not.toContain('href="/admin/messages"');
   });
 
-  it("shows the system link for admins and renders empty filtered queues", async () => {
+  it("shows Messages and System links for admins and renders empty filtered queues", async () => {
     mocks.getReviewerActor.mockResolvedValue(ADMIN);
     mocks.listSubmissionQueue.mockResolvedValue({ items: [], nextCursor: null });
     mocks.getSubmissionCounts.mockResolvedValue(counts({ autoRejected: 0 }));
@@ -180,7 +196,8 @@ describe("AdminSubmissionsPage", () => {
       limit: 50,
     });
     expect(html).toContain('href="/admin/system"');
-    expect(html).toContain("No submissions have been approved yet.");
+    expect(html).toContain('href="/admin/messages"');
+    expect(html).toContain("No recommendations have been selected yet.");
     expect(html).not.toContain("auto-rejected");
   });
 
@@ -198,7 +215,7 @@ describe("AdminSubmissionsPage", () => {
       cursor: "broken",
     });
     expect(html).toContain("That page link was invalid");
-    expect(html).toContain("No submissions have been rejected yet.");
+    expect(html).toContain("No recommendations have been rejected yet.");
   });
 
   it("falls back to pending for unknown status values and drops oversized cursors", async () => {

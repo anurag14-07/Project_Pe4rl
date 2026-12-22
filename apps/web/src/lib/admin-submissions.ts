@@ -1,3 +1,4 @@
+import { submissionDecisionMessageSchema } from "@osquest/core";
 import {
   approveSubmission,
   type Database,
@@ -25,7 +26,6 @@ import {
 export const ADMIN_SUBMISSIONS_MAX_BODY_BYTES = 16_384;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const uuidSchema = z.string().regex(UUID_PATTERN, "must be a UUID");
-const MAX_REASON_LENGTH = 1000;
 const MAX_SUMMARY_LENGTH = 10_000;
 
 export type AdminSubmissionRequestError = MutationRequestError;
@@ -46,6 +46,7 @@ export type AdminSubmissionAction =
   | {
       readonly action: "approve";
       readonly submissionId: string;
+      readonly message: string;
       readonly curatedSummary: string | null;
       readonly difficultyHint: "easy" | "medium" | "hard" | null;
       readonly difficultyHintIssueCount: number | null;
@@ -53,7 +54,7 @@ export type AdminSubmissionAction =
   | {
       readonly action: "reject";
       readonly submissionId: string;
-      readonly reason: string;
+      readonly message: string;
     };
 
 export type ParseAdminSubmissionActionResult =
@@ -64,6 +65,7 @@ const approveSchema = z
   .object({
     action: z.literal("approve"),
     submissionId: uuidSchema,
+    message: submissionDecisionMessageSchema,
     curatedSummary: z.string().trim().max(MAX_SUMMARY_LENGTH).nullable().optional(),
     difficultyHint: z.enum(["easy", "medium", "hard"]).nullable().optional(),
     difficultyHintIssueCount: z.number().int().min(1).max(500).nullable().optional(),
@@ -74,15 +76,15 @@ const rejectSchema = z
   .object({
     action: z.literal("reject"),
     submissionId: uuidSchema,
-    reason: z
-      .string({ error: "A rejection reason is required." })
-      .trim()
-      .min(1, "A rejection reason is required.")
-      .max(MAX_REASON_LENGTH, `Keep the reason under ${MAX_REASON_LENGTH} characters.`),
+    message: submissionDecisionMessageSchema,
   })
   .strict();
 
-/** Validates `/api/admin/submissions` JSON against the approve/reject union. */
+/**
+ * Validates `/api/admin/submissions` JSON against the approve/reject union.
+ * Both decisions require a 5-2000 character message that is sent to the owner
+ * as an in-app notification.
+ */
 export function parseAdminSubmissionAction(input: unknown): ParseAdminSubmissionActionResult {
   const schema = z.discriminatedUnion("action", [approveSchema, rejectSchema]);
   const parsed = schema.safeParse(input);
@@ -96,7 +98,7 @@ export function parseAdminSubmissionAction(input: unknown): ParseAdminSubmission
   if (data.action === "reject") {
     return {
       ok: true,
-      action: { action: "reject", submissionId: data.submissionId, reason: data.reason },
+      action: { action: "reject", submissionId: data.submissionId, message: data.message },
     };
   }
   const summary = data.curatedSummary === undefined ? null : data.curatedSummary;
@@ -106,6 +108,7 @@ export function parseAdminSubmissionAction(input: unknown): ParseAdminSubmission
     action: {
       action: "approve",
       submissionId: data.submissionId,
+      message: data.message,
       curatedSummary: summary !== null && summary.length > 0 ? summary : null,
       difficultyHint: hint,
       difficultyHintIssueCount: hint === null ? null : (data.difficultyHintIssueCount ?? null),
@@ -163,6 +166,7 @@ export async function executeAdminSubmissionAction({
     const result = await approveSubmission(db, {
       submissionId: action.submissionId,
       actorId,
+      message: action.message,
       now,
       curatedSummary: action.curatedSummary,
       difficultyHint: action.difficultyHint,
@@ -203,7 +207,7 @@ export async function executeAdminSubmissionAction({
   const result = await rejectSubmission(db, {
     submissionId: action.submissionId,
     actorId,
-    reason: action.reason,
+    message: action.message,
     now,
   });
   switch (result.kind) {
