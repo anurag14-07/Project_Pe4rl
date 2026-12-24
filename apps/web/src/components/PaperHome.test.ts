@@ -77,6 +77,11 @@ describe("SiteHeader", () => {
     expect(html).toContain('href="/projects"');
     expect(html).toContain('href="/my-repo"');
     expect(html).toContain('href="/about"');
+    expect(html).toContain('href="/dashboard"');
+    expect(html).toContain("Dashboard");
+    expect(html).not.toContain('href="/claims"');
+    expect(html).not.toContain("My claims");
+    expect(html).not.toContain("/login?callbackUrl=/dashboard");
     expect(html).toContain('href="/login"');
     expect(html).toContain("GitHub login");
     expect(html).toContain('aria-label="GitHub login"');
@@ -94,6 +99,10 @@ describe("SiteHeader", () => {
     expect(html).toContain('aria-haspopup="true"');
     expect(html).toContain('aria-controls="notification-inbox-panel"');
     expect(html).toContain("inbox-avatar-img");
+    expect(html).toContain('href="/dashboard"');
+    expect(html).toContain('href="/u/octocat"');
+    expect(html).not.toContain('href="/claims"');
+    expect(html).not.toContain("/login?callbackUrl=/dashboard");
     expect(html).not.toContain('href="/login"');
     expect(html).not.toContain("GitHub login");
   });
@@ -112,6 +121,8 @@ describe("SiteHeader", () => {
   it("keeps navigation visible and placeholders the account while the viewer streams", () => {
     const html = clean(renderToStaticMarkup(createElement(SiteHeader, { pending: true })));
     expect(html).toContain('href="/projects"');
+    expect(html).toContain('href="/dashboard"');
+    expect(html).not.toContain('href="/claims"');
     expect(html).toContain("site-nav-account-skeleton");
     expect(html).not.toContain('aria-label="GitHub login"');
     expect(html).not.toContain('aria-label="Open notifications');
@@ -126,7 +137,7 @@ describe("PaperFooter", () => {
       "/issues",
       "/leaderboard",
       "/points",
-      "/claims",
+      "/dashboard",
       "/how-points-work",
       "/my-repo",
       "/about",
@@ -142,6 +153,7 @@ describe("PaperFooter", () => {
     expect(html).toContain("EXP history");
     expect(html).toContain("How EXP works");
     expect(html).toContain("My repo");
+    expect(html).not.toContain('href="/claims"');
     expect(html).not.toContain('href="/repos"');
     expect(html).not.toContain('href="/submit"');
     expect(html).not.toContain('href="/admin"');

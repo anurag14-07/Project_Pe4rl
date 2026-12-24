@@ -186,7 +186,7 @@ describe("redirect helpers and error codes", () => {
     expect(loginRedirectForIssue(ISSUE_ID)).toBe(
       `/login?callbackUrl=${encodeURIComponent(`/api/claims/start?issue=${ISSUE_ID}`)}`,
     );
-    expect(claimErrorRedirect("limit_reached")).toBe("/claims?claim_error=limit_reached");
+    expect(claimErrorRedirect("limit_reached")).toBe("/dashboard?claim_error=limit_reached");
   });
 
   it("only accepts allow-listed claim error codes", () => {

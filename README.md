@@ -153,7 +153,8 @@ missing or malformed. See [docs/ENV.md](docs/ENV.md) for formats, loading order,
   `pnpm worker:list-candidates` remain available for manual operations.
 - Part 07 (auth, claims, PR verification and awarding) is wired: `/login` signs in with
   GitHub through Auth.js database sessions (no persisted OAuth tokens); `GET /api/claims/start`,
-  `POST /api/claims`, `POST /api/claims/abandon` and `/claims` record/abandon claims
+  `POST /api/claims`, `POST /api/claims/abandon` and `/dashboard` record/track/abandon claims
+  (legacy `/claims` permanently redirects to `/dashboard`)
   (max 5 active, 30-day expiry, same-origin CSRF checks, per-IP/user rate limits, same-origin
   callback validation) and redirect to github.com only after the claim commits. Migration
   `0006_claims_verification.sql` adds resolved PR/status-reason fields, verification cursor

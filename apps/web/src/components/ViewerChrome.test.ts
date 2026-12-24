@@ -43,6 +43,9 @@ describe("ViewerSiteHeader", () => {
     const html = renderToStaticMarkup(await ViewerSiteHeader());
 
     expect(html).toContain('href="/admin"');
+    expect(html).toContain('href="/dashboard"');
+    expect(html).toContain('href="/u/octocat"');
+    expect(html).not.toContain('href="/claims"');
     expect(html).toContain('aria-label="Open notifications for octocat"');
     expect(html).not.toContain('aria-label="GitHub login"');
   });
@@ -52,17 +55,27 @@ describe("ViewerSiteHeader", () => {
     const html = renderToStaticMarkup(await ViewerSiteHeader());
 
     expect(html).not.toContain('href="/admin"');
+    expect(html).toContain('href="/dashboard"');
+    expect(html).toContain('href="/u/octocat"');
+    expect(html).not.toContain('href="/claims"');
     expect(html).toContain('aria-label="Open notifications for octocat"');
   });
 
-  it("falls back to the signed-out CTA when no viewer or lookup fails", async () => {
+  it("falls back to the signed-out CTA and canonical Dashboard link when no viewer or lookup fails", async () => {
     mocks.getViewerSafe.mockResolvedValueOnce(null);
-    expect(renderToStaticMarkup(await ViewerSiteHeader())).toContain('aria-label="GitHub login"');
+    const signedOut = renderToStaticMarkup(await ViewerSiteHeader());
+    expect(signedOut).toContain('aria-label="GitHub login"');
+    expect(signedOut).toContain('href="/dashboard"');
+    expect(signedOut).not.toContain('href="/claims"');
+    expect(signedOut).toContain('href="/login"');
+    expect(signedOut).not.toContain("/login?callbackUrl=/dashboard");
 
     mocks.getViewerSafe.mockRejectedValueOnce(new Error("database unavailable"));
     const html = renderToStaticMarkup(await ViewerSiteHeader());
     expect(html).toContain('aria-label="GitHub login"');
     expect(html).not.toContain('href="/admin"');
+    expect(html).toContain('href="/dashboard"');
+    expect(html).not.toContain("/login?callbackUrl=/dashboard");
   });
 });
 

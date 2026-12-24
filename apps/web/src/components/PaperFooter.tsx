@@ -12,7 +12,7 @@ const WORKSPACE_LINKS = [
   { href: "/issues", label: "Issue explorer" },
   { href: "/leaderboard", label: "Leaderboard" },
   { href: "/points", label: "EXP history" },
-  { href: "/claims", label: "Your claims" },
+  { href: "/dashboard", label: "Dashboard" },
 ] as const;
 
 const RESOURCE_LINKS = [

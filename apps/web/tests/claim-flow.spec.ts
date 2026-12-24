@@ -114,9 +114,9 @@ test("signed-out Work on this goes through login, records the claim, then redire
   const finalUrl = new URL(page.url());
   expect(finalUrl.pathname).toMatch(/^\/[^/]+\/[^/]+\/issues\/[1-9][0-9]*$/);
 
-  // The claim was committed before the redirect: it appears on /claims with frozen points.
-  await page.goto("/claims");
-  await expect(page.getByRole("heading", { name: "My claims", exact: true })).toBeVisible();
+  // The claim was committed before the redirect: it appears on /dashboard with frozen points.
+  await page.goto("/dashboard");
+  await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
   await expect(page.getByText(`Signed in as ${MOCK_OAUTH_LOGIN}`)).toBeVisible();
   const claimCard = page
     .locator(".claim-card")
@@ -138,9 +138,9 @@ test("open redirect attempts through callbackUrl are rejected", async ({ page })
   ];
   for (const attempt of attempts) {
     await page.goto(`/login?callbackUrl=${encodeURIComponent(attempt)}`);
-    await expect(page.locator('input[name="callbackUrl"]')).toHaveValue("/claims");
+    await expect(page.locator('input[name="callbackUrl"]')).toHaveValue("/dashboard");
   }
 
-  await page.goto(`/login?callbackUrl=${encodeURIComponent("/claims?status=active")}`);
-  await expect(page.locator('input[name="callbackUrl"]')).toHaveValue("/claims?status=active");
+  await page.goto(`/login?callbackUrl=${encodeURIComponent("/dashboard?status=active")}`);
+  await expect(page.locator('input[name="callbackUrl"]')).toHaveValue("/dashboard?status=active");
 });

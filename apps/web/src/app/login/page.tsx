@@ -26,7 +26,7 @@ export default async function LoginPage({
   searchParams,
 }: Readonly<{ searchParams: Promise<SearchParamsInput> }>) {
   const params = await searchParams;
-  const callbackUrl = safeCallbackUrl(firstValue(params, "callbackUrl"), "/claims");
+  const callbackUrl = safeCallbackUrl(firstValue(params, "callbackUrl"), "/dashboard");
   const isClaim = callbackUrl.startsWith("/api/claims/start");
 
   return (

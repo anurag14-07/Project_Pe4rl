@@ -22,7 +22,7 @@ import { checkClaimRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
  * same-origin callbackUrl that returns them to this exact URL after GitHub
  * OAuth, preserving intent. Authenticated non-banned users start the claim;
  * only after the claim transaction commits are they redirected (303) to the
- * stored GitHub issue URL. Failures redirect to `/claims?claim_error=<code>`.
+ * stored GitHub issue URL. Failures redirect to `/dashboard?claim_error=<code>`.
  */
 export const dynamic = "force-dynamic";
 

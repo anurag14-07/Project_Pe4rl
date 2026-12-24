@@ -49,6 +49,8 @@ describe("RootLayout", () => {
     expect(html).toContain("Skip to content");
     expect(html).toContain('href="/projects"');
     expect(html).toContain('href="/my-repo"');
+    expect(html).toContain('href="/dashboard"');
+    expect(html).not.toContain('href="/claims"');
     expect(html).toContain('href="/about"');
     expect(html).toContain('class="site-nav-account-skeleton"');
     expect(html).not.toContain('href="/admin"');

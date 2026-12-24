@@ -24,7 +24,8 @@ function GitHubMark() {
  * Sticky pill navigation for the public site. Every destination is a real
  * route; Admin appears only when the layout resolved a fresh verified admin.
  * Signed-out visitors get the GitHub login CTA, signed-in viewers get the
- * avatar that opens their in-app notification inbox.
+ * avatar that opens their in-app notification inbox. Dashboard is always the
+ * `/dashboard` claims tracker and handles the signed-in/signed-out state itself.
  */
 export function SiteHeader({ viewer = null, pending = false }: SiteHeaderProps) {
   return (
@@ -39,6 +40,9 @@ export function SiteHeader({ viewer = null, pending = false }: SiteHeaderProps) 
           </Link>
           <Link className="site-nav-link" href="/my-repo">
             My repo
+          </Link>
+          <Link className="site-nav-link" href="/dashboard">
+            Dashboard
           </Link>
           <Link className="site-nav-link" href="/about">
             About

@@ -54,7 +54,7 @@ export function isAllowedGitHubIssueUrl(value: string): boolean {
   );
 }
 
-/** Same defense in depth for stored resolved PR links rendered on /claims. */
+/** Same defense in depth for stored resolved PR links rendered on /dashboard. */
 export function isAllowedGitHubPullRequestUrl(value: string): boolean {
   let url: URL;
   try {
@@ -121,7 +121,7 @@ export function loginRedirectForIssue(issueId: string): string {
 }
 
 export function claimErrorRedirect(code: ClaimErrorCode): string {
-  return `/claims?claim_error=${encodeURIComponent(code)}`;
+  return `/dashboard?claim_error=${encodeURIComponent(code)}`;
 }
 
 export interface ClaimSuccessBody {
