@@ -4,6 +4,7 @@
       "url": ["http://127.0.0.1:3100/"],
       "startServerCommand": "pnpm --filter @osquest/web build && pnpm --filter @osquest/web exec next start -p 3100",
       "startServerReadyPattern": "Ready",
+      "startServerReadyTimeout": 180000,
       "numberOfRuns": 1
     },
     "assert": {

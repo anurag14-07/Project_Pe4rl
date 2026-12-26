@@ -1,5 +1,12 @@
 import { renderToString } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// Avoids loading/validating the full web env just for canonical URLs in metadata.
+vi.mock("@/lib/site", () => ({
+  canonicalUrl: (path: string) => `https://mugen.example${path}`,
+  pageTitle: (page: string) => `${page} · MUGEN`,
+}));
+
 import PrivacyPage from "./page";
 
 describe("PrivacyPage", () => {

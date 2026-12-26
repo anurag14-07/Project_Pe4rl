@@ -18,10 +18,25 @@ jobs:
   lighthouse:
     runs-on: ubuntu-latest
     continue-on-error: true
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: osquest
+          POSTGRES_PASSWORD: osquest
+          POSTGRES_DB: osquest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U osquest -d osquest"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DATABASE_URL: postgresql://osquest:osquest@localhost:5432/osquest
       SITE_URL: http://127.0.0.1:3100
-      AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
+      AUTH_SECRET: ci-placeholder-auth-secret-32-characters
       AUTH_GITHUB_ID: ci-placeholder
       AUTH_GITHUB_SECRET: ci-placeholder
       ADMIN_GITHUB_IDS: "1"
@@ -31,9 +46,13 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: .nvmrc
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Migrate database
+        run: pnpm db:migrate
+      - name: Seed database
+        run: pnpm db:seed
       - name: Lighthouse CI
         run: pnpm dlx @lhci/cli@0.15.1 autorun
