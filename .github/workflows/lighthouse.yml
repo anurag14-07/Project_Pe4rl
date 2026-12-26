@@ -42,7 +42,7 @@ jobs:
       ADMIN_GITHUB_IDS: "1"
       REVALIDATE_SECRET: ci-placeholder-revalidate-secret-32chars
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
